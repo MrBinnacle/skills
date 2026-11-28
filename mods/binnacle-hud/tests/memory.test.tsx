@@ -248,7 +248,7 @@ for (const memory of [['approved wording'], ['later draft']]) {
     expect(text).toContain('Not withdrawn. binnacle-hud: $.state.set: policy says no')
     expect(text).not.toContain('Not sent.')
     expect(text).toContain(memory[0] === 'approved wording' ? "In Claude's instructions since" : 'Changed since Send. Claude has')
-    expect(toasts.join(' ')).toContain('remains in force')
+    expect(toasts).toEqual([])
     store.approved = { at: NOW + 1, lines: ['a newer Send'] }
     expect(await shown(await redraw($, ui))).not.toContain('Not withdrawn.')
   })

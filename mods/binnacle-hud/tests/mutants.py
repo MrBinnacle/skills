@@ -35,7 +35,7 @@ MUTANTS = {
     "status stays beside a refusal when a Send stands": [("!(refused && !snap)", "!refused")],
     "a refusal with no Send says Not sent once": [("!(refused && !snap)", "true")],
     "strip refusal wording": [("`memory ${refused || status}`", "`memory ${status}`")],
-    "refusal wording": [("`${st.refusedWithdraw ? 'Not withdrawn' : 'Not sent'}. ${st.failed}`", "st.failed")],
+    "refusal wording": [("refusedText(st.refusedWithdraw, st.failed)", "st.failed")],
     "refusal hidden once lines match the snapshot": [("besideRefused && !sentThem", "besideRefused")],
     # A refusal is drawn only beside the lines it refused
     "refusal bound to its lines": [("!!st.refusedLines && same(st.refusedWithdraw ? snap?.lines ?? [] : lines, st.refusedLines)", "true")],
@@ -45,17 +45,17 @@ MUTANTS = {
     "a refused withdrawal names the approved lines": [("refusedLines: withdraw ? prior?.lines : lines,", "refusedLines: lines,")],
     "a refusal records which action it refused": [("refusedWithdraw: withdraw }", "refusedWithdraw: undefined }")],
     "a later refused Send is not called a withdrawal": [("refusedWithdraw: withdraw }", "refusedWithdraw: v.refusedWithdraw || withdraw }")],
-    "a refused withdrawal says Not withdrawn": [("st.refusedWithdraw ? 'Not withdrawn' : 'Not sent'", "'Not sent'")],
+    "a refused withdrawal says Not withdrawn": [("withdraw ? 'Not withdrawn' : 'Not sent'", "'Not sent'")],
     "a refused withdrawal is checked against the approved lines": [("same(st.refusedWithdraw ? snap?.lines ?? [] : lines, st.refusedLines)", "same(lines, st.refusedLines)")],
     "a refused withdrawal shows while the draft matches": [("!said.send && !st.refusedWithdraw", "!said.send")],
-    "a refused withdrawal raises a toast": [("  if (withdraw && refusal) $.ui.toast(", "  if (false) $.ui.toast(")],
+    "an unrecorded refusal names its action": [("$.ui.toast(refusedText(withdraw, refusal))", "$.ui.toast(refusedText(false, refusal))")],
     "withdraw writes no lines": [("({ lines: withdraw ? [] : lines, at:", "({ lines, at:")],
     "withdraw asks about the approved lines": [("${prior?.lines.join(", "${lines.join(")],
     "withdraw needs its own answer": [("const action = withdraw ? 'Withdraw' : SEND", "const action = SEND")],
     "w is offered only with approved lines": [("...(showsMemory && snap?.lines.length ? [{ k: 'w'", "...(showsMemory ? [{ k: 'w'")],
     "a withdrawn Memory adds no section": [("if (!snap.lines.length) return { ...out, breakPromptCache: true }", "if (false) return out")],
     "a failed edit copy raises a toast": [(".catch(() => $.ui.toast('Could not copy the thought to the field. It is still in the Log.'))", ".catch(() => undefined)")],
-    "a adds the drawn text": [("run: () => addLine($, now) }", "run: () => read($, typed).then(t => addLine($, t)) }")],
+    "a adds the drawn text": [("run: () => addLine($, now).catch", "run: () => read($, typed).then(t => addLine($, t)).catch")],
     # Memory in Claude's system prompt
     "the section joins only Claude Code's memory section": [("on('prompt.section', { name: 'memory' },", "on('prompt.section',")],
     "the section keeps the engine's text": [("[out.text, memoryText(snap)]", "[memoryText(snap)]")],
@@ -135,6 +135,12 @@ MUTANTS = {
     # Panel defects, 2026-11-28 audit (tests/pane-fixes.test.tsx)
     "one Memory line is counted as 1 line": [("n === 1 ? '1 line' :", "n === 0 ? '1 line' :")],
     "one Memory line is asked as this line": [("lines.length === 1 ? 'this' : 'these'", "'these'")],
+    "a refused a press is reported": [("addLine($, now).catch(unadded)", "addLine($, now).catch(() => undefined)")],
+    "a refused p press is reported": [("promote($, newest).catch(unadded)", "promote($, newest).catch(() => undefined)")],
+    "a clock failure after Send is a refusal": [("await $.clock.now()\n    .then(at =>", "await $.clock.now().catch(() => 0)\n    .then(at =>")],
+    "an unrecorded refusal is toasted": [(".catch(() => { if (refusal) $.ui.toast(refusedText(withdraw, refusal)) })", ".catch(() => undefined)")],
+    "a Send that stands shows no Not sent toast": [("if (refusal) $.ui.toast(refusedText(", "$.ui.toast(refusedText(")],
+    "a failed Send dialog is not consent": [("[action, NOT_NOW]).catch(() => NOT_NOW)", "[action, NOT_NOW]).catch(() => action)")],
 }
 
 

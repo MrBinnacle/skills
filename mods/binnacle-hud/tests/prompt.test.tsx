@@ -233,7 +233,7 @@ for (const answer of ['Withdraw', 'Not now']) {
     const ui = await $.ui.mount(pane())
     await ui.press({ key: 'k-w' })
     const result = await section($)
-    expect(result.text).toBe(answer === 'Withdraw' ? CORE : CORE + '\n\n' + MEMORY)
+    expect(result).toEqual({ text: answer === 'Withdraw' ? CORE : CORE + '\n\n' + MEMORY, breakPromptCache: true })
     expect(run.invalidated).toEqual(answer === 'Withdraw' ? ['prompt.section'] : [])
   })
 }

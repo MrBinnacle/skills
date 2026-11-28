@@ -127,6 +127,7 @@ export const whyNoDock = (isFullscreen: boolean | undefined, columns: number | u
   : undefined
 
 const hhmm = (at: number | string) => new Date(at).toTimeString().slice(0, 5)
+const refusedText = (withdraw: boolean | undefined, why: string) => `${withdraw ? 'Not withdrawn' : 'Not sent'}. ${why}`
 const counted = (n: number) => n === 1 ? '1 line' : `${n} lines`
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((l, i) => l === b[i])
 
@@ -217,13 +218,15 @@ async function send($: EngineInterface, withdraw = false): Promise<void> {
   const question = withdraw ? `Withdraw these instructions from future prompts? Your draft stays.\n\n${prior?.lines.join('\n')}` : `Memory for Claude:\n${lines.map(l => `- ${l}`).join('\n')}\n\nGive Claude ${lines.length === 1 ? 'this' : 'these'} ${counted(lines.length)} now?`
   const answer = await $.ui.ask(question, [action, NOT_NOW]).catch(() => NOT_NOW)
   if (answer !== action) return
-  const at = await $.clock.now()
-  const refusal = await update($, approved, previous => ({ lines: withdraw ? [] : lines, at: Math.max(at, (previous?.at ?? 0) + 1) })) // overwrite: the newest Send replaces what Claude reads
+  // The clock can fail after the yes too: nothing was saved, so it reads as a refusal.
+  const refusal = await $.clock.now()
+    .then(at => update($, approved, previous => ({ lines: withdraw ? [] : lines, at: Math.max(at, (previous?.at ?? 0) + 1) }))) // overwrite: the newest Send replaces what Claude reads
     .then(() => '', (err: unknown) => err instanceof Error ? err.message : String(err))
   // The engine caches a section answer for the thread; dropping it makes the next turn ask again.
-  if (withdraw && refusal) $.ui.toast(`Withdrawal failed. Previously approved Memory remains in force: ${refusal}`)
   if (!refusal) $.ui.invalidate('prompt.section')
+  // When only this write fails the Send or withdrawal stands, and the status line says so.
   await update($, view, v => ({ ...v, failed: refusal, refusedLines: withdraw ? prior?.lines : lines, refusedWithdraw: withdraw }))
+    .catch(() => { if (refusal) $.ui.toast(refusedText(withdraw, refusal)) })
 }
 
 const COMMANDS = [
@@ -380,7 +383,7 @@ export const register: Register = (on, options) => {
     // A refused withdrawal is news while the lines it would have withdrawn stay approved.
     const besideRefused = !!st.refusedLines && same(st.refusedWithdraw ? snap?.lines ?? [] : lines, st.refusedLines)
     const sentThem = !said.send && !st.refusedWithdraw
-    const refused = besideRefused && !sentThem && st.failed ? `${st.refusedWithdraw ? 'Not withdrawn' : 'Not sent'}. ${st.failed}` : ''
+    const refused = besideRefused && !sentThem && st.failed ? refusedText(st.refusedWithdraw, st.failed) : ''
 
     const focused = e.props.isFocused
     const inline = e.props.placement === 'inline'
@@ -486,6 +489,7 @@ export const register: Register = (on, options) => {
     const newest = thoughts.at(-1)?.text
     const toggle = (n: number, k: string, label: string): Act => ({ k, label,
       run: () => void update($, view, v => ({ ...v, expand: v.expand === n ? 0 : n })) })
+    const unadded = () => $.ui.toast('Memory save failed. No line was added.')
     const press = (withdraw = false) => {
       if (sending) return
       sending = true
@@ -496,8 +500,8 @@ export const register: Register = (on, options) => {
       ...(inline ? [toggle(1, 'm', 'memory')] : []),
       ...(inline || thoughts.length ? [toggle(2, 'l', 'review log')] : []),
       ...(offered.length ? [toggle(4, 'h', 'heads-ups')] : []),
-      ...(writing && room ? [{ k: 'a', label: 'to memory', run: () => addLine($, now) }] : []),
-      ...(!writing && room && newest && lines.at(-1) !== newest ? [{ k: 'p', label: 'last thought to memory', run: () => void promote($, newest) }] : []),
+      ...(writing && room ? [{ k: 'a', label: 'to memory', run: () => addLine($, now).catch(unadded) }] : []),
+      ...(!writing && room && newest && lines.at(-1) !== newest ? [{ k: 'p', label: 'last thought to memory', run: () => void promote($, newest).catch(unadded) }] : []),
       ...(showsMemory && lines.length && said.send ? [{ k: 's', label: 'send', run: () => press(), primary: true }] : []),
       ...(showsMemory && snap?.lines.length ? [{ k: 'w', label: 'withdraw approved memory', run: () => press(true) }] : []),
       // shortcut: lines past the ninth have only 0, which removes the last one; add paging if Memory grows that long.
