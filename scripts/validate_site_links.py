@@ -13,7 +13,8 @@ This script resolves each link against the working tree instead of the network:
 - A relative `href`, `src` or `srcset` (one URL, no descriptors) must resolve the way the deploy resolves it: a file
   inside `site/`, or a file a `cp <src> _site/<path>` line in
   .github/workflows/pages.yml copies there. Each path part must match the name on
-  disk exactly, the target must be a file, and a `../` path is refused.
+  disk exactly, the target must be a file, and a `../` path is refused. A `#id` after
+  it must name an `id` on that page of `site/`.
 - `https://github.com/MrBinnacle/skills` links resolve to a file in this
   repository (`/blob/main/<path>`, or README.md for the bare repository URL),
   and a fragment must equal the GitHub slug of a heading in that file.
@@ -134,29 +135,33 @@ def check(root: Path) -> list[str]:
     """Every page in site/; a page other than index.html names itself at the end of each error."""
     site = root / "site"
     copies = deploy_copies((root / PAGES_WORKFLOW).read_text(encoding="utf-8"))
-    errors: list[str] = []
+    pages: dict[str, _Links] = {}
     for page in sorted(site.glob("*.html")):
-        html = landing_page(root) if page.name == "index.html" else page.read_text(encoding="utf-8").replace("<wbr>", "")
-        where = "" if page.name == "index.html" else f" ({page.name})"
-        errors += [error + where for error in _check_page(html, root, site, copies)]
+        pages[page.name] = _Links()
+        pages[page.name].feed(landing_page(root) if page.name == "index.html" else page.read_text(encoding="utf-8").replace("<wbr>", ""))
+    errors: list[str] = []
+    for name, links in pages.items():
+        where = "" if name == "index.html" else f" ({name})"
+        errors += [error + where for error in _check_page(links, root, copies, pages)]
     return errors
 
 
-def _check_page(html: str, root: Path, site: Path, copies: dict[str, str]) -> list[str]:
-    parser = _Links()
-    parser.feed(html)
+def _check_page(links: _Links, root: Path, copies: dict[str, str], pages: dict[str, _Links]) -> list[str]:
     errors: list[str] = []
-    for href in parser.refs:
+    for href in links.refs:
         if href.startswith("#"):
-            if href[1:] not in parser.ids:
+            if href[1:] not in links.ids:
                 errors.append(f"{href}: no element with that id on the page")
         elif href.startswith(REPO_URL):
             error = check_repo_link(href, root)
             if error:
                 errors.append(error)
         elif not re.match(r"^[a-z]+:", href):
-            if not (published_file(site, href) or (href in copies and published_file(root, copies[href]))):
+            path, hash_mark, target_id = href.partition("#")
+            if not (published_file(root / "site", path) or (path in copies and published_file(root, copies[path]))):
                 errors.append(f"{href}: not in site/, and no pages.yml cp line copies an existing file there")
+            elif hash_mark and (path not in pages or target_id not in pages[path].ids):
+                errors.append(f"{href}: no element with that id in {path}")
     return errors
 
 

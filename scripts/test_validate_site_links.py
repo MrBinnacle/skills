@@ -135,6 +135,12 @@ def second_page_failures() -> list[str]:
     bad = '<a href="missing.html">x</a><a href="#nowhere">y</a>'
     for label, body, want in (
         ("well-linked second page", good, []),
+        ("link to an id on another page", '<a href="index.html#main">a</a>', []),
+        ("missing id on another page", '<a href="index.html#only-here" id="only-here">a</a>',
+         ["index.html#only-here: no element with that id in index.html (zz.html)"]),
+        ("id on a page that does not exist", '<a href="missing.html#main">a</a>', [f"missing.html#main: {UNRESOLVED} (zz.html)"]),
+        ("id on a file that is not a page", '<a href="assets/favicon.svg#main">a</a>',
+         ["assets/favicon.svg#main: no element with that id in assets/favicon.svg (zz.html)"]),
         ("broken second page", bad, [f"missing.html: {UNRESOLVED} (zz.html)", "#nowhere: no element with that id on the page (zz.html)"]),
     ):
         tmp = _copy_with("")
@@ -182,7 +188,7 @@ def main() -> int:
         print(f"FAIL: {failure}")
     if failures:
         return 1
-    print(f"PASS: site link suite, {len(broken) + 12} checks")
+    print(f"PASS: site link suite, {len(broken) + 16} checks")
     return 0
 
 
