@@ -210,12 +210,15 @@ async function send($: EngineInterface): Promise<void> {
   const question = `Memory for Claude:\n${lines.map(l => `- ${l}`).join('\n')}\n\nGive Claude ${lines.length === 1 ? 'this' : 'these'} ${counted(lines.length)} now?`
   const answer = await $.ui.ask(question, [SEND, NOT_NOW]).catch(() => NOT_NOW)
   if (answer !== SEND) return
-  const at = await $.clock.now()
-  const refusal = await update($, approved, previous => ({ lines, at: Math.max(at, (previous?.at ?? 0) + 1) })) // overwrite: the newest Send replaces what Claude reads
+  // The clock can fail after the yes too: that is a Send that did not happen, so it reads as a refusal.
+  const refusal = await $.clock.now()
+    .then(at => update($, approved, previous => ({ lines, at: Math.max(at, (previous?.at ?? 0) + 1) }))) // overwrite: the newest Send replaces what Claude reads
     .then(() => '', (err: unknown) => err instanceof Error ? err.message : String(err))
   // The engine caches a section answer for the thread; dropping it makes the next turn ask again.
   if (!refusal) $.ui.invalidate('prompt.section')
+  // When only this write fails the Send stands, and the status line says so.
   await update($, view, v => ({ ...v, failed: refusal, refusedLines: lines }))
+    .catch(() => { if (refusal) $.ui.toast(`Not sent. ${refusal}`) })
 }
 
 const COMMANDS = [
@@ -469,6 +472,7 @@ export const register: Register = (on, options) => {
     const newest = thoughts.at(-1)?.text
     const toggle = (n: number, k: string, label: string): Act => ({ k, label,
       run: () => void update($, view, v => ({ ...v, expand: v.expand === n ? 0 : n })) })
+    const unadded = () => $.ui.toast('Memory save failed. No line was added.')
     const press = () => {
       if (sending) return
       sending = true
@@ -478,8 +482,8 @@ export const register: Register = (on, options) => {
       ...(unsaved.some(f => f.id) ? [{ k: 'd', label: 'dismiss failed', run: () => void update($, failed, without(unsaved.flatMap(f => f.id ?? []))).catch(() => undefined) }] : []),
       ...(inline ? [toggle(1, 'm', 'memory'), toggle(2, 'l', 'log')] : []),
       ...(offered.length ? [toggle(4, 'h', 'heads-ups')] : []),
-      ...(writing && room ? [{ k: 'a', label: 'to memory', run: () => addLine($, now) }] : []),
-      ...(!writing && room && newest && lines.at(-1) !== newest ? [{ k: 'p', label: 'last thought to memory', run: () => void promote($, newest) }] : []),
+      ...(writing && room ? [{ k: 'a', label: 'to memory', run: () => addLine($, now).catch(unadded) }] : []),
+      ...(!writing && room && newest && lines.at(-1) !== newest ? [{ k: 'p', label: 'last thought to memory', run: () => void promote($, newest).catch(unadded) }] : []),
       ...(showsMemory && lines.length && said.send ? [{ k: 's', label: 'send', run: press, primary: true }] : []),
       // shortcut: lines past the ninth have only 0, which removes the last one; add paging if Memory grows that long.
       ...(showsMemory && !writing ? rows.slice(0, 9).flatMap(({ id }, i) => id ? [{ k: String(i + 1), label: 'remove', run: () => void update($, draft, without([id])).catch(() => undefined) }] : []) : []),

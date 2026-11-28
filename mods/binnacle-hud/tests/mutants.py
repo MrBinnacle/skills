@@ -41,7 +41,7 @@ MUTANTS = {
     "refusal bound to its lines": [("!!st.refusedLines && same(lines, st.refusedLines)", "true")],
     "a refusal without lines is not drawn": [("!!st.refusedLines && same(lines, st.refusedLines)", "same(lines, st.refusedLines ?? [])")],
     "Send records the refused lines": [("refusedLines: lines }", "refusedLines: undefined }")],
-    "a adds the drawn text": [("run: () => addLine($, now) }", "run: () => read($, typed).then(t => addLine($, t)) }")],
+    "a adds the drawn text": [("run: () => addLine($, now).catch", "run: () => read($, typed).then(t => addLine($, t)).catch")],
     # Memory in Claude's system prompt
     "the section joins only Claude Code's memory section": [("on('prompt.section', { name: 'memory' },", "on('prompt.section',")],
     "the section keeps the engine's text": [("[out.text, memoryText(snap)]", "[memoryText(snap)]")],
@@ -120,6 +120,12 @@ MUTANTS = {
     # Panel defects, 2026-11-28 audit (tests/pane-fixes.test.tsx)
     "one Memory line is counted as 1 line": [("n === 1 ? '1 line' :", "n === 0 ? '1 line' :")],
     "one Memory line is asked as this line": [("lines.length === 1 ? 'this' : 'these'", "'these'")],
+    "a refused a press is reported": [("addLine($, now).catch(unadded)", "addLine($, now).catch(() => undefined)")],
+    "a refused p press is reported": [("promote($, newest).catch(unadded)", "promote($, newest).catch(() => undefined)")],
+    "a clock failure after Send is a refusal": [("await $.clock.now()\n    .then(at =>", "await $.clock.now().catch(() => 0)\n    .then(at =>")],
+    "an unrecorded refusal is toasted": [(".catch(() => { if (refusal) $.ui.toast(`Not sent. ${refusal}`) })", ".catch(() => undefined)")],
+    "a Send that stands shows no Not sent toast": [("if (refusal) $.ui.toast(`Not sent.", "$.ui.toast(`Not sent.")],
+    "a failed Send dialog is not consent": [("[SEND, NOT_NOW]).catch(() => NOT_NOW)", "[SEND, NOT_NOW]).catch(() => SEND)")],
 }
 
 
