@@ -49,25 +49,25 @@ test('dock, empty memory: no send key is drawn or named', async ($, on) => {
 })
 
 test('dock, unsent memory: send and one remove key per line are drawn', async ($, on) => {
-  await start($, on, { view: view(2), memory: ['ship slice 1', 'probe step 2 decides'] })
+  await start($, on, { view: view(2), memory: [{ id: 'm1', text: 'ship slice 1' }, { id: 'm2', text: 'probe step 2 decides' }] })
   const ui = await $.ui.mount(pane('dock', true))
   expect(await keys(ui)).toEqual(['k-1', 'k-2', 'k-s'])
 })
 
 test('dock, memory already in Claude\'s context: no send key', async ($, on) => {
-  await start($, on, { view: view(2), memory: ['ship slice 1'], approved: { lines: ['ship slice 1'], at: 0 } })
+  await start($, on, { view: view(2), memory: [{ id: 'm1', text: 'ship slice 1' }], approved: { lines: ['ship slice 1'], at: 0 } })
   const ui = await $.ui.mount(pane('dock', true))
   expect(await keys(ui)).toEqual(['k-1'])
 })
 
 test('dock, text in the field: a adds it to memory, and no remove key competes', async ($, on) => {
-  await start($, on, { view: view(2), memory: ['ship slice 1'], typed: 'model slice 2' })
+  await start($, on, { view: view(2), memory: [{ id: 'm1', text: 'ship slice 1' }], typed: 'model slice 2' })
   const ui = await $.ui.mount(pane('dock', true))
   expect(await keys(ui)).toEqual(['k-a', 'k-s'])
 })
 
 test('unfocused: no buttons, so no hotkeys to fall through', async ($, on) => {
-  await start($, on, { view: view(2), memory: ['ship slice 1'] })
+  await start($, on, { view: view(2), memory: [{ id: 'm1', text: 'ship slice 1' }] })
   const ui = await $.ui.mount(pane('dock', false))
   expect(await keys(ui)).toEqual([])
 })
@@ -113,7 +113,7 @@ const focusOn = (element: string | undefined) =>
   ({ component: 'Pane', requestId: 'binnacle-hud', plugin: element && 'binnacle-hud', element, origin: { kind: 'person' } }) as any
 
 test('the key line follows the ring: the field shows the Enter hint, a button does not', async ($, on) => {
-  const store: Store = { memory: ['ship slice 1'] }
+  const store: Store = { memory: [{ id: 'm1', text: 'ship slice 1' }] }
   await start($, on, store)
   await $.ui.focus(focusOn('thought'))
   expect(store.view.ring).toBe(1)
@@ -146,7 +146,7 @@ test('strip, log expanded: the field still comes first', { options: { narrow: 's
 })
 
 test('dock, unsent memory: the field comes before send and the remove keys', async ($, on) => {
-  await start($, on, { view: view(0), memory: ['ship slice 1', 'probe step 2 decides'] })
+  await start($, on, { view: view(0), memory: [{ id: 'm1', text: 'ship slice 1' }, { id: 'm2', text: 'probe step 2 decides' }] })
   expect(await fieldFirst(await $.ui.mount(pane('dock', true)))).toBe(true)
 })
 

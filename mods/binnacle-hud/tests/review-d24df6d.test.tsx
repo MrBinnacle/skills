@@ -36,7 +36,7 @@ async function setup($: any, on: any, initial: Record<string, any>, holdDismiss 
 }
 for (const placement of ['dock', 'inline'] as const) {
   test(`review ${placement}: a refused approval write says Not sent, with the reason`, {options: {narrow: 'strip'}}, async ($, on) => {
-    const s = await setup($, on, {memory: ['approved synthetic line'], view: {ring: 2, expand: 1, failed: ''}})
+    const s = await setup($, on, {memory: [{ id: 'm1', text: 'approved synthetic line' }], view: {ring: 2, expand: 1, failed: ''}})
     const ui = await $.ui.mount(pane(placement))
     await ui.press({key: 'k-s'}); await s.clock.settle(); await ui.unmount()
     const after = await $.ui.mount(pane(placement))
@@ -64,7 +64,7 @@ test(`review: overlapping dismissals preserve fresh failure, old text=${visible}
 }
 
 test('review: stale drawn dismissal cannot consume a fresh equal-text failure before redraw', async ($, on) => {
-  const s = await setup($, on, {failed: ['new unseen failure']}, false, true)
+  const s = await setup($, on, {failed: [{ id: 'f1', text: 'new unseen failure' }]}, false, true)
   const ui = await $.ui.mount(pane())
   await ui.press({key: 'k-d'}); await s.otherDismissed.promise
   expect(s.cell('failed').value).toEqual([])

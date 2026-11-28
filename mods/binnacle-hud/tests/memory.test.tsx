@@ -49,7 +49,7 @@ const until = async (ui: any, ok: () => boolean) => { for (let i = 0; i < 50 && 
 
 for (const answer of ['Not now', 'yes please']) {
   test(`Send answered "${answer}" approves nothing`, async ($, on) => {
-    const store: Store = { memory: ['ship slice 1', 'probe step 2 decides'] }
+    const store: Store = { memory: [{ id: 'm1', text: 'ship slice 1' }, { id: 'm2', text: 'probe step 2 decides' }] }
     await start($, on, store, () => answer)
     const ui = await $.ui.mount(pane())
     await ui.press({ key: 'k-s' })
@@ -59,7 +59,7 @@ for (const answer of ['Not now', 'yes please']) {
 }
 
 test('Send and yes approves exactly the draft lines, and adds no conversation row', async ($, on) => {
-  const store: Store = { memory: ['ship slice 1', 'probe step 2 decides'] }
+  const store: Store = { memory: [{ id: 'm1', text: 'ship slice 1' }, { id: 'm2', text: 'probe step 2 decides' }] }
   const session = mock.session(on)
   const asked: string[] = []
   await start($, on, store, () => 'Send', asked)
@@ -72,7 +72,7 @@ test('Send and yes approves exactly the draft lines, and adds no conversation ro
 })
 
 test('an edit after Send leaves the approved snapshot and says the lines changed', async ($, on) => {
-  const store: Store = { memory: ['ship slice 1', 'probe step 2 decides'] }
+  const store: Store = { memory: [{ id: 'm1', text: 'ship slice 1' }, { id: 'm2', text: 'probe step 2 decides' }] }
   await start($, on, store)
   let ui = await $.ui.mount(pane())
   await ui.press({ key: 'k-s' })
@@ -87,7 +87,7 @@ test('an edit after Send leaves the approved snapshot and says the lines changed
 })
 
 test('an edit during the confirmation does not change what is sent', async ($, on) => {
-  const store: Store = { memory: ['ship slice 1'] }
+  const store: Store = { memory: [{ id: 'm1', text: 'ship slice 1' }] }
   const asked: string[] = []
   let release = (_: string) => {}
   await start($, on, store, () => new Promise<string>(r => { release = r }), asked)
@@ -95,7 +95,7 @@ test('an edit during the confirmation does not change what is sent', async ($, o
   const sending = ui.press({ key: 'k-s' })
   await until(ui, () => asked.length > 0)
   expect(asked[0]).toContain('- ship slice 1')
-  store.memory = ['ship slice 1', 'added while asked']
+  store.memory = [{ id: 'm1', text: 'ship slice 1' }, { id: 'm2', text: 'added while asked' }]
   release('Send')
   await sending
   expect(store.approved).toEqual({ lines: ['ship slice 1'], at: NOW })
@@ -103,7 +103,7 @@ test('an edit during the confirmation does not change what is sent', async ($, o
 })
 
 test('a second Send while the confirmation is open asks nothing more', async ($, on) => {
-  const store: Store = { memory: ['ship slice 1'] }
+  const store: Store = { memory: [{ id: 'm1', text: 'ship slice 1' }] }
   const asked: string[] = []
   const releases: ((answer: string) => void)[] = []
   await start($, on, store, () => new Promise<string>(r => { releases.push(r) }), asked)
@@ -120,7 +120,7 @@ test('a second Send while the confirmation is open asks nothing more', async ($,
 
 test('a refused Send keeps the earlier snapshot and says why in words', async ($, on) => {
   const earlier = { lines: ['ship slice 1'], at: NOW - 3_600_000 }
-  const store: Store = { memory: ['ship slice 1', 'new line'], approved: earlier }
+  const store: Store = { memory: [{ id: 'm1', text: 'ship slice 1' }, { id: 'm2', text: 'new line' }], approved: earlier }
   await start($, on, store, () => 'Send', [], 'policy says no')
   const ui = await $.ui.mount(pane())
   await ui.press({ key: 'k-s' })
@@ -131,7 +131,7 @@ test('a refused Send keeps the earlier snapshot and says why in words', async ($
 })
 
 test('a refused Send with nothing approved before approves nothing', async ($, on) => {
-  const store: Store = { memory: ['ship slice 1'] }
+  const store: Store = { memory: [{ id: 'm1', text: 'ship slice 1' }] }
   await start($, on, store, () => 'Send', [], 'policy says no')
   const ui = await $.ui.mount(pane())
   await ui.press({ key: 'k-s' })
@@ -141,7 +141,7 @@ test('a refused Send with nothing approved before approves nothing', async ($, o
 
 test('a Log keep never touches Memory', async ($, on) => {
   const approved = { lines: ['ship slice 1'], at: NOW }
-  const store: Store = { memory: ['ship slice 1'], approved }
+  const store: Store = { memory: [{ id: 'm1', text: 'ship slice 1' }], approved }
   await start($, on, store)
   const memory = store.memory
   await $.ui.mount(pane())
@@ -152,7 +152,7 @@ test('a Log keep never touches Memory', async ($, on) => {
 })
 
 test('nothing sent yet reads Not sent., and the strip says it in words too', { options: { narrow: 'strip' } }, async ($, on) => {
-  await start($, on, { memory: ['ship slice 1'] })
+  await start($, on, { memory: [{ id: 'm1', text: 'ship slice 1' }] })
   expect(await shown(await $.ui.mount(pane('inline')))).toContain('Not sent.')
 })
 
@@ -184,7 +184,7 @@ test('p copies the newest Log thought into Memory and keeps it in the Log', asyn
 })
 
 test('p is not offered when the newest Log thought is already a Memory line', async ($, on) => {
-  const store: Store = { memory: ['ship slice 1'], log: [thought('ship slice 1')], typed: '' }
+  const store: Store = { memory: [{ id: 'm1', text: 'ship slice 1' }], log: [thought('ship slice 1')], typed: '' }
   await start($, on, store)
   const ui = await $.ui.mount(pane())
   expect(await shown(ui)).not.toContain('"k-p"')
@@ -192,7 +192,7 @@ test('p is not offered when the newest Log thought is already a Memory line', as
 
 
 test('two approvals in the same clock tick cannot share a delivery receipt', async ($, on) => {
-  const store: Store = { memory: ['new'], approved: { lines: ['old'], at: NOW }, delivered: { at: NOW, since: NOW } }
+  const store: Store = { memory: [{ id: 'm1', text: 'new' }], approved: { lines: ['old'], at: NOW }, delivered: { at: NOW, since: NOW } }
   await start($, on, store)
   const ui = await $.ui.mount(pane())
   await ui.press({ key: 'k-s' })

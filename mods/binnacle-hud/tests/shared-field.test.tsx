@@ -112,7 +112,7 @@ test('REVIEW empty input offers no add, keeps nothing, and never sends or touche
 
 test('REVIEW pending Send freezes candidate through actual remove action; approve waits for its write; double Send stays single', async ($, on) => {
   const earlier = { lines: ['previous approved'], at: 0 }
-  const store: any = { memory: ['candidate A', 'candidate B'], approved: earlier }
+  const store: any = { memory: [{ id: 'm1', text: 'candidate A' }, { id: 'm2', text: 'candidate B' }], approved: earlier }
   const ask = deferred(), write = deferred()
   let writing = false
   const events = await start($, on, store, { ask: () => ask.promise, beforeSet: async (e: any) => { if (e.key === 'approved') { writing = true; await write.promise } } })
@@ -136,7 +136,7 @@ test('REVIEW pending Send freezes candidate through actual remove action; approv
 
 test('REVIEW dismissed ask and refused write keep previous approval and allow a later retry', async ($, on) => {
   const earlier = { lines: ['old'], at: 0 }
-  const store: any = { memory: ['new'], approved: earlier }
+  const store: any = { memory: [{ id: 'm1', text: 'new' }], approved: earlier }
   let refuse = true
   const events = await start($, on, store, {
     refuse: (e: any) => refuse && e.key === 'approved' ? 'state offline' : undefined,

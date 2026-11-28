@@ -1,6 +1,6 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
-import type { Approved, Delivered, Entry, Note, Notes, Row, Saved, Thought, View } from '../types'
+import type { Approved, Delivered, Entry, Note, Notes, Thought, View } from '../types'
 
 // Binnacle HUD. The mod does not send the Log to Claude; absence from later
 // model requests is unverified. Memory holds a draft and the snapshot a confirmed
@@ -25,10 +25,10 @@ const NOT_NOW = 'Not now'
 const CANCEL = 'Cancel'
 const typed = atom({ plugin: 'binnacle-hud', key: 'typed' } as const, '')
 const kept = atom({ plugin: 'binnacle-hud', key: 'log' } as const, [] as Thought[])
-const failed = atom({ plugin: 'binnacle-hud', key: 'failed' } as const, [] as Saved[])
+const failed = atom({ plugin: 'binnacle-hud', key: 'failed' } as const, [] as Entry[])
 // Counts edits for both capture actions: equality cannot identify a retyped draft.
 let edits = 0
-const draft = atom({ plugin: 'binnacle-hud', key: 'memory' } as const, [] as Saved[])
+const draft = atom({ plugin: 'binnacle-hud', key: 'memory' } as const, [] as Entry[])
 const approved = atom({ plugin: 'binnacle-hud', key: 'approved' } as const, null as Approved | null)
 const delivered = atom({ plugin: 'binnacle-hud', key: 'delivered' } as const, null as Delivered | null)
 // `free` is true until a note takes a turn of its own, and again once the person sends a message, so a note's turn
@@ -129,11 +129,8 @@ export const whyNoDock = (isFullscreen: boolean | undefined, columns: number | u
 const hhmm = (at: number | string) => new Date(at).toTimeString().slice(0, 5)
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((l, i) => l === b[i])
 
-const entry = (text: string): Entry => ({ id: crypto.randomUUID(), text })
 // An id is only ever minted, never derived from a value, so it cannot recur.
-// A bare string (4.1.0) has none until session.start mints one, and no key acts on it.
-const entries = (saved: readonly Saved[]): Row[] => saved.map(s => typeof s === 'string' ? { id: null, text: s } : s)
-const minted = (saved: readonly Saved[]): Saved[] => saved.map(s => typeof s === 'string' ? entry(s) : s)
+const entry = (text: string): Entry => ({ id: crypto.randomUUID(), text })
 
 const memoryText = (snap: Approved) => [`Memory the operator approved at ${hhmm(snap.at)}:`, ...snap.lines].join('\n')
 
@@ -194,17 +191,17 @@ async function addLine($: EngineInterface, text: string): Promise<void> {
 
 async function promote($: EngineInterface, shown: string): Promise<void> {
   const line = entry(clip(shown))
-  await update($, draft, saved => entries(saved).at(-1)?.text === line.text || saved.length >= MEMORY_MAX ? saved : [...saved, line])
+  await update($, draft, saved => saved.at(-1)?.text === line.text || saved.length >= MEMORY_MAX ? saved : [...saved, line])
 }
 
 // Each caller names its atom at the update call, which the hooks scan requires.
-const without = (ids: readonly string[]) => (saved: readonly Saved[]) => saved.filter(s => typeof s === 'string' || !ids.includes(s.id))
+const without = (ids: readonly string[]) => (saved: readonly Entry[]) => saved.filter(s => !ids.includes(s.id))
 
 // The lines are frozen when Send is pressed: the question and the snapshot
 // carry that one value, whatever the draft becomes meanwhile. The prompt
 // section reads the snapshot, so writing it is the Send.
 async function send($: EngineInterface): Promise<void> {
-  const lines = entries(await read($, draft)).map(l => l.text)
+  const lines = (await read($, draft)).map(l => l.text)
   if (!lines.length) return
   const question = `Memory for Claude:\n${lines.map(l => `- ${l}`).join('\n')}\n\nGive Claude these ${lines.length} lines now?`
   const answer = await $.ui.ask(question, [SEND, NOT_NOW]).catch(() => NOT_NOW)
@@ -233,13 +230,10 @@ export const register: Register = (on, options) => {
   let rowLines: number | undefined
 
   // A hook that throws is skipped from that point, so a refused command name
-  // and a failed migration read are caught, and the pane, the migrations and
-  // both registers come before the version read.
+  // is caught, and the pane and both registers come before the version read.
   on('session.start', async ($, e, next) => {
     // Unasked, the pane waits undrawn below 144 columns (d.ts 2532-2533).
     void $.ui.open(pane).catch((err: unknown) => $.ui.toast(`binnacle-hud could not open the HUD: ${err instanceof Error ? err.message : String(err)}. Run /hud to try again.`))
-    if ((await read($, draft).catch(() => [])).some(s => typeof s === 'string')) await update($, draft, minted).catch(() => undefined)
-    if ((await read($, failed).catch(() => [])).some(s => typeof s === 'string')) await update($, failed, minted).catch(() => undefined)
     for (const command of COMMANDS) {
       await $.command.register(command).catch(() => $.ui.toast(`binnacle-hud could not register /${command.name}: Claude Code refused the name.`))
     }
@@ -356,9 +350,9 @@ export const register: Register = (on, options) => {
     const { Box, Text, Button, Input } = $.ui.resolve(e)
     const st = await read($, view)
     const now = await read($, typed)
-    const unsaved = entries(await read($, failed))
+    const unsaved = await read($, failed)
     const thoughts = await read($, kept)
-    const rows = entries(await read($, draft))
+    const rows = await read($, draft)
     const lines = rows.map(r => r.text)
     const last = rows.at(-1)?.id
     const snap = await read($, approved)
@@ -415,7 +409,7 @@ export const register: Register = (on, options) => {
 
     // --- heads-ups ---------------------------------------------------------
     // One line each until opened; opened, each note shows whole, with how it reached Claude and any write-up.
-    const opened = st.expand === 4 // 3 was Watch: a session that still holds it reads as closed
+    const opened = st.expand === 4
     const headsUps = (
       <Box flexDirection="column">
         {header('Heads-ups', offered.length ? `${offered.length} this session` : 'none yet')}
@@ -474,14 +468,14 @@ export const register: Register = (on, options) => {
       return send($).finally(() => { sending = false })
     }
     const acts: Act[] = [
-      ...(unsaved.some(f => f.id) ? [{ k: 'd', label: 'dismiss failed', run: () => void update($, failed, without(unsaved.flatMap(f => f.id ?? []))).catch(() => undefined) }] : []),
+      ...(unsaved.length ? [{ k: 'd', label: 'dismiss failed', run: () => void update($, failed, without(unsaved.map(f => f.id))).catch(() => undefined) }] : []),
       ...(inline ? [toggle(1, 'm', 'memory'), toggle(2, 'l', 'log')] : []),
       ...(offered.length ? [toggle(4, 'h', 'heads-ups')] : []),
       ...(writing && room ? [{ k: 'a', label: 'to memory', run: () => addLine($, now) }] : []),
       ...(!writing && room && newest && lines.at(-1) !== newest ? [{ k: 'p', label: 'last thought to memory', run: () => void promote($, newest) }] : []),
       ...(showsMemory && lines.length && said.send ? [{ k: 's', label: 'send', run: press, primary: true }] : []),
       // shortcut: lines past the ninth have only 0, which removes the last one; add paging if Memory grows that long.
-      ...(showsMemory && !writing ? rows.slice(0, 9).flatMap(({ id }, i) => id ? [{ k: String(i + 1), label: 'remove', run: () => void update($, draft, without([id])).catch(() => undefined) }] : []) : []),
+      ...(showsMemory && !writing ? rows.slice(0, 9).map(({ id }, i) => ({ k: String(i + 1), label: 'remove', run: () => void update($, draft, without([id])).catch(() => undefined) })) : []),
       ...(showsMemory && !writing && rows.length > 9 && last ? [{ k: '0', label: 'remove last', run: () => void update($, draft, without([last])).catch(() => undefined) }] : []),
     ]
     const rail = focused && (

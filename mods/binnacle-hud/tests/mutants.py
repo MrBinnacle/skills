@@ -17,20 +17,14 @@ SOURCE = ROOT / "hooks" / "register.tsx"
 MUTANTS = {
     # Send record and failed keeps (#665)
     "a refused snapshot write is reported": [(".then(() => '', (err: unknown) => err instanceof Error ? err.message : String(err))", ".then(() => '')")],
-    "dismiss drops only the drawn ids": [("without(unsaved.flatMap(f => f.id ?? []))", "() => []")],
-    "d shown only when something failed": [("...(unsaved.some(f => f.id) ? [{ k: 'd'", "...(true ? [{ k: 'd'")],
-    "d needs an entry with an id": [("...(unsaved.some(f => f.id) ? [{ k: 'd'", "...(unsaved.length ? [{ k: 'd'")],
+    "dismiss drops only the drawn ids": [("without(unsaved.map(f => f.id))", "() => []")],
+    "d shown only when something failed": [("...(unsaved.length ? [{ k: 'd'", "...(true ? [{ k: 'd'")],
     "entry id is minted, not its text": [("({ id: crypto.randomUUID(), text })", "({ id: text, text })")],
-    "bare string gets no id": [("{ id: null, text: s }", "{ id: s, text: s }")],
-    "bare string keeps its text": [("{ id: null, text: s }", "{ id: null, text: '' }")],
-    "start mints a 4.1.0 Memory": [("    if ((await read($, draft).catch(() => [])).some(s => typeof s === 'string')) await update($, draft, minted).catch(() => undefined)\n", "")],
-    "start mints 4.1.0 failed keeps": [("    if ((await read($, failed).catch(() => [])).some(s => typeof s === 'string')) await update($, failed, minted).catch(() => undefined)\n", "")],
     "remove acts on the drawn entry": [("without([id])", "without([rows[0]!.id!])")],
-    "remove matches by id, not text": [("saved.filter(s => typeof s === 'string' || !ids.includes(s.id))",
-                                        "saved.filter(s => typeof s === 'string' || !saved.some(x => typeof x !== 'string' && ids.includes(x.id) && x.text === s.text))")],
+    "remove matches by id, not text": [("saved.filter(s => !ids.includes(s.id))",
+                                        "saved.filter(s => !saved.some(x => ids.includes(x.id) && x.text === s.text))")],
     "p copies the thought on screen": [("promote($, newest)", "read($, kept).then(k => promote($, k.at(-1)!.text))")],
     "remove last acts on the drawn last": [("without([last])", "without([rows[0]!.id!])")],
-    "0 targets the line shown last": [("rows.at(-1)?.id", "rows.findLast(r => r.id)?.id")],
     # Refusal wording and the stale-refusal draw (#666)
     "status stays beside a refusal when a Send stands": [("!(refused && !snap)", "!refused")],
     "a refusal with no Send says Not sent once": [("!(refused && !snap)", "true")],
@@ -110,13 +104,11 @@ MUTANTS = {
     "strip opens the Log at 2": [("st.expand === 2 ? log", "st.expand === 3 ? log")],
     "docked heads-up details stop at three lines": [("<Text wrap=\"wrap\" maxLines={inline ? undefined : rowLines}>{n.explanation}", "<Text wrap=\"wrap\">{n.explanation}")],
     "strip heads-up details are whole": [("maxLines={inline ? undefined : rowLines}>{n.explanation}", "maxLines={rowLines}>{n.explanation}")],
-    # PR 688 verifier rows, and the migration reads before the registers
+    # PR 688 verifier rows
     "the pane redraws once the version is known": [("    if (rowLines) $.ui.invalidate('ui.render')\n", "")],
     "the release base decides maxLines": [("takesMaxLines(v.base ?? v.version)", "takesMaxLines(v.version)")],
     "strip Memory rows take no maxLines": [("maxLines={inline ? undefined : rowLines}><Text dimColor>{i + 1}", "maxLines={rowLines}><Text dimColor>{i + 1}")],
     "a failed long keep shows no cut toast": [("  if (saved !== 'kept') return\n  if (isLong(text))", "  if (isLong(text)) $.ui.toast('binnacle-hud kept the first 2000 characters. The rest was dropped.')\n  if (saved !== 'kept') return\n  if (false)")],
-    "an unreadable Memory does not skip the registers": [("read($, draft).catch(() => [])", "read($, draft)")],
-    "an unreadable failed list does not skip the registers": [("read($, failed).catch(() => [])", "read($, failed)")],
 }
 
 
