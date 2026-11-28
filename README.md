@@ -93,8 +93,8 @@ This installs the cards, the four guards and the Binnacle HUD. `pi list` confirm
 | [`eol-guard`](mechanisms/eol-guard/) | Tells the agent when it has converted a file's line endings. | Pi |
 | [`reviewer`](mechanisms/reviewer/) | Reviews a diff in a fresh read-only session. | Pi |
 | [`session-packet`](mechanisms/session-packet/) | Hands a session's state to the next one. | Pi |
-| [`binnacle-hud`](mechanisms/binnacle-hud/) | A panel for your own notes, the lines you want the agent to keep, and an observer that reads the session and raises at most one note; a note reaches the agent only in `forward` mode. | Pi |
-| [`binnacle-hud`](mods/binnacle-hud/README.md) | A side panel for your own notes, and for the lines you want Claude to keep. | Claude Code |
+| [`binnacle-hud`](mechanisms/binnacle-hud/) | A panel for your thoughts, confirmed Memory and session observations. Send an open observer note yourself, or enable `forward` mode for eligible automatic delivery. | Pi |
+| [`binnacle-hud`](mods/binnacle-hud/README.md) | A side panel for your thoughts, confirmed Memory and Claude Code's built-in heads-ups, with automatic note routing. | Claude Code |
 | [`tips-anywhere`](mods/tips-anywhere/README.md) | Brings Claude Code's "You should know" notes to the phone app. | Claude Code |
 | [Cards](CATALOG.md) | A card for each mistake, grouped by subject. | Claude Code, Pi |
 
