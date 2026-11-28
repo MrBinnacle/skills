@@ -127,6 +127,7 @@ export const whyNoDock = (isFullscreen: boolean | undefined, columns: number | u
   : undefined
 
 const hhmm = (at: number | string) => new Date(at).toTimeString().slice(0, 5)
+const counted = (n: number) => n === 1 ? '1 line' : `${n} lines`
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((l, i) => l === b[i])
 
 const entry = (text: string): Entry => ({ id: crypto.randomUUID(), text })
@@ -213,7 +214,7 @@ async function send($: EngineInterface, withdraw = false): Promise<void> {
   if (withdraw && !prior?.lines.length) return
   if (!withdraw && !lines.length) return
   const action = withdraw ? 'Withdraw' : SEND
-  const question = withdraw ? `Withdraw these instructions from future prompts? Your draft stays.\n\n${prior?.lines.join('\n')}` : `Memory for Claude:\n${lines.map(l => `- ${l}`).join('\n')}\n\nGive Claude these ${lines.length} lines now?`
+  const question = withdraw ? `Withdraw these instructions from future prompts? Your draft stays.\n\n${prior?.lines.join('\n')}` : `Memory for Claude:\n${lines.map(l => `- ${l}`).join('\n')}\n\nGive Claude ${lines.length === 1 ? 'this' : 'these'} ${counted(lines.length)} now?`
   const answer = await $.ui.ask(question, [action, NOT_NOW]).catch(() => NOT_NOW)
   if (answer !== action) return
   const at = await $.clock.now()
@@ -412,7 +413,7 @@ export const register: Register = (on, options) => {
     // The status is its own wrapped line, so its words survive a narrow pane.
     const memory = (
       <Box flexDirection="column">
-        {header('Memory', lines.length ? `${lines.length} lines` : 'empty')}
+        {header('Memory', lines.length ? counted(lines.length) : 'empty')}
         {!(refused && !snap) && <Text wrap="wrap" color={said.tone ? TONE[said.tone] : undefined} dimColor={!said.tone}>{status}</Text>}
         {refused && <Text wrap="wrap" color={TONE.warning}>{refused}</Text>}
         {!!snap?.lines.length && !same(lines, snap.lines) && quiet(`Approved snapshot:\n${snap.lines.join('\n')}\nWorking draft:`)}
