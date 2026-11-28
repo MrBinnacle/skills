@@ -136,7 +136,7 @@
 
     <section class="paths" aria-labelledby="paths-h">
       <h2 id="paths-h">Three paths, three rules</h2>
-      <p>The paths run side by side. A Log thought can stay a Log thought. A Memory line does not have to start in the Log. A note starts in the session, not with you. Each host keeps its own wording, so the limits below are per host.</p>
+      <p>The paths run side by side. A Log thought can stay a Log thought. A Memory line does not have to start in the Log. A note starts in the session, not with you. Your approval of Memory is separate from automatic note routing: a session observation can reach the agent without your confirmation. Each host keeps its own wording, so the limits below are per host.</p>
 
       <div class="path" id="log">
         <h3>Log</h3>
@@ -156,7 +156,7 @@
           <dt>Both</dt>
           <dd>Edits you make while the question is open stay in the draft and do not change this Send. Memory lasts for the session; a new session starts empty.</dd>
           <dt>Claude Code</dt>
-          <dd>After Send the panel says “Sent at HH:MM. Not yet in Claude’s instructions.” It says “In Claude’s instructions since HH:MM.” only after its hook has added exactly those lines to Claude Code’s memory section. Another plugin could still change that section, and the hook cannot tell whether the prompt was built for a subagent. A Send makes Claude Code rewrite its prompt cache once. That the lines survive a real compaction follows from where they sit; it has not been observed.</dd>
+          <dd>After Send the panel says “Sent at HH:MM. Not yet in Claude’s instructions.” It says “In Claude’s instructions since HH:MM.” only after its hook has added exactly those lines to Claude Code’s memory section. Another plugin could still change that section, and the hook cannot tell whether the prompt was built for a subagent. A Send makes Claude Code rewrite its prompt cache once, with extra cost and latency on the next request; earlier thinking blocks are lost according to the released README. That the lines survive a real compaction follows from where they sit; it has not been observed.</dd>
           <dt>Pi</dt>
           <dd>The line above the editor says “Memory sent”, then “Memory in instructions” once a request’s system section equals the approved text. The end-to-end test checks that sent Memory reaches the agent after <code>/compact</code>. Sending an empty Memory withdraws it.</dd>
         </dl>
@@ -169,14 +169,14 @@
           <dt>Claude Code</dt>
           <dd>The mod takes the heads-ups that Claude Code’s built-in side agent offers and gives each one to Claude with no key press. At most one note starts a turn for each message you send; later notes go with your next message. The mod tells Claude to weigh each note and act on it if it holds; nothing asks you first. A note can repeat text that reached the session from files, tool output or web pages, and how far the mod’s framing lowers the chance that Claude follows a planted instruction has not been measured. This mod’s route has not yet run in a live session.</dd>
           <dt>Pi</dt>
-          <dd id="pi-observer">A second model call reads the new turns after every 6 agent turns, or when the agent hands back with at least 3 unread, and raises a note only when it can quote the record. Until you change it, the observer runs in <code>panel</code> mode: the note stays with you, and the observer never starts a turn on its own. Your Send from the menu can. In <code>forward</code> mode a note also goes to a busy agent before its next model call, or to an idle one with your next message, unless the observer judged the agent already knows it.</dd>
+          <dd id="pi-observer">A second model call reads the new turns after every 6 agent turns, or when the agent hands back with at least 3 unread, and raises a note only when it can quote the record. Until you change it, the observer runs in <code>panel</code> mode: the note stays with you, and the observer never starts a run on its own in this release. Your Send from the menu can. In <code>forward</code> mode a note also goes to a busy agent before its next model call, or to an idle one with your next message, unless the observer judged the agent already knows it.</dd>
         </dl>
       </div>
     </section>
 
     <section class="checked" aria-labelledby="checked-h">
       <h2 id="checked-h">What was checked</h2>
-      <p>This page has no screenshots yet. The figures are diagrams drawn from the code, not captures of a session.</p>
+      <p>This page has no screenshots yet. The figures are diagrams drawn from the code, not captures of a session. The Pi README reports a retrospective evaluation of an earlier observer prompt: 4 of 20 notes were judged worth receiving, and none were judged untrue. The same model judged the recorded sessions in hindsight. These are not delivered-note results or a measured recall rate; the shipped prompt's usefulness remains to be established.</p>
       <ul>
         <li><strong>Pi.</strong> The consent rules run end to end against Pi’s real agent loop, session store and extension loader, with only the model’s replies scripted. With the unit tests beside it, the suite fails on each of eleven faults planted in the code (Pi 1.6.1, 2026-11-26).</li>
         <li><strong>Claude Code.</strong> On 2.1.319, a thought kept from the phone left the session at 0 turns, and a conversation export held the <code>/log</code> command and its reply but not the thought. The Memory mechanism reached the model on the next turn in a headless probe on 2.1.325.</li>
@@ -286,14 +286,14 @@
           <tbody>
             <tr><td>Grounded note</td><td><code>later turns settled it</code> (recheck, up to 3 reads)</td><td>Stale, never shown</td><td>Nothing</td></tr>
             <tr><td>Grounded note</td><td><code>look cancelled</code> [observer mode change, tree change or shutdown]</td><td>Dropped, read again</td><td>Nothing. The cursor stays, so the next look reads those turns again.</td></tr><tr><td>Grounded note</td><td>[panel mode, or the observer judged the agent already knows it]</td><td>For you only</td><td>Nothing</td></tr>
-            <tr><td>Grounded note</td><td>[forward, agent busy]</td><td>Steered into the run</td><td>The note, before its next model call. A note that arrives during the run's last model call makes Pi run one more model call to read it (measured on Pi 1.7.0).</td></tr>
+            <tr><td>Grounded note</td><td>[forward, agent busy]</td><td>Steered into the run</td><td>The note, before its next model call. A note that arrives during the run's last model call makes Pi run one more model call to read it (measured on Pi 1.7.0 in the post-release #741 test; this specific case has not been independently rerun against the v4.3.4 tag).</td></tr>
             <tr><td>Grounded note</td><td>[forward, agent idle], or the steer is refused</td><td>Waits for your next message</td><td>Nothing yet</td></tr>
             <tr><td>Waits for your next message</td><td><code>your next message</code> [still forward, note not closed]</td><td>Sent with your message</td><td>The note beside your message</td></tr>
             <tr><td>Waits for your next message</td><td><code>leave forward</code> with <code>/hud observer</code> in this Pi</td><td>For you only</td><td>Nothing</td></tr>
             <tr><td>An open note not yet sent (the menu lists the four newest)</td><td><code>Send</code> from the menu</td><td>You sent it</td><td>The note. It steers a busy agent or starts a turn on an idle one.</td></tr>
           </tbody>
         </table>
-        <p>Marking a note Useful, I knew this, Wrong or Dismiss closes it. A reply the HUD cannot read moves no cursor, so the next look reads those turns again; a valid empty reply is a review that found nothing and does move it.</p>
+        <p>Marking a note Useful, I knew this, Wrong or Dismiss closes it. A reply the HUD cannot read moves no cursor, so the next look reads those turns again; a valid empty reply is a review that found nothing and does move it. A stale-note recheck can fail or reach its three-read limit and still show a note. A matching quote establishes that the evidence text exists, not that the note is correct, current or worth interrupting the agent for.</p>
         <p class="src"><a href="https://github.com/MrBinnacle/skills/blob/main/mechanisms/binnacle-hud/transitions/observer.dot">Diagram source</a> · <a href="https://github.com/MrBinnacle/skills/blob/main/mechanisms/binnacle-hud/index.ts">Code</a> · <a href="https://github.com/MrBinnacle/skills/blob/main/mechanisms/binnacle-hud/index.test.ts">Tests</a> · <a href="https://github.com/MrBinnacle/skills/blob/main/mechanisms/binnacle-hud/README.md#a-notes-life-checked">The note’s lifecycle, model-checked</a></p>
       </figure>
     </section>
