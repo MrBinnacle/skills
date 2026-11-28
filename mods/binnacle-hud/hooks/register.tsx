@@ -127,6 +127,7 @@ export const whyNoDock = (isFullscreen: boolean | undefined, columns: number | u
   : undefined
 
 const hhmm = (at: number | string) => new Date(at).toTimeString().slice(0, 5)
+const counted = (n: number) => n === 1 ? '1 line' : `${n} lines`
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((l, i) => l === b[i])
 
 const entry = (text: string): Entry => ({ id: crypto.randomUUID(), text })
@@ -206,7 +207,7 @@ const without = (ids: readonly string[]) => (saved: readonly Saved[]) => saved.f
 async function send($: EngineInterface): Promise<void> {
   const lines = entries(await read($, draft)).map(l => l.text)
   if (!lines.length) return
-  const question = `Memory for Claude:\n${lines.map(l => `- ${l}`).join('\n')}\n\nGive Claude these ${lines.length} lines now?`
+  const question = `Memory for Claude:\n${lines.map(l => `- ${l}`).join('\n')}\n\nGive Claude ${lines.length === 1 ? 'this' : 'these'} ${counted(lines.length)} now?`
   const answer = await $.ui.ask(question, [SEND, NOT_NOW]).catch(() => NOT_NOW)
   if (answer !== SEND) return
   const at = await $.clock.now()
@@ -402,7 +403,7 @@ export const register: Register = (on, options) => {
     // The status is its own wrapped line, so its words survive a narrow pane.
     const memory = (
       <Box flexDirection="column">
-        {header('Memory', lines.length ? `${lines.length} lines` : 'empty')}
+        {header('Memory', lines.length ? counted(lines.length) : 'empty')}
         {!(refused && !snap) && <Text wrap="wrap" color={said.tone ? TONE[said.tone] : undefined} dimColor={!said.tone}>{status}</Text>}
         {refused && <Text wrap="wrap" color={TONE.warning}>{`Not sent. ${refused}`}</Text>}
         {rows.map((r, i) => (

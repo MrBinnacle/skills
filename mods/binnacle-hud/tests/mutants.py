@@ -117,6 +117,9 @@ MUTANTS = {
     "a failed long keep shows no cut toast": [("  if (saved !== 'kept') return\n  if (isLong(text))", "  if (isLong(text)) $.ui.toast('binnacle-hud kept the first 2000 characters. The rest was dropped.')\n  if (saved !== 'kept') return\n  if (false)")],
     "an unreadable Memory does not skip the registers": [("read($, draft).catch(() => [])", "read($, draft)")],
     "an unreadable failed list does not skip the registers": [("read($, failed).catch(() => [])", "read($, failed)")],
+    # Panel defects, 2026-11-28 audit (tests/pane-fixes.test.tsx)
+    "one Memory line is counted as 1 line": [("n === 1 ? '1 line' :", "n === 0 ? '1 line' :")],
+    "one Memory line is asked as this line": [("lines.length === 1 ? 'this' : 'these'", "'these'")],
 }
 
 

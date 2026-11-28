@@ -1,0 +1,57 @@
+import { expect, mock, test } from 'claude-code/testing'
+
+// Panel defects from the 2026-11-28 audit of 09baae2; each test failed there.
+
+const NOW = Date.UTC(2026, 10, 23, 14, 2)
+const pane = (placement: 'dock' | 'inline' = 'dock', columns = 160) => ({
+  plugin: 'binnacle-hud', component: 'Pane', requestId: 'binnacle-hud', surface: 'terminal',
+  viewport: { columns, rows: 40, isFullscreen: true },
+  props: { title: 'Binnacle', isFocused: true, bodyColumns: placement === 'dock' ? 46 : columns - 10, placement, scroll: { offset: 0, bodyRows: placement === 'dock' ? 32 : 8 }, view: {} },
+}) as const
+
+type Opts = { deny?: string[]; askAnswer?: string; clockThrows?: boolean }
+const start = async ($: any, on: any, store: Record<string, any> = {}, opts: Opts = {}) => {
+  const w = { store, toasts: [] as string[], asked: [] as string[] }
+  const versions: Record<string, number> = {}
+  on('ui.invalidate', () => ({ value: undefined }))
+  on('command.register', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.toast', (_: unknown, e: { text: string }) => { w.toasts.push(e.text); return { value: undefined } })
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  on('state.get', (_: unknown, e: { key: string }) => ({ value: { value: store[e.key], version: versions[e.key] ?? 0 } }))
+  on('state.set', (_: unknown, e: { key: string; value: unknown; ifVersion?: number }) => {
+    if (opts.deny?.includes(e.key)) return { deny: 'disk full' }
+    if (e.ifVersion !== undefined && e.ifVersion !== (versions[e.key] ?? 0)) return { value: { isSet: false, version: versions[e.key] ?? 0 } }
+    store[e.key] = e.value
+    versions[e.key] = (versions[e.key] ?? 0) + 1
+    return { value: { isSet: true, version: versions[e.key] } }
+  })
+  on('tool.call', (_: unknown, e: any) => {
+    if (opts.askAnswer === 'DENY') return { deny: 'dismissed' }
+    const q = e.questions[0].question
+    w.asked.push(q)
+    return { result: { answers: { [q]: opts.askAnswer ?? 'Send' } } }
+  })
+  if (opts.clockThrows) on('clock.now', () => { throw new Error('clock gone') })
+  else mock.clock(on, { now: NOW })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  return w
+}
+
+test('B12 one Memory line reads "1 line" in the header and in the Send question', { timeoutMs: 20000 }, async ($, on) => {
+  const w = await start($, on, { memory: ['only one'] })
+  const ui = await $.ui.mount(pane())
+  const drawn = JSON.stringify(await ui.drawn())
+  expect(drawn).toContain('"1 line"')
+  expect(drawn).not.toContain('1 lines')
+  await ui.press({ key: 'k-s' })
+  expect(w.asked[0]).toContain('Give Claude this 1 line now?')
+})
+
+test('B12 two Memory lines still read "2 lines"', { timeoutMs: 20000 }, async ($, on) => {
+  const w = await start($, on, { memory: ['one', 'two'] })
+  const ui = await $.ui.mount(pane())
+  expect(JSON.stringify(await ui.drawn())).toContain('"2 lines"')
+  await ui.press({ key: 'k-s' })
+  expect(w.asked[0]).toContain('Give Claude these 2 lines now?')
+})
