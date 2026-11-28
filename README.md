@@ -19,6 +19,27 @@ Each of these happened in real work with a coding agent. This repository is what
 - **Cards** are instructions an agent loads for one specific mistake.
 - **Mods** add to Claude Code's own interface.
 
+## Binnacle HUD: a heads-up display for Claude Code and Pi
+
+### A thought is not a prompt.
+
+**Keep your thoughts. Choose what becomes context. See what surfaces.**
+
+Your coding agent is working, and you have a thought. It does not need to become the next prompt. Binnacle HUD gives it a place beside the session.
+
+**[See how Binnacle HUD works](https://mrbinnacle.github.io/skills/hud.html)** | Install: [Claude Code](mods/binnacle-hud/README.md#install-the-mod) or [Pi](#pi) | Use: [Claude Code](mods/binnacle-hud/README.md) or [Pi](mechanisms/binnacle-hud/README.md#use)
+
+<p><a href="https://mrbinnacle.github.io/skills/hud.html"><picture>
+  <source media="(max-width: 767.98px) and (prefers-color-scheme: dark)" srcset="site/hud-lanes-dark-narrow.svg">
+  <source media="(max-width: 767.98px)" srcset="site/hud-lanes-light-narrow.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="site/hud-lanes-dark.svg">
+  <img alt="Three paths, side by side. Log: your thought goes into the Log, starts no turn, and is not sent by HUD. Memory: draft lines reach the agent's system instructions only after you confirm them. Heads-ups or Observer: a note comes from the session to the HUD, and each host's rule decides whether it goes back." src="site/hud-lanes-light.svg">
+</picture></a></p>
+
+A solid arrow always happens. A dashed arrow depends on a rule. The double box is a confirmation you answer. The horizontal line is where the agent's context begins. These are diagrams, not screenshots.
+
+A note can reach the agent without you pressing anything. Whether it does depends on the host. In Claude Code, whether a Log thought stays out of a later model request has not been verified.
+
 ## See a guard fire
 
 With Pi installed, clone the repository and run the demo from its root. It needs no API key and takes a few seconds.

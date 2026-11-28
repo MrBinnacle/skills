@@ -1,5 +1,7 @@
 # binnacle-hud (Pi)
 
+[Binnacle HUD, both hosts side by side](https://mrbinnacle.github.io/skills/hud.html)
+
 The Binnacle HUD for Pi. It is a rewrite for Pi of the Claude Code mod in
 [`mods/binnacle-hud/`](../../mods/binnacle-hud/README.md), not a port, and it has three parts:
 

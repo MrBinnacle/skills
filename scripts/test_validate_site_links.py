@@ -129,7 +129,7 @@ def footer_column_failures() -> list[str]:
 
 
 def second_page_failures() -> list[str]:
-    """A page beside index.html is checked too, and its errors name it (site/hud.html, MRB-288)."""
+    """A page beside index.html is checked too, and its errors name it (site/hud.html)."""
     failures: list[str] = []
     good = '<a href="index.html">home</a><a href="#top" id="top">top</a><img src="assets/favicon.svg" alt="">'
     bad = '<a href="missing.html">x</a><a href="#nowhere">y</a>'

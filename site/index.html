@@ -106,13 +106,14 @@
             font-family="&quot;IBM Plex Mono&quot;, ui-monospace, &quot;Cascadia Mono&quot;, Consolas, monospace"
             font-weight="500"> / skills</tspan></text>
       </svg>
+      <a class="head-link" href="hud.html">Binnacle HUD</a>
       <a class="head-link" href="https://github.com/MrBinnacle/skills"><svg class="icon icon-small" aria-hidden="true" focusable="false" width="16" height="16"><use href="#ph-github-logo"/></svg>GitHub</a>
     </div>
   </header>
 
   <main id="main" class="wrap">
 
-    <!-- Copy below is README.md's own wording (opening, See a guard fire, Install, How it is kept, Contribute). Change it there first. -->
+    <!-- Copy below is README.md's own wording (opening, Binnacle HUD, See a guard fire, Install, How it is kept, Contribute). Change it there first. -->
     <section class="hero">
       <h1>Less prompting. Better plumbing.</h1>
       <p class="incidents">
@@ -126,6 +127,23 @@
         <li><strong>Cards</strong> are instructions an agent loads for one specific mistake. <span class="runs">Runs in Claude Code and Pi.</span></li>
         <li><strong>Mods</strong> add to Claude Code’s own interface. <span class="runs">Runs in Claude Code.</span></li>
       </ul>
+    </section>
+
+    <section class="feature" id="binnacle-hud" aria-labelledby="feature-h">
+      <p class="eyebrow">Binnacle HUD: a heads-up display for Claude Code and Pi</p>
+      <h2 id="feature-h">A thought is not a prompt.</h2>
+      <p class="lede">Keep your thoughts. Choose what becomes context. See what surfaces.</p>
+      <p>Your coding agent is working, and you have a thought. It does not need to become the next prompt. Binnacle HUD gives it a place beside the session.</p>
+      <p class="actions"><a class="cta" href="hud.html">See how Binnacle HUD works</a> <a href="hud.html#install">Install in Claude Code or Pi</a></p>
+      <a class="shot" href="hud.html" tabindex="-1" aria-hidden="true"><picture>
+        <source media="(max-width: 767.98px) and (prefers-color-scheme: dark)" srcset="hud-lanes-dark-narrow.svg" width="320" height="1404">
+        <source media="(max-width: 767.98px)" srcset="hud-lanes-light-narrow.svg" width="320" height="1404">
+        <source media="(prefers-color-scheme: dark)" srcset="hud-lanes-dark.svg" width="960" height="468">
+        <img src="hud-lanes-light.svg" width="960" height="468" alt="">
+      </picture></a>
+      <p class="sr">Three paths, side by side. Log: your thought goes into the Log, starts no turn, and is not sent by HUD. Memory: draft lines reach the agent’s system instructions only after you confirm them. Heads-ups or Observer: a note comes from the session to the HUD, and each host’s rule decides whether it goes back.</p>
+      <p class="key">A solid arrow always happens. A dashed arrow depends on a rule. The double box is a confirmation you answer. The horizontal line is where the agent’s context begins. These are diagrams, not screenshots.</p>
+      <p>A note can reach the agent without you pressing anything. Whether it does depends on the host. In Claude Code, whether a Log thought stays out of a later model request has not been verified.</p>
     </section>
 
     <section class="install">

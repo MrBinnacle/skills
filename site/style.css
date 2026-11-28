@@ -283,6 +283,10 @@ code {
   margin-inline-start: auto;
 }
 
+.head-link + .head-link {
+  margin-inline-start: 0;
+}
+
 .lockup {
   display: block;
   color: var(--ink);
@@ -365,6 +369,72 @@ code {
 
 .runs a {
   color: var(--muted);
+}
+
+/* Binnacle HUD feature on the landing page. The picture is exported from hud.html's
+   lanes by scripts/render_hud_lanes.py, so the two pages show one drawing. */
+
+.feature {
+  border-top: 1px solid var(--line);
+  padding-block: var(--s6);
+}
+
+.feature h2 {
+  font-weight: 700;
+  font-size: clamp(1.875rem, 1.25rem + 2.5vw, 2.75rem);
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3) var(--s4);
+  max-width: none;
+  margin-block: var(--s4);
+}
+
+.actions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding-block: 0;
+  margin-block: 0;
+}
+
+.actions .cta {
+  border: 1px solid var(--ink);
+  padding-inline: var(--s3);
+  font-weight: 600;
+}
+
+.feature .shot {
+  display: block;
+  padding-block: 0;
+  margin-block: 0;
+}
+
+.feature img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+@media (max-width: 767.98px) {
+  .feature img {
+    max-width: 400px;
+  }
+}
+
+/* Read aloud, not drawn: the text version of a linked picture. */
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 /* Regions: one hairline above each, more space above a heading than below */
