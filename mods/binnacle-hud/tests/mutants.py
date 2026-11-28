@@ -76,7 +76,7 @@ MUTANTS = {
     "strip keys are m and l": [("toggle(2, 'l', 'log')", "toggle(2, 'w', 'log')")],
     # Heads-ups from the built-in side agent
     "only a built-in's store write counts": [("next.origin.tier !== 'builtin' || ", "")],
-    "only the side agent's store write counts": [("next.origin.plugin !== SIDE || ", "")],
+    "only the side agent's store write counts": [(" || next.origin.plugin !== SIDE) return next(e)", ") return next(e)")],
     "only this session's offer": [("s => isRecord(s) && s.id === sessionId", "s => isRecord(s)")],
     "a key must be a turn id": [("|| !KEY.test(row.offeredTurn)) return null", ") return null")],
     "only an offer view is taken": [("v.kind !== 'offer' || ", "")],
@@ -95,7 +95,7 @@ MUTANTS = {
     "only a side-agent row leaves the band": [("r.plugin === SIDE && lines.includes(", "lines.includes(")],
     "a row leaves only on an exact headline": [("lines.includes(headline(r.tree))", "lines.some(l => headline(r.tree).includes(l))")],
     "the headline skips buttons": [("tree.type === 'Button' || ", "")],
-    "only the sessions key is read": [(" || e.key !== 'sessions') return result", ") return result")],
+    "only the sessions key is read": [("if (e.key !== 'sessions') return next(e)", "if (false) return next(e)")],
     "a phone message carries notes": [("(from !== 'composer' && from !== 'bridge')", "(from !== 'composer')")],
     "the list is capped": [(".slice(-MAX_NOTES)", "")],
     "a retried capture resets own": [("        own = false\n        if (now.list", "        if (now.list")],
@@ -110,6 +110,15 @@ MUTANTS = {
     "strip opens the Log at 2": [("st.expand === 2 ? log", "st.expand === 3 ? log")],
     "docked heads-up details stop at three lines": [("<Text wrap=\"wrap\" maxLines={inline ? undefined : rowLines}>{n.explanation}", "<Text wrap=\"wrap\">{n.explanation}")],
     "strip heads-up details are whole": [("maxLines={inline ? undefined : rowLines}>{n.explanation}", "maxLines={rowLines}>{n.explanation}")],
+    # A note the mod gave Claude is not counted as ignored
+    "a delivered note zeroes the count": [("return next(answered ? { ...e, value: 0 } : e)", "return next(e)")],
+    "a delivered note zeroes the skip": [("return next(zero ? { ...e, value: 0 } : e)", "return next(e)")],
+    "the skip is zeroed once per zeroed count": [("      const zero = answered\n      answered = false\n", "      const zero = answered\n")],
+    "only this offer's note answers it": [("n.key === turn && (n.how", "(n.how")],
+    "only a delivered note answers it": [("n.key === turn && (n.how === 'own turn' || n.how === 'with your message')", "n.key === turn")],
+    "a note's own turn answers its offer": [("(n.how === 'own turn' || n.how === 'with your message')", "(n.how === 'with your message')")],
+    "a note sent with a message answers its offer": [("(n.how === 'own turn' || n.how === 'with your message')", "(n.how === 'own turn')")],
+    "an unreadable list does not fail the count write": [("reachedClaude($, heard).catch(() => false)", "reachedClaude($, heard)")],
     # PR 688 verifier rows, and the migration reads before the registers
     "the pane redraws once the version is known": [("    if (rowLines) $.ui.invalidate('ui.render')\n", "")],
     "the release base decides maxLines": [("takesMaxLines(v.base ?? v.version)", "takesMaxLines(v.version)")],

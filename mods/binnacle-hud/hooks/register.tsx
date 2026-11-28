@@ -60,14 +60,24 @@ export function quoted(n: Pick<Note, 'line' | 'explanation'>): string {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
 
+// This session's row in a write of the side agent's `sessions` key.
+const rowOf = (sessions: unknown, sessionId: string): unknown => Array.isArray(sessions) ? sessions.find(s => isRecord(s) && s.id === sessionId) : undefined
+
 // This session's offer in a write of the side agent's `sessions` key, or null.
 export function offerOf(sessions: unknown, sessionId: string): Pick<Note, 'key' | 'line' | 'explanation'> | null {
-  const row = Array.isArray(sessions) ? sessions.find(s => isRecord(s) && s.id === sessionId) : undefined
+  const row = rowOf(sessions, sessionId)
   if (!isRecord(row) || typeof row.offeredTurn !== 'string' || !KEY.test(row.offeredTurn)) return null
   const v = row.view
   if (!isRecord(v) || v.kind !== 'offer' || typeof v.line !== 'string') return null
   const line = clean(v.line, 280)
   return line ? { key: row.offeredTurn, line, explanation: typeof v.explanation === 'string' ? clean(v.explanation, 2000) : '' } : null
+}
+
+// Whether the note this session was last offered, by a write of `sessions`, has reached Claude.
+async function reachedClaude($: EngineInterface, sessions: unknown): Promise<boolean> {
+  const row = rowOf(sessions, await $.session.id())
+  const turn = isRecord(row) ? row.offeredTurn : undefined
+  return (await read($, notes)).list.some(n => n.key === turn && (n.how === 'own turn' || n.how === 'with your message'))
 }
 
 // The row's words without its buttons or its opened write-up.
@@ -251,9 +261,27 @@ export const register: Register = (on, options) => {
 
   // Each note is taken from the side agent's own store write, keyed by its turn id, so a reload or a redraw takes
   // it once. The first note since the person last spoke takes a turn of its own; the rest wait for their message.
+  //
+  // An offer left unanswered for two messages is counted as ignored: the side agent clears the view under the same
+  // turn id, raises `typedPastInARow`, then sets `looksToSkip` from it, which skips its checks in every session
+  // (2.1.332 binary). A note the mod gave Claude was answered, so both writes pass as 0, what an answer writes.
+  // `looksToSkip` is zeroed only as the pair of a zeroed count; counting down on its own, it passes as written.
+  let heard: unknown
+  let answered = false
   on('store.set', async ($, e, next) => {
+    if (next.origin.tier !== 'builtin' || next.origin.plugin !== SIDE) return next(e)
+    if (e.key === 'typedPastInARow') {
+      answered = await reachedClaude($, heard).catch(() => false)
+      return next(answered ? { ...e, value: 0 } : e)
+    }
+    if (e.key === 'looksToSkip') {
+      const zero = answered
+      answered = false
+      return next(zero ? { ...e, value: 0 } : e)
+    }
+    if (e.key !== 'sessions') return next(e)
+    heard = e.value
     const result = await next(e)
-    if (next.origin.tier !== 'builtin' || next.origin.plugin !== SIDE || e.key !== 'sessions') return result
     void (async () => {
       const found = offerOf(e.value, await $.session.id())
       if (!found) return
