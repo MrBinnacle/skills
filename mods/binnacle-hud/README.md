@@ -28,7 +28,7 @@ The mod adds the lines to Claude Code's own memory section of the system prompt,
 
 Press **l** to review the Log. With the HUD field empty, choose **edit copy** beside an older thought. Edit the copy in the field, Tab to the actions, then press **a** to add the edited text to your Memory draft. The original stays in the Log. If the draft differs from the approved snapshot, the Memory view shows both.
 
-Press **w** to withdraw approved Memory. The dialog shows the instructions being withdrawn. Confirm **Withdraw** to clear them from future instructions while retaining the working draft. The status distinguishes a saved withdrawal from a subsequent section build. Previous messages remain in the conversation.
+Press **w** to withdraw approved Memory. The dialog shows the instructions being withdrawn. Confirm **Withdraw** to clear them from future instructions while retaining the working draft. Earlier messages stay in the conversation. A withdrawal also changes the system prompt, so it has the same one-time cost as a Send (below).
 
 A Send changes the system prompt, so Claude Code rewrites its prompt cache once. The next request writes the whole conversation to the cache again, which costs more and takes longer than a cached request. Claude also loses its earlier thinking blocks, and Claude Code shows a dim line naming the mod. Requests after that use the cache again.
 
@@ -41,12 +41,14 @@ The line under the Memory heading says where things stand:
 | In Claude's instructions since HH:MM. | Claude Code put exactly the lines shown into the system prompt at HH:MM, and keeps them on every request. |
 | Changed since Send. The HH:MM version is not yet in Claude's instructions. | You changed the lines after the last Send, and that Send has not reached the system prompt yet either. |
 | Changed since Send. Claude has the HH:MM version. | You changed the lines after the last Send. Claude still has the older lines until you send again. |
+| Withdrawal saved. Waiting for the next instructions. | You withdrew the lines, and Claude Code has not yet built a system prompt without them. |
+| Withdrawn from Claude's instructions. | Claude Code built the system prompt without the lines. |
 
 The mod says the lines are in Claude's instructions only after its hook has added them to the memory section. A Send alone does not make that claim.
 
 Memory goes to the main conversation. A subagent that is already running keeps the instructions it started with. Whether a subagent started after a Send also receives the lines is not verified.
 
-If Claude Code refuses to save the Send, the HUD shows "Not sent." and the reason while the lines are the ones that Send carried. The reason goes away when you change the lines or when they match the last Send. The previous Send stays in force. To change a line, remove it and add the new wording.
+If Claude Code refuses to save the Send, the HUD shows "Not sent." and the reason while the lines are the ones that Send carried. The reason goes away when you change the lines or when they match the last Send. The previous Send stays in force. If it refuses to save a withdrawal, the HUD shows "Not withdrawn." and the reason while those lines are still the approved ones, and Claude keeps them. If the HUD cannot save the reason either, a notice shows the same text. If a line cannot be added to Memory, a notice says "Memory save failed. No line was added." To change a line, remove it and add the new wording.
 
 ## Heads-ups reach Claude with no key press
 
