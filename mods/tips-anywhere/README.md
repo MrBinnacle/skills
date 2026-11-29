@@ -13,7 +13,7 @@ Claude Code runs a side agent that sometimes spots something worth knowing and s
 On Claude Code 2.1.275 or later, one command adds the marketplace and installs the mod. Run it at the prompt of a Claude Code terminal session:
 
 ```text
-/plugin install tips-anywhere --marketplace MrBinnacle/skills
+/plugin install tips-anywhere --marketplace https://github.com/MrBinnacle/skills.git
 ```
 
 On an older Claude Code, run these two commands one at a time. Claude Code reads a paste of both in one block as a single malformed URL.
@@ -46,17 +46,18 @@ The same setting is in `/config` as "How heads-ups reach you".
 
 ## How it keeps you in control
 
-A heads-up can quote text from files or web pages, so the mod treats it as data, never as your instructions.
+A heads-up can quote text from files or web pages. When you hand one to Claude, the mod marks it as data, not as your instructions.
 
-- Claude receives the note inside a marked block, with an instruction to check it first and to ask you before anything that deletes, publishes, sends, installs or changes settings. The note cannot close that block early.
-- This mod gives the note to Claude only after you tap Hand to Claude or type `/tips do`. Claude receives the longer explanation only if you opened it.
-- Only you can act on a heads-up or change the setting. A `/tips` command run by another plugin, another session or a script shows the note and does nothing else.
+- When you hand a note over, Claude receives it inside a marked block, with an instruction to check it first and to ask you before anything that deletes, publishes, sends, installs or changes settings. The note cannot close that block early.
+- This mod submits a note as a prompt only after you choose **Hand to Claude** or type `/tips do`. That prompt includes the longer explanation only if you opened it.
+- **Claude can also read what `/tips` shows you, without that block.** `/tips` replies with the note, and `/tips why` replies with the longer explanation. [Claude Code's docs](https://code.claude.com/docs/en/plugins/mods/api) say that Claude reads a command's reply unless the mod hides it, and this mod does not hide these. Claude can read them even if you only wanted to look. This comes from the docs and the code, and has not been run. With `/tips via buttons`, the default, the mod also puts the note in a question, and the longer explanation too if you choose **Show details**. It is not known whether Claude can read these questions. [#756](https://github.com/MrBinnacle/skills/issues/756) tracks both.
+- Only you can act on a heads-up or change the setting. If another plugin, another session or a script runs `/tips`, it gets only the note and the list of commands. Claude can read that reply too.
 - The mod strips control characters, terminal escape sequences, and invisible characters that could hide text from you while Claude still reads it.
 - The mod accepts a heads-up only from the side agent built into Claude Code, and on disk only from that agent's own store file.
 
-**With Binnacle HUD also installed, a note can reach Claude before you choose anything.** The [Binnacle HUD](../binnacle-hud/README.md#heads-ups-reach-claude-with-no-key-press) mod gives the same notes to Claude by itself. The first note after your message can start a turn, and later ones go with your next message. This mod cannot stop that. If you also choose **Hand to Claude** or type `/tips do`, Claude can get the note twice. To choose which notes Claude gets, do not install Binnacle HUD with this mod.
+**With Binnacle HUD also installed, a note can reach Claude before you choose anything.** The [Binnacle HUD](../binnacle-hud/README.md#heads-ups-reach-claude-with-no-key-press) mod gives the same notes to Claude by itself. The first note after your message can start a turn, and later ones go with your next message. This mod cannot stop that. If you also choose **Hand to Claude** or type `/tips do`, Claude can get the note twice. To stop Binnacle HUD from giving Claude these notes, do not install it with this mod.
 
-Two limits also apply without Binnacle HUD. Another plugin you install could alter the side agent's note before this mod sees it. Any program running under your account could write a fake store file. In both cases this mod still treats the note as quoted data and does not send it to Claude until you choose.
+Two limits also apply without Binnacle HUD. Another plugin you install could alter the side agent's note before this mod sees it. Any program running under your account could write a fake store file. In both cases, if you hand the note over, this mod still marks it as quoted data. The limits above on `/tips` replies and questions still apply.
 
 ## Status
 

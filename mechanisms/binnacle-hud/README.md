@@ -69,15 +69,16 @@ code.
 everywhere you installed the HUD, then quit and reopen every Pi window. If a project has its own
 copy, Pi normally uses that copy there, so updating only your user copy can leave the old version
 running. If you cannot update every copy yet, run `/hud observer off`, then quit and reopen every
-Pi window. In each one, run `/hud observer` and check that it says `off`: v4.3.0 to v4.3.3 can fail
-to save the setting, and reopening Pi can then turn the observer back on. If it says anything else,
-do not use `!!` for something private. Leave the observer off until you update every copy. On
+Pi window. In each one, run `/hud observer` and check that the line starts with `Observer is off`.
+v4.3.0 to v4.3.3 can fail to save the setting, and reopening Pi can then turn the observer back on.
+If the line starts any other way, do not use `!!` for something private. Leave the observer off until you update every copy. On
 v4.3.3, turning it off does not cancel a review that is already open, and that review can still send
 later `!!` output. The advice on restarting, checking the setting and project copies comes from
 reading the code and has not been run. If you turn the observer back on before you update, in that
-session or after resuming it, the observer can still send that output. Installing v4.3.5 does not
-undo anything already sent, and a note that one of those versions saved can still repeat that text
-in later requests.
+session or after resuming it, the observer can still send that output. This was run with scripted
+replies on v4.3.4. On v4.3.0 to v4.3.3, the same-session part was only read. Installing v4.3.5 does
+not undo anything already sent, and a note that one of those versions saved can still repeat that
+text in later requests.
 
 In `forward` mode a note goes to the agent unless the observer judged the agent already knows it:
 

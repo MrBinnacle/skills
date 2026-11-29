@@ -40,7 +40,7 @@ A solid arrow is a step that can happen. A dashed arrow depends on a rule. The d
 
 In Claude Code, the mod gives heads-ups to Claude automatically and has no setting to stop that. If you would rather read each note before Claude does, do not install this version. In Pi, notes stay with you unless you send one or turn on `forward` mode. Unless you turn it off, Pi's observer makes extra calls to your session's model, which can use your provider's quota or credit. `/hud observer off` stops new reviews.
 
-The Log and Memory belong to one session, but if you copy a Pi session, the copy can keep both without asking again. Going back with `/tree` can also bring back Pi Memory you replaced or withdrew, or drop Memory you approved later, without asking. In Claude Code, whether a Log thought stays out of a later model request has not been verified.
+The Log and Memory belong to one session, but if you copy a Pi session, the copy can keep both without asking again. Going back with `/tree` can also bring back Pi Memory you replaced or withdrew, or drop Memory you approved later, without asking. In Claude Code, whether a Log thought stays out of a later model request has not been verified. Memory's Send question shows your draft lines, and it is not known whether Claude can read that question, even if you do not confirm.
 
 ## See a guard fire
 
@@ -77,7 +77,7 @@ Run these one at a time. Claude Code reads a paste of both as one malformed URL.
 /plugin install mrbinnacle-engineering
 ```
 
-Install `mrbinnacle-orchestration`, `mrbinnacle-meta`, `binnacle-hud` and `tips-anywhere` the same way if you want them. They appear after `/reload-plugins`. If you install both `binnacle-hud` and `tips-anywhere`, do not choose **Hand to Claude** on the phone: it sends the note a second time.
+Install `mrbinnacle-orchestration`, `mrbinnacle-meta`, `binnacle-hud` and `tips-anywhere` the same way if you want them. They appear after `/reload-plugins`. If you install both `binnacle-hud` and `tips-anywhere`, do not choose **Hand to Claude** on the phone: Claude can get the note twice.
 
 `claude plugin details mrbinnacle-engineering` shows what a plugin adds to each session. `claude plugin uninstall mrbinnacle-engineering` removes it.
 

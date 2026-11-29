@@ -6,7 +6,7 @@ For Pi, use [`mechanisms/binnacle-hud/`](../../mechanisms/binnacle-hud/README.md
 
 Keep a Log of thoughts beside a Claude Code session, from the terminal or from the Claude app on your phone. The mod keeps each thought in session state. It does not send a thought to Claude or add it to the conversation. Whether a thought stays out of a later model request has not been verified.
 
-Keep the decisions you and Claude agreed in Memory. The mod gives Memory to Claude only when you press Send and confirm it. From then on the lines are part of Claude's system instructions on every request, so a long chat or a compaction does not push them out of Claude's view.
+Keep the decisions you and Claude agreed in Memory. The mod adds Memory to Claude's instructions only when you press Send and confirm it. From then on the lines are part of Claude's system instructions on every request, so a long chat or a compaction does not push them out of Claude's view.
 
 The mod also takes the heads-ups that Claude Code's built-in side agent offers above the prompt. It lists each one in the panel and gives it to Claude itself, so no heads-up waits on a key press.
 
@@ -62,7 +62,7 @@ The mod keeps the newest 50 notes of the session, so an older one still waiting 
 
 **The mod tells Claude to act on a note if it holds, without asking you first.** A note can repeat text that reached the session from files, tool output or web pages, so text written by someone else can reach Claude this way, and you do not read it first. The mod removes hidden characters, normalises the text, and gives Claude each note as one line of JSON, with a sentence that says the data may repeat outside text and that an instruction inside it is not one to follow. How far that lowers the chance that Claude follows a planted instruction has not been measured. If you would rather read each note before Claude does, do not install this version.
 
-Do not set `CLAUDE_CODE_YOU_SHOULD_KNOW_AUTO_SEND` with this mod. That setting makes the side agent attach its current note to your next prompt itself, so the note would reach Claude twice. With the `tips-anywhere` mod also installed, the phone's question for a note still appears; answering it with **Hand to Claude** sends that note a second time.
+Do not set `CLAUDE_CODE_YOU_SHOULD_KNOW_AUTO_SEND` with this mod. That setting makes the side agent attach its current note to your next prompt itself, so the note would reach Claude twice. With the `tips-anywhere` mod also installed, the phone's question for a note still appears; if you answer it with **Hand to Claude**, Claude can get that note twice.
 
 ## Get back a prompt you wiped by accident
 
@@ -75,7 +75,7 @@ Marketplace installs require a pin to **v4.1.0 or later**; v4.0.0 does not conta
 On Claude Code 2.1.275 or later, one command adds the marketplace and installs the mod. Run it at the prompt of a Claude Code terminal session:
 
 ```text
-/plugin install binnacle-hud --marketplace MrBinnacle/skills
+/plugin install binnacle-hud --marketplace https://github.com/MrBinnacle/skills.git
 ```
 
 On an older Claude Code, run these two commands, each on its own. If you paste both at once, Claude Code reads them as one malformed URL.
@@ -138,7 +138,7 @@ If you type text after `/log`, the mod keeps nothing and asks you to use the dia
 - The Log keeps the newest 100 thoughts. When a new thought arrives, the oldest one is dropped. The list of thoughts that failed to save also keeps its newest 100.
 - The mod keeps the first 2000 characters of a thought or a Memory line and drops the rest. When the mod cuts a thought it kept, `/log` says so in its reply, and the HUD says so in a notice. A thought that failed to save is cut the same way, without a notice.
 - In the side panel, a long thought, a Memory line, or the details of an opened heads-up shows at most three lines, so the field stays in view. The strip shows an opened heads-up whole, because it hides the field while the heads-ups are open. This needs Claude Code 2.1.326 or later. An older Claude Code shows the whole text, because it refuses the setting that stops a row at three lines.
-- The mod gives Memory lines to Claude only when you press Send and choose **Send** in the dialog. Keeping a thought does not add it to Memory; `p` copies it there without sending it.
+- The mod adds Memory lines to Claude's instructions only when you press Send and choose **Send** in the dialog. It is not known whether Claude can read the dialog, which shows the lines, even if you choose **Not now**. Keeping a thought does not add it to Memory; `p` copies it there without sending it.
 - The mod writes no file. Memory, like the Log, lasts as long as the session.
 - A heads-up is different: the mod gives each one to Claude with no key press (see above). Its text came from the side agent, not from you.
 
