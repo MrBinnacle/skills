@@ -17,10 +17,11 @@ model receives. It checks that the Log and an unsent Memory draft never reach an
 Memory reaches the agent, also after `/compact`, and never the observer; and that a note reaches
 the agent only under the rule below, and not after you leave `forward`. With the unit tests beside
 it, it goes red on each of eleven faults planted in `index.ts` and `observer.ts` (checked
-2026-11-26, Pi 1.6.1). The observer code changed after that run, and the run has not been
-repeated on this release. One of the faults found that a text search for the Memory line would pass
-after `/compact` even with Memory removed. Pi keeps the old system message and adds a patch that
-sets the section to null, so the test folds those patches the way a provider reads them.
+2026-11-26, Pi 1.6.1). Both files changed after that run, including the code for sending Memory and
+checking that it arrived, and the run has not been repeated on this release. One of the faults found
+that a text search for the Memory line would pass after `/compact` even with Memory removed. Pi
+keeps the old system message and adds a patch that sets the section to null, so the test folds
+those patches the way a provider reads them.
 
 [Inspect the Memory and heads-up transitions](transitions/README.md).
 
