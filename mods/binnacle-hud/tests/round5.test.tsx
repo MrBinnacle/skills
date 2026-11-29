@@ -14,7 +14,6 @@ async function start($: any, on: any, seed: Record<string, unknown> = {}, answer
   const cell = (k: string) => cells[k] ?? { value: undefined, version: 0 }
   const denied = new Set<string>()
   const sets: string[] = []
-  let box = ''
   let refusal = ''
   on('command.register', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -30,40 +29,15 @@ async function start($: any, on: any, seed: Record<string, unknown> = {}, answer
     cells[e.key] = { value: e.value, version: old.version + 1 }
     return { value: { isSet: true, version: old.version + 1 } }
   })
-  on('prompt.edit', (_: any, e: any) => { box = e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end); return { text: box, cursor: box.length } })
-  on('prompt.change', (_: any, e: any) => ({ text: e.text }))
   on('prompt.submit', (_: any, e: any) => ({ text: e.text }))
   on('tool.call', (_: any, e: any) => ({ result: { answers: { [e.questions[0].question]: answer } } }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const drawn = async () => { const ui = await $.ui.mount(pane); const d = JSON.stringify(await ui.drawn()); await ui.unmount(); return d }
   const press = async (k: string) => { const ui = await $.ui.mount(pane); try { await ui.press({ key: `k-${k}` }); await clock.settle() } finally { await ui.unmount() } }
-  return { cells, cell, denied, sets, refuseSend: (why: string) => { refusal = why }, settle: clock.settle, drawn, press,
-    type: (text: string) => $.prompt.edit({ origin: { kind: 'composer' }, text: box, cursor: box.length, start: box.length, end: box.length, inputText: text }),
-    change: (kind: string, text = '') => { box = text; return $.prompt.change({ text, cursor: text.length, origin: { kind } }) } }
+  return { cells, cell, denied, sets, refuseSend: (why: string) => { refusal = why }, settle: clock.settle, drawn, press }
 }
 
-const ids = (v: any[]) => v.map(e => typeof e === 'string' ? `bare:${e}` : e.id)
-
-test('round5: a cleared prompt draft is not copied into session state or shown in the pane', async ($, on) => {
-  const s = await start($, on)
-  await s.type('a long careful prompt')
-  await s.change('clear')
-  await s.settle()
-  expect(s.sets).toEqual([])
-  const d = await s.drawn()
-  expect(d).not.toContain('a long careful prompt')
-  expect(d).not.toContain('Last cleared draft')
-})
-
-test('round5: 0 is not drawn when the line shown last has no id', async ($, on) => {
-  const ten = Array.from({ length: 10 }, (_, i) => ({ id: `r${i + 1}`, text: `line ${i + 1}` }))
-  const s = await start($, on, { memory: ten })
-  // A 4.1.0 module still writing after this one started.
-  s.cells.memory = { value: [...ten, 'bare eleventh'], version: 9 }
-  expect(await s.drawn()).not.toContain('"k-0"')
-  await s.press('0').catch(() => undefined)
-  expect(ids(s.cell('memory').value)).toEqual([...ten.map(l => l.id), 'bare:bare eleventh'])
-})
+const ids = (v: any[]) => v.map(e => e.id)
 
 test('round5: 0 removes the line shown last, by its id', async ($, on) => {
   const ten = Array.from({ length: 10 }, (_, i) => ({ id: `r${i + 1}`, text: 'same text' }))

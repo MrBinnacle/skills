@@ -14,7 +14,7 @@ const pane = (placement: 'dock' | 'inline' = 'dock') => ({
 }) as const
 
 type Store = Record<string, any>
-type Start = { refuse?: string; openFails?: boolean; deny?: string[]; unreadable?: string; answer?: string; version?: string; base?: string }
+type Start = { refuse?: string; openFails?: boolean; deny?: string[]; answer?: string; version?: string; base?: string }
 const start = async ($: any, on: any, store: Store, how: Start = {}) => {
   const seen = { registered: [] as string[], toasts: [] as string[], opened: 0, versionReads: 0 }
   const versions: Record<string, number> = {}
@@ -34,9 +34,7 @@ const start = async ($: any, on: any, store: Store, how: Start = {}) => {
   on('ui.focus', () => ({ value: {} }))
   if (how.version) on('session.version', () => (seen.versionReads++, { value: { version: how.version, base: how.base ?? how.version } }))
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
-  on('state.get', (_: unknown, e: { key: string }) => e.key === how.unreadable
-    ? { deny: 'injected state read failure' }
-    : { value: { value: store[e.key], version: versions[e.key] ?? 0 } })
+  on('state.get', (_: unknown, e: { key: string }) => ({ value: { value: store[e.key], version: versions[e.key] ?? 0 } }))
   on('state.set', (_: unknown, e: { key: string; value: unknown }) => {
     if (how.deny?.includes(e.key)) return { deny: 'injected state write failure' }
     store[e.key] = e.value
@@ -58,11 +56,9 @@ const drawn = async ($: any) => {
 const thoughts = (n: number) => Array.from({ length: n }, (_, i) => ({ text: `thought ${i}`, at: '2026-11-17T09:00:00.000Z', from: 'terminal' }))
 const lines = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `id-${i}`, text: `line ${i}` }))
 
-test('a refused /log still opens the pane, migrates old state, registers /hud and says which name failed', async ($, on) => {
-  const store: Store = { memory: ['a bare 4.1.0 line'] }
-  const seen = await start($, on, store, { refuse: 'log' })
+test('a refused /log still opens the pane, registers /hud and says which name failed', async ($, on) => {
+  const seen = await start($, on, {}, { refuse: 'log' })
   expect(seen.opened).toBe(1)
-  expect(store.memory[0].id).toBeDefined()
   expect(seen.registered).toEqual(['hud'])
   expect(seen.toasts).toEqual(['binnacle-hud could not register /log: Claude Code refused the name.'])
 })
@@ -74,10 +70,8 @@ test('a refused /hud does not stop /log from registering', async ($, on) => {
 })
 
 test('an open that rejects is reported in a toast, and the session start goes on', async ($, on) => {
-  const store: Store = { failed: ['a bare 4.1.0 miss'] }
-  const seen = await start($, on, store, { openFails: true })
+  const seen = await start($, on, {}, { openFails: true })
   expect(seen.registered).toEqual(['hud', 'log'])
-  expect(store.failed[0].id).toBeDefined()
   expect(seen.toasts.join(' ')).toContain('could not open the HUD')
 })
 
@@ -142,14 +136,6 @@ test('a failed keep of a long thought shows no cut toast, since nothing was kept
   expect(store.failed).toHaveLength(1)
   expect(seen.toasts).toEqual([])
 })
-
-for (const key of ['memory', 'failed']) {
-  test(`an unreadable ${key} at start still registers both commands and reads the version`, async ($, on) => {
-    const seen = await start($, on, { log: thoughts(1), typed: '' }, { unreadable: key, version: '2.1.326' })
-    expect(seen.registered).toEqual(['hud', 'log'])
-    expect(seen.versionReads).toBe(1)
-  })
-}
 
 test('a Memory line from the field keeps its first 2000 characters, and a toast says so', async ($, on) => {
   const store: Store = { memory: [], log: [], typed: 'm'.repeat(3000) }

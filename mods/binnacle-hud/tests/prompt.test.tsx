@@ -6,6 +6,7 @@ import { expect, mock, test } from 'claude-code/testing'
 const NOW = Date.UTC(2026, 10, 13, 14, 2)
 const hhmm = (ms: number) => new Date(ms).toTimeString().slice(0, 5)
 const LINES = ['ship slice 1', 'probe step 2 decides']
+const SAVED = LINES.map((text, i) => ({ id: `l${i}`, text }))
 const MEMORY = `Memory the operator approved at ${hhmm(NOW)}:\nship slice 1\nprobe step 2 decides`
 const CORE = 'Contents of CLAUDE.md: run the tests before a commit.'
 
@@ -58,13 +59,13 @@ const statusProps = async ($: any, words: string) => {
 }
 
 test('before any Send, the memory section is the engine\'s own and keeps the cache', async ($, on) => {
-  await start($, on, { memory: LINES })
+  await start($, on, { memory: SAVED })
   expect(await section($)).toEqual({ text: CORE })
   expect(await section($, null)).toEqual({ text: null })
 })
 
 test('a confirmed Send adds the lines after the engine\'s text and asks the next turn for them', async ($, on) => {
-  const s = await start($, on, { memory: LINES })
+  const s = await start($, on, { memory: SAVED })
   await send($)
   expect(await section($)).toEqual({ text: `${CORE}\n\n${MEMORY}`, breakPromptCache: true })
   expect(await section($, null)).toEqual({ text: MEMORY, breakPromptCache: true })
@@ -73,23 +74,23 @@ test('a confirmed Send adds the lines after the engine\'s text and asks the next
 })
 
 test('a Send leaves every other section of the prompt as the engine wrote it', async ($, on) => {
-  await start($, on, { memory: LINES })
+  await start($, on, { memory: SAVED })
   await send($)
   expect(await $.prompt.section({ name: 'env_info_simple', text: 'Platform: win32' })).toEqual({ text: 'Platform: win32' })
 })
 
 test('Send answered Not now leaves Claude\'s prompt alone', async ($, on) => {
-  const s = await start($, on, { memory: LINES }, { answer: 'Not now' })
+  const s = await start($, on, { memory: SAVED }, { answer: 'Not now' })
   await send($)
   expect(await section($)).toEqual({ text: CORE })
   expect(s.invalidated).toEqual([])
 })
 
 test('an edit after Send keeps the sent version until the next Send', async ($, on) => {
-  const store: Store = { memory: LINES }
+  const store: Store = { memory: SAVED }
   const s = await start($, on, store)
   await send($)
-  store.memory = [...LINES, 'added later']
+  store.memory = [...SAVED, { id: 'm1', text: 'added later' }]
   expect((await section($)).text).toBe(`${CORE}\n\n${MEMORY}`)
   expect(JSON.stringify(await shown($))).toContain(`Changed since Send. Claude has the ${hhmm(NOW)} version.`)
   await send($)
@@ -98,7 +99,7 @@ test('an edit after Send keeps the sent version until the next Send', async ($, 
 })
 
 test('a Send whose snapshot write is refused gives Claude nothing and says why', async ($, on) => {
-  const s = await start($, on, { memory: LINES }, { deny: 'approved' })
+  const s = await start($, on, { memory: SAVED }, { deny: 'approved' })
   await send($)
   expect(await section($)).toEqual({ text: CORE })
   expect(s.invalidated).toEqual([])
@@ -108,7 +109,7 @@ test('a Send whose snapshot write is refused gives Claude nothing and says why',
 })
 
 test('the collapsed strip says a refused Send was not sent, with the reason', { options: { narrow: 'strip' } }, async ($, on) => {
-  await start($, on, { memory: LINES }, { deny: 'approved' })
+  await start($, on, { memory: SAVED }, { deny: 'approved' })
   await send($)
   expect(JSON.stringify(await shown($, 'inline'))).toMatch(/memory Not sent\. [^"]*policy says no/)
 })
@@ -117,7 +118,7 @@ test('the collapsed strip says a refused Send was not sent, with the reason', { 
 // `attached` and drew Watch at expand 2. None of it may break the pane.
 test('state an earlier version stored draws, and its Send still reaches Claude', { options: { narrow: 'strip' } }, async ($, on) => {
   await start($, on, {
-    memory: LINES,
+    memory: SAVED,
     approved: { lines: LINES, at: NOW },
     attached: { at: NOW, approvedAt: NOW, text: MEMORY, state: 'checking' },
     view: { ring: 2, expand: 2, failed: '', unrecorded: NOW },
@@ -131,7 +132,7 @@ test('state an earlier version stored draws, and its Send still reaches Claude',
 })
 
 test('an old expand of 3, the Log under Watch, draws the strip collapsed', { options: { narrow: 'strip' } }, async ($, on) => {
-  await start($, on, { memory: LINES, view: { ring: 0, expand: 3, failed: '' } })
+  await start($, on, { memory: SAVED, view: { ring: 0, expand: 3, failed: '' } })
   const strip = JSON.stringify(await shown($, 'inline'))
   expect(strip).not.toContain('"Log"')
   expect(strip).not.toContain('"Memory"')
@@ -142,7 +143,7 @@ const PENDING = `Sent at ${hhmm(NOW)}. Not yet in Claude's instructions.`
 const EARLIER = NOW - 3_600_000
 
 test('after a Send and before the memory section is asked for, the status is pending and quiet', async ($, on) => {
-  await start($, on, { memory: LINES })
+  await start($, on, { memory: SAVED })
   await send($)
   const text = JSON.stringify(await shown($))
   expect(text).toContain(PENDING)
@@ -153,7 +154,7 @@ test('after a Send and before the memory section is asked for, the status is pen
 })
 
 test('the status says In Claude\'s instructions from the time the section first carried the Send', async ($, on) => {
-  const store: Store = { memory: LINES, approved: { lines: LINES, at: EARLIER } }
+  const store: Store = { memory: SAVED, approved: { lines: LINES, at: EARLIER } }
   const s = await start($, on, store)
   await section($)
   expect(store.delivered).toEqual({ at: EARLIER, since: NOW })
@@ -166,7 +167,7 @@ test('the status says In Claude\'s instructions from the time the section first 
 })
 
 test('a section that is never asked for, as when it is renamed or dropped, leaves the status pending', async ($, on) => {
-  await start($, on, { memory: LINES })
+  await start($, on, { memory: SAVED })
   await send($)
   await $.prompt.section({ name: 'env_info_simple', text: 'Platform: win32' })
   await $.prompt.section({ name: 'memories', text: CORE })
@@ -174,7 +175,7 @@ test('a section that is never asked for, as when it is renamed or dropped, leave
 })
 
 test('a new Send is pending although an earlier Send reached Claude', async ($, on) => {
-  const store: Store = { memory: [...LINES, 'added later'], approved: { lines: LINES, at: EARLIER }, delivered: { at: EARLIER, since: EARLIER } }
+  const store: Store = { memory: [...SAVED, { id: 'm1', text: 'added later' }], approved: { lines: LINES, at: EARLIER }, delivered: { at: EARLIER, since: EARLIER } }
   await start($, on, store)
   expect(JSON.stringify(await shown($))).toContain(`Changed since Send. Claude has the ${hhmm(EARLIER)} version.`)
   await send($)
@@ -182,12 +183,12 @@ test('a new Send is pending although an earlier Send reached Claude', async ($, 
 })
 
 test('lines changed after a Send that has not reached Claude say so', async ($, on) => {
-  await start($, on, { memory: [...LINES, 'added later'], approved: { lines: LINES, at: EARLIER } })
+  await start($, on, { memory: [...SAVED, { id: 'm1', text: 'added later' }], approved: { lines: LINES, at: EARLIER } })
   expect(JSON.stringify(await shown($))).toContain(`Changed since Send. The ${hhmm(EARLIER)} version is not yet in Claude's instructions.`)
 })
 
 test('a refused delivery record still gives Claude the lines and leaves the status pending', async ($, on) => {
-  await start($, on, { memory: LINES }, { deny: 'delivered' })
+  await start($, on, { memory: SAVED }, { deny: 'delivered' })
   await send($)
   expect(await section($)).toEqual({ text: `${CORE}\n\n${MEMORY}`, breakPromptCache: true })
   expect(JSON.stringify(await shown($))).toContain(PENDING)
@@ -195,26 +196,26 @@ test('a refused delivery record still gives Claude the lines and leaves the stat
 
 test('a late section ask for an older Send does not replace the record of a newer one', async ($, on) => {
   const newer = { at: NOW + 60_000, since: NOW + 60_000 }
-  const store: Store = { memory: LINES, approved: { lines: LINES, at: NOW }, delivered: newer }
+  const store: Store = { memory: SAVED, approved: { lines: LINES, at: NOW }, delivered: newer }
   await start($, on, store)
   await section($)
   expect(store.delivered).toEqual(newer)
 })
 
 test('lines changed after a Send Claude has are drawn in the board\'s light', async ($, on) => {
-  await start($, on, { approved: { lines: LINES, at: NOW }, delivered: { at: NOW, since: NOW }, memory: [...LINES, 'added later'] })
+  await start($, on, { approved: { lines: LINES, at: NOW }, delivered: { at: NOW, since: NOW }, memory: [...SAVED, { id: 'm1', text: 'added later' }] })
   expect((await statusProps($, 'Changed since Send.')).color).toBe('#e2e0ae')
 })
 
 test('Not sent is drawn quietly', async ($, on) => {
-  await start($, on, { memory: ['never sent'] })
+  await start($, on, { memory: [{ id: 'm1', text: 'never sent' }] })
   const props = await statusProps($, 'Not sent.')
   expect(props.color).toBeUndefined()
   expect(props.dimColor).toBe(true)
 })
 
 test('a Send Claude has is drawn in the success colour', async ($, on) => {
-  await start($, on, { approved: { lines: LINES, at: NOW }, delivered: { at: NOW, since: NOW }, memory: LINES, view: { ring: 2, expand: 0, failed: '' } })
+  await start($, on, { approved: { lines: LINES, at: NOW }, delivered: { at: NOW, since: NOW }, memory: SAVED, view: { ring: 2, expand: 0, failed: '' } })
   expect((await statusProps($, "In Claude's instructions")).color).toBe('success')
   const text = JSON.stringify(await shown($))
   expect(text).toContain('"k-1"')
@@ -222,6 +223,6 @@ test('a Send Claude has is drawn in the success colour', async ($, on) => {
 })
 
 test('lines changed since Send are drawn in the board\'s light, not the success colour', async ($, on) => {
-  await start($, on, { approved: { lines: LINES, at: NOW }, memory: [...LINES, 'added later'] })
+  await start($, on, { approved: { lines: LINES, at: NOW }, memory: [...SAVED, { id: 'm1', text: 'added later' }] })
   expect((await statusProps($, 'Changed since Send.')).color).toBe('#e2e0ae')
 })

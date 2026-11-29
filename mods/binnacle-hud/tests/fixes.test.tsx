@@ -35,13 +35,13 @@ const shown = async ($: any) => {
 }
 
 test('d dismisses the failed keeps on screen and keeps one that failed since', async ($, on) => {
-  const store: Store = { failed: ['first lost', 'second lost'] }
+  const store: Store = { failed: [{ id: 'f1', text: 'first lost' }, { id: 'f2', text: 'second lost' }] }
   await start($, on, store)
   const ui = await $.ui.mount(pane)
-  store.failed = [...store.failed, 'failed after the draw']
+  store.failed = [...store.failed, { id: 'f3', text: 'failed after the draw' }]
   await ui.press({ key: 'k-d' })
   await ui.unmount()
-  expect(store.failed.map((e: any) => e.text ?? e)).toEqual(['failed after the draw'])
+  expect(store.failed.map((e: any) => e.text)).toEqual(['failed after the draw'])
 })
 
 test('no d key when nothing failed', async ($, on) => {
