@@ -46,7 +46,9 @@ session can bring back the old lines.
 **Memory after v4.3.5** (not in v4.3.5). The HUD keeps at most one copy of its Memory section in each
 agent request, with the approved text. After a withdrawal, the next request that Pi builds leaves
 that section out, even during a run. The withdrawal shows as pending until then. If the run has no
-Memory text yet, a Send waits for the next run. These limits remain:
+Memory text yet, a Send waits for the next run. Messages that you queue during a run are part of that
+run, so they go out without the new lines. To include the lines, wait for the run to end before you
+send your message. These limits remain:
 
 - An extension that runs later can still change the request, and earlier chat messages that repeat
   a line stay as they are.
