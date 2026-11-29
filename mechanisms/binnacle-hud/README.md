@@ -47,7 +47,7 @@ The line above the editor shows the newest open note until you have sent two mor
 ## When a note reaches the agent
 
 The observer runs on the session's model, after every 6 agent turns, or when the agent hands back
-with at least 3 turns unread. It runs one look at a time, and never starts an agent turn on its
+with at least 3 turns unread. It is not sent `!!` commands or their output. It runs one look at a time, and never starts an agent turn on its
 own; only your Send does. In
 `forward` mode a note goes to the agent unless the observer judged the agent already knows it:
 
