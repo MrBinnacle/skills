@@ -292,4 +292,39 @@ test.skipIf(!found)("consent holds across Pi's real agent loop", async () => {
   expect(run7).toHaveLength(steps + 2);
   expect(run7.slice(0, -1).some((c) => c.text.includes("rewriting a table"))).toBe(false);
   expect(run7.at(-1)!.text).toContain("rewriting a table");
+
+  // 8. /tree moves the conversation, not the person's latest Memory decision.
+  const leaf = () => session.sessionManager.getLeafId();
+  const goTo = async (id: string) => expect((await session.navigateTree(id, { summarize: false })).cancelled).toBe(false);
+  const next = async (text: string) => {
+    const from = calls.length;
+    agentScript = [say("Ok.")];
+    await session.prompt(text);
+    return agentCalls(from)[0]!;
+  };
+  const beforeFirst = leaf();
+  await session.prompt("/hud add TREE-a1 first line");
+  await session.prompt("/hud send");
+  expect(memoryIn(await next("First Send."))).toContain("TREE-a1");
+  const withFirst = leaf();
+  await goTo(beforeFirst);
+  expect(memoryIn(await next("Back to before the first Send."))).toContain("TREE-a1");
+
+  await session.prompt("/hud add TREE-b2 second line");
+  await session.prompt("/hud send");
+  expect(memoryIn(await next("Second Send."))).toContain("TREE-b2");
+  const withSecond = leaf();
+  await goTo(withFirst);
+  const replaced = await next("Back to the replaced Send.");
+  expect(memoryIn(replaced)).toContain("TREE-b2");
+  expect(await memoryCopies(replaced)).toEqual(each(1));
+
+  await session.prompt("/hud withdraw");
+  expect(memoryIn(await next("Withdrawn."))).toBe("");
+  const before = receipts();
+  await goTo(withSecond);
+  const withdrawn = await next("Back to before the withdrawal.");
+  expect(memoryIn(withdrawn)).toBe("");
+  expect(await memoryCopies(withdrawn)).toEqual(each(0));
+  expect(receipts()).toBe(before + 1);
 }, 30_000);

@@ -4,7 +4,7 @@ import { fold, LOG_MAX, records, statusOf, TYPE } from "./state";
 const e = (data: unknown, customType = TYPE) => ({ type: "custom", customType, data });
 
 describe("fold", () => {
-  test("Log and notes come from every entry; Memory only from the branch", () => {
+  test("Log and notes come from every entry; the Memory draft only from the branch", () => {
     const all = [e({ k: "thought", text: "t1", at: 1 }), e({ k: "draft", lines: ["off-branch"] }), e({ k: "note", note: { key: "n", line: "L", how: "for you only" } })];
     const s = fold(all, []);
     expect(s.log.map((t) => t.text)).toEqual(["t1"]);
@@ -23,9 +23,18 @@ describe("fold", () => {
     expect(fold(all, []).notes[0]).toMatchObject({ how: "sent with your message", mark: "read" });
   });
   test("an empty Send withdraws Memory", () => {
-    const branch = [e({ k: "approve", lines: ["a"], at: 1 }), e({ k: "approve", lines: [], at: 2 })];
-    expect(fold([], branch).approved).toEqual({ lines: [], at: 2 });
-    expect(fold([], branch.slice(0, 1)).approved).toEqual({ lines: ["a"], at: 1 });
+    const all = [e({ k: "approve", lines: ["a"], at: 1 }), e({ k: "approve", lines: [], at: 2 })];
+    expect(fold(all, all).approved).toEqual({ lines: [], at: 2 });
+    expect(fold(all.slice(0, 1), all.slice(0, 1)).approved).toEqual({ lines: ["a"], at: 1 });
+  });
+  test("the latest Memory decision holds on every branch; its receipt stays on its own", () => {
+    const sent = [e({ k: "approve", lines: ["a"], at: 1 }), e({ k: "delivered", at: 1, since: 1 })];
+    const all = [...sent, e({ k: "approve", lines: [], at: 2 }), e({ k: "delivered", at: 2, since: 2 })];
+    const back = fold(all, sent);
+    expect(back.approved).toEqual({ lines: [], at: 2 });
+    expect(back.delivered).toEqual({ at: 1, since: 1 });
+    expect(statusOf(back).text).toBe("Withdrawal saved. Waiting for a request without the lines.");
+    expect(fold(sent, []).approved).toEqual({ lines: ["a"], at: 1 });
   });
   test("records skip other types and malformed data", () => {
     expect(records([e({ k: "thought", text: 3, at: 1 }), e({ k: "draft", lines: [1] }), e({ k: "thought", text: "x", at: 1 }, "other"), { type: "message" }, e({ k: "nope" })])).toEqual([]);

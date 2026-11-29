@@ -1,6 +1,7 @@
 // The HUD's state is a fold over its own session entries (pi.appendEntry), which never enter the
-// model's context. The Log and the notes come from every entry, so a /tree jump loses no
-// thought; Memory comes from the active branch, because it is part of what that history sent.
+// model's context. The Log, the notes and the latest Memory decision come from every entry, so a
+// /tree jump loses no thought and undoes no withdrawal. The Memory draft and its delivery receipt
+// come from the active branch.
 import type { Tag } from "./observer";
 
 export const TYPE = "binnacle-hud";
@@ -76,10 +77,10 @@ export function fold(all: readonly EntryLike[], branch: readonly EntryLike[]): S
     else if (r.k === "how") s.notes = s.notes.map((n) => (n.key === r.key ? { ...n, how: r.how } : n));
     else if (r.k === "mark") s.notes = s.notes.map((n) => (n.key === r.key ? { ...n, mark: r.mark } : n));
     else if (r.k === "reviewed") s.reviewedUpTo = r.upTo;
+    else if (r.k === "approve") s.approved = { lines: r.lines.slice(0, MEMORY_MAX), at: r.at };
   }
   for (const r of records(branch)) {
     if (r.k === "draft") s.draft = r.lines.slice(0, MEMORY_MAX);
-    else if (r.k === "approve") s.approved = { lines: r.lines.slice(0, MEMORY_MAX), at: r.at };
     else if (r.k === "delivered") s.delivered = { at: r.at, since: r.since };
   }
   return s;
