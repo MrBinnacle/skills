@@ -7,7 +7,7 @@
 //   - a note reaches the agent only when it is new to the agent and the observer is set to forward.
 // Skipped when no Pi install is found (set PI_CODING_AGENT_PACKAGE to point at one).
 import { afterAll, beforeAll, expect, mock, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -36,6 +36,7 @@ const calls: Call[] = [];
 let session: any;
 let entries: () => any[];
 let dir = "";
+let onQuestion: ((open: any, options: any) => unknown) | undefined;
 
 // What the observer says next, and the agent's script, consumed in order.
 let observerReplies: string[] = [];
@@ -127,7 +128,7 @@ beforeAll(async () => {
   const { errors } = resourceLoader.getExtensions();
   if (errors.length) throw new Error(`extension load failed: ${JSON.stringify(errors)}`);
 
-  const sessionManager = pi.SessionManager.inMemory();
+  const sessionManager = pi.SessionManager.create(dir, join(dir, "sessions"));
   entries = () => sessionManager.getEntries();
   ({ session } = await pi.createAgentSession({
     cwd: dir, agentDir: join(dir, "agent"), model: faux.getModel(), modelRuntime, resourceLoader, tools: ["bash"],
@@ -139,7 +140,7 @@ beforeAll(async () => {
   const plain = (s: string) => s;
   const theme = { fg: (_c: string, s: string) => s, bg: (_c: string, s: string) => s, bold: plain, italic: plain, underline: plain, dim: plain, strikethrough: plain, inverse: plain };
   const none = () => undefined;
-  const custom = (open: any) => new Promise((done) => {
+  const custom = async (open: any, options: any) => onQuestion ? onQuestion(open, options) : new Promise((done) => {
     const question = open({ terminal: { rows: 60, columns: 100 } }, theme, undefined, done);
     question.focused = true;
     question.render(100);
@@ -365,4 +366,74 @@ test.skipIf(!found)("withdrawn lines stay out of the request when its receipt ca
     expect(await copies(await next("Once saving works."), line)).toEqual(each(0));
     expect(receipts()).toBe(before + 1);
   }
+}, 30_000);
+
+test.skipIf(!found).each(["a torn record", "a failed save"])("a withdrawal saved right after %s holds, also when Pi opens the file again", async (fault) => {
+  const store = session.sessionManager;
+  const file = store.getSessionFile();
+  const line = `TORN ${fault}`;
+  const next = async (text: string) => {
+    const from = calls.length;
+    agentScript = [say("Ok.")];
+    await session.prompt(text);
+    return agentCalls(from)[0]!;
+  };
+  await session.prompt(`/hud add ${line}`);
+  await session.prompt("/hud send");
+  expect(await copies(await next("Carry the line."), line)).toEqual(each(1));
+  if (fault === "a torn record") appendFileSync(file, '{"type":"custom","data":{"k":"delivered","at":17');
+  else {
+    const save = store._persist;
+    let refused = 0;
+    store._persist = function (entry: any) {
+      if (entry.data?.k !== "approve") return save.call(this, entry);
+      const text = JSON.stringify(entry);
+      appendFileSync(file, text.slice(0, text.length >> 1));
+      refused++;
+      throw new Error("the disk is full");
+    };
+    try {
+      await session.prompt("/hud withdraw").catch(() => {});
+    } finally {
+      store._persist = save;
+    }
+    expect(refused).toBe(1);
+  }
+  await session.prompt("/hud withdraw");
+  expect(await copies(await next("After the withdrawal."), line)).toEqual(each(0));
+  expect(await copies(await next("And again."), line)).toEqual(each(0));
+  const { SessionManager } = await import(pathToFileURL(join(PI, "dist", "index.js")).href);
+  const saved = SessionManager.open(file).getEntries().filter((e: any) => e.data?.k === "approve");
+  expect(saved.at(-1).data.lines).toEqual([]);
+}, 30_000);
+
+test.skipIf(!found)("at any window height, Enter sends Memory only when every line and both choices are on screen", async () => {
+  const kit = await import(pathToFileURL(join(PI, "..", "pi-tui", "dist", "index.js")).href);
+  const ids = Array.from({ length: 20 }, (_, i) => String(i).padStart(2, "0"));
+  const marks = ids.flatMap((id) => [`LINE${id}x`, `END${id}`]);
+  session.sessionManager.appendCustomEntry("binnacle-hud", { k: "draft", lines: ids.map((id) => `LINE${id}x ${"word ".repeat(14)}ENDS END${id}`) });
+  await session.prompt("/log refresh");
+  const overlays: unknown[] = [];
+  const sent: { rows: number; whole: boolean }[] = [];
+  onQuestion = (open, options) => {
+    overlays.push(options.overlay);
+    for (let rows = 20; rows <= 70; rows++) {
+      const host = new kit.TuiAltScreen({ rows, columns: 100, write() {}, hideCursor() {}, showCursor() {}, kittyProtocolActive: false });
+      host.requestRender = host.requestImmediateRender = () => {};
+      let yes = false;
+      host.showOverlay(open(host, undefined, undefined, (v: boolean) => (yes = v)), options.overlayOptions);
+      const frame = host.compositeOverlays(Array(rows).fill(""), 100, rows).slice(-rows).map((l: string) => kit.stripTerminalSequences(l)).join("\n");
+      host.focusedComponent.handleInput("\r");
+      if (yes) sent.push({ rows, whole: marks.every((m) => frame.includes(m)) && frame.includes("\u2192 Yes") && /^\s+No\s*$/m.test(frame) });
+    }
+    return false;
+  };
+  try {
+    await session.prompt("/hud send");
+  } finally {
+    onQuestion = undefined;
+  }
+  expect(overlays).toEqual([true]);
+  expect(sent.length).toBeGreaterThan(0);
+  expect(sent.filter((s) => !s.whole)).toEqual([]);
 }, 30_000);

@@ -498,6 +498,21 @@ test("a heads-up delivered while its menu is open cannot start a second turn", a
   expect(h.sent).toHaveLength(0);
 });
 
+test("a note reaches the agent when Send is chosen, and Send is not the choice Enter makes first", async () => {
+  const h = harness([NOTE()]);
+  await h.emit("session_start");
+  await h.turns(REVIEW_EVERY);
+  let first = "";
+  h.ctx.ui.select = async (_title, options) => {
+    if (options.some(o => o.startsWith("1."))) return options[0];
+    first = options[0]!;
+    return "Send to the agent now";
+  };
+  await h.run("hud", "");
+  expect(h.sent).toHaveLength(1);
+  expect(first).not.toBe("Send to the agent now");
+});
+
 test("a rejected busy steer preserves the note for the next user message", async () => {
   const h = harness([NOTE()], { idle: false, refuseSteer: true });
   await h.emit("session_start");
@@ -860,12 +875,42 @@ describe("one session open in two windows", () => {
     expect(question).not.toContain("old line");
   });
 
-  test("a half-written last record is skipped, and a session not saved yet uses this window's records", async () => {
-    const { h, file } = await open("torn.jsonl");
+  const torn = '{"type":"custom","data":{"k":"del';
+  const withdrawal = line(approve([], 3));
+  test("a session not saved yet uses this window's records, and a damaged record that holds no decision changes nothing", async () => {
+    const { h, file } = await open("damaged.jsonl");
     await h.emit("session_start");
     expect(await request(h)).toContain("old line");
-    writeFileSync(file, line(approve(["saved line"], 2)) + line(approve([], 3)).slice(0, 60));
+    writeFileSync(file, line(approve(["saved line"], 2)) + torn + line({ type: "message" }));
     expect(await request(h)).toContain("saved line");
+  });
+
+  test.each([
+    ["cut short", withdrawal.slice(0, 60)],
+    ["joined to a torn record", torn + withdrawal],
+    ["joined, with an unrelated record after it", torn + withdrawal + line({ type: "message", args: { approve: true } })],
+  ])("a saved withdrawal that is %s keeps Memory out until the next decision", async (name, tail) => {
+    const { h, file } = await open(`${name}.jsonl`);
+    writeFileSync(file, line(approve(["saved line"], 2)) + tail);
+    await h.emit("session_start");
+    expect(await request(h)).toBeUndefined();
+    expect((await h.start()).sections[SECTION]).toBeUndefined();
+    expect(h.notes.filter((n) => n.includes("could not be read"))).toHaveLength(1);
+    appendFileSync(file, (tail.endsWith("\n") ? "" : "\n") + line(approve(["newer line"], 4)));
+    expect(await request(h)).toContain("newer line");
+  });
+
+  test.each(["withdraw", "send"])("while the latest decision cannot be read, /hud %s can withdraw lines this window never loaded", async (command) => {
+    const { h, file } = await open(`unseen ${command}.jsonl`);
+    h.entries.length = 0;
+    writeFileSync(file, line(approve(["newer line"], 2)) + torn);
+    await h.emit("session_start");
+    const asked: string[] = [];
+    Object.assign(h.ctx.ui, { confirm: async (_: string, q: string) => (asked.push(q), true) });
+    await h.run("hud", command);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).not.toContain("undefined");
+    expect(h.entries.at(-1)!.data).toMatchObject({ k: "approve", lines: [] });
   });
 
   test("a file that cannot be read keeps Memory out of requests, says so once, and still allows Withdraw", async () => {
