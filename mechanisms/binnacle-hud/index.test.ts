@@ -787,7 +787,7 @@ test("a window too short to show every line cannot approve Memory, and never blo
 
     window(24, 80);
     await h.run("hud", "withdraw");
-    expect(asked[1]).toContain("(20 lines)");
+    expect(asked[1]).toBe("Remove all approved Memory for this session (20 lines) from future prompts? Your draft stays.");
     expect(approvals()).toEqual([20, 0]);
   } finally {
     Object.assign(process.stdout, size);
