@@ -36,7 +36,7 @@ Your coding agent is working, and you have a thought. It does not need to become
   <img alt="Three paths, side by side. Log: your thought goes into the Log, starts no turn, and is not sent by HUD. Memory: draft lines reach the agent's system instructions only after you confirm them. Heads-ups or Observer: a note comes from the session to the HUD, and each host's rule decides whether it goes back." src="site/hud-lanes-light.svg">
 </picture></a></p>
 
-A solid arrow is a step that can happen. A dashed arrow depends on a rule. The double box is a confirmation you answer. The horizontal line is where the agent's context begins. These are diagrams, not screenshots.
+A solid arrow is a step that can happen. A dashed arrow depends on a rule. The double box is a confirmation you answer. The horizontal line is where the agent's context begins. The arrows show what the HUD does. They do not show whether Claude can read Claude Code's Memory question. These are diagrams, not screenshots.
 
 In Claude Code, the mod gives heads-ups to Claude automatically and has no setting to stop that. If you would rather read each note before Claude does, do not install this version. In Pi, notes stay with you unless you send one or turn on `forward` mode. Unless you turn it off, Pi's observer makes extra calls to your session's model, which can use your provider's quota or credit. `/hud observer off` stops new reviews.
 

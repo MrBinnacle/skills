@@ -26,7 +26,7 @@ The mod draws a side panel, the Binnacle HUD, next to the chat. The panel has th
    Memory holds at most 20 lines. When it is full, the `a` and `p` keys are gone and the HUD says so. Remove a line to add another.
 3. Press `s` to send. Claude Code shows the lines and asks, for example, "Give Claude these 2 lines now?". Choose **Send**.
 
-The mod adds the lines to Claude Code's own memory section of the system prompt, under the heading "Memory the operator approved at HH:MM:". They go out with every request from Claude's next turn onward. The system prompt is not part of the chat that Claude Code compacts, so the lines stay through a compaction. Send adds no row to the conversation and starts no model turn.
+The mod adds the lines to Claude Code's own memory section of the system prompt, under the heading "Memory the operator approved at HH:MM:". They go out with every request from Claude's next turn onward. The system prompt is not part of the chat that Claude Code compacts, so the lines stay through a compaction. The mod itself adds no row to the conversation and starts no model turn for a Send. Whether the question adds a row is not known.
 
 A Send changes the system prompt, so Claude Code rewrites its prompt cache once. The next request writes the whole conversation to the cache again, which costs more and takes longer than a cached request. Claude also loses its earlier thinking blocks, and Claude Code shows a dim line naming the mod. Requests after that use the cache again.
 
@@ -34,11 +34,11 @@ The line under the Memory heading says where things stand:
 
 | Status | Meaning |
 | --- | --- |
-| Not sent. | Claude has no Memory lines from this session. |
-| Sent at HH:MM. Not yet in Claude's instructions. | You sent the lines shown, and Claude Code has not yet built a system prompt that carries them. It does so at Claude's next turn. If this stays after a turn, the lines are not reaching Claude. |
+| Not sent. (with no reason after it) | The mod has not added Memory lines from this session to Claude's instructions. If a reason follows, see below the table. |
+| Sent at HH:MM. Not yet in Claude's instructions. | You sent the lines shown, and the mod has not recorded adding them to the system prompt. It normally adds and records them at Claude's next turn. If this stays after a turn, the lines may not have been added, or the mod may have added them and failed to record it. |
 | In Claude's instructions since HH:MM. | Claude Code put exactly the lines shown into the system prompt at HH:MM, and keeps them on every request. |
-| Changed since Send. The HH:MM version is not yet in Claude's instructions. | You changed the lines after the last Send, and that Send has not reached the system prompt yet either. |
-| Changed since Send. Claude has the HH:MM version. | You changed the lines after the last Send. Claude still has the older lines until you send again. |
+| Changed since Send. The HH:MM version is not yet in Claude's instructions. | You changed the lines after the last Send, and the mod has not recorded adding that Send to the system prompt either. |
+| Changed since Send. Claude has the HH:MM version. | You changed the lines after the last Send. The mod keeps the older lines in Claude's instructions until you send again. |
 
 The mod says the lines are in Claude's instructions only after its hook has added them to the memory section. A Send alone does not make that claim.
 

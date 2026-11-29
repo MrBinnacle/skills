@@ -76,7 +76,7 @@ v4.3.3, turning it off does not cancel a review that is already open, and that r
 later `!!` output. The advice on restarting, checking the setting and project copies comes from
 reading the code and has not been run. If you turn the observer back on before you update, in that
 session or after resuming it, the observer can still send that output. This was run with scripted
-replies on v4.3.4. On v4.3.0 to v4.3.3, the same-session part was only read. Installing v4.3.5 does
+replies on v4.3.4. Neither case was run on v4.3.0 to v4.3.3. Installing v4.3.5 does
 not undo anything already sent, and a note that one of those versions saved can still repeat that
 text in later requests.
 
