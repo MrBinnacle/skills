@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { grounded, newest, recordOf, OUTPUT_TOKENS, parseRecheck, parseReply, PROMPT_VERSION, quoted, RECHECK, recheckMessage, repeats, serialize, SYSTEM, TRANSCRIPT_CHARS, userMessage, Watch, type Msg } from "./observer";
-import { type Kit, openNotes, Panel } from "./panel";
+import { type Kit, openNotes, Panel, Question } from "./panel";
 import { CLOSED, clip, fold, type How, type Mark, MEMORY_MAX, memoryText, type Note, type Rec, requestText, SECTION, same, type State, statusOf, TYPE } from "./state";
 
 /** off: no looks. panel: notes stay with the person. forward: notes also reach the agent. */
@@ -284,19 +284,13 @@ export default function (pi: ExtensionAPI) {
     if (epoch === branchEpoch && text && keep(text)) c.ui.notify("Kept in the Log.", "info");
   }
 
-  // Pi's dialog does not scroll, and Enter chooses Yes even when Yes is off the screen.
-  // shortcut: checked once, as the dialog opens, and rows another extension draws are not counted;
-  // a dialog that scrolls would fix both.
-  async function fits(c: ExtensionContext, question: string) {
-    if (c.mode !== "tui") return true;
-    const { rows = 24, columns = 80 } = process.stdout;
-    const width = Math.max(1, columns - 2);
-    const text = question.replace(/\t/g, "   "); // as Pi draws a tab
-    const k = await loadKit();
-    // Without the kit, count every character as two columns wide, so the estimate errs towards not asking.
-    const tall = k ? k.wrapTextWithAnsi(text, width).length : text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil((2 * l.length) / width)), 0);
-    // 16 rows: the dialog's title, choices, key help, blanks and borders, then the strip and Pi's footer.
-    return tall + 16 <= rows;
+  // Undefined when Pi's dialog cannot be loaded.
+  async function loadDialog() {
+    try {
+      return (await import("@earendil-works/pi-coding-agent")).ExtensionSelectorComponent;
+    } catch {
+      return undefined;
+    }
   }
 
   async function sendMemory(c: ExtensionContext, withdraw = false) {
@@ -307,16 +301,25 @@ export default function (pi: ExtensionAPI) {
     const lines = withdraw ? [] : [...state.draft];
     const ticket = (confirming = Symbol());
     try {
-      let question = lines.length
+      const title = lines.length ? "Send Memory" : "Withdraw Memory";
+      const question = lines.length
         ? `Give these lines to the agent’s instructions?\n\n${lines.map(l => `- ${l}`).join("\n")}`
         : `Remove approved Memory from future prompts? Your draft stays.\n\n${state.approved?.lines.join("\n") ?? ""}`;
-      if (!(await fits(c, question))) {
-        if (lines.length) return c.ui.notify("Not sent. This window is too short to show every line. Make it taller, or shorten the draft.", "warning");
-        const n = state.approved?.lines.length;
-        question = `Remove all approved Memory for this session (${n} ${n === 1 ? "line" : "lines"}) from future prompts? Your draft stays.`;
-      }
+      const n = state.approved?.lines.length;
+      const short = lines.length
+        ? "Not sent. This window is too short to show every line. Make it taller, or close this and shorten the draft."
+        : `Remove all approved Memory for this session (${n} ${n === 1 ? "line" : "lines"}) from future prompts? Your draft stays.`;
+      const tui = c.mode === "tui";
+      const Dialog = tui ? await loadDialog() : undefined;
       if (confirming !== ticket) return;
-      if (!(await dialog(() => c.ui.confirm(lines.length ? "Send Memory" : "Withdraw Memory", question))) || confirming !== ticket) return;
+      if (tui && !Dialog && lines.length) return c.ui.notify("Not sent. Pi's dialog did not load.", "error");
+      const yes = await dialog(() => Dialog
+        ? c.ui.custom<boolean>((host, _theme, _keys, done) => {
+          const view = (text: string, options: string[]) => new Dialog(`${title}\n${text}`, options, (o) => done(o === "Yes"), () => done(false));
+          return new Question(host.terminal, view(question, ["Yes", "No"]), view(short, lines.length ? ["Close"] : ["Yes", "No"]));
+        }, { overlay: true, overlayOptions: { anchor: "bottom-center", width: "100%" }, blocked: { kind: "permission", message: title } })
+        : c.ui.confirm(title, tui ? short : question));
+      if (!yes || confirming !== ticket) return;
       refold();
       const at = Math.max(Date.now(), (state.approved?.at ?? 0) + 1, (state.delivered?.at ?? 0) + 1);
       add({ k: "approve", lines, at });
@@ -503,7 +506,13 @@ export default function (pi: ExtensionAPI) {
       else delete sections[SECTION];
       return { ...m, sections };
     });
-    if (!unread && snap && state.delivered?.at !== snap.at && (text || !snap.lines.length)) add({ k: "delivered", at: snap.at, since: Date.now() });
+    if (!unread && snap && state.delivered?.at !== snap.at && (text || !snap.lines.length)) {
+      try {
+        add({ k: "delivered", at: snap.at, since: Date.now() });
+      } catch {
+        // Status stays pending. Throwing here would make Pi send the messages this hook was given.
+      }
+    }
     return last < 0 ? undefined : { messages: messages as typeof event.messages };
   });
 

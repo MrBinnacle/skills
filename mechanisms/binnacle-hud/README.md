@@ -44,9 +44,9 @@ open in two Pi windows, a Send or withdrawal in one does not change the other, a
 session can bring back the old lines.
 
 **Memory after v4.3.5** (not in v4.3.5). The HUD keeps at most one copy of its Memory section in each
-agent request, with the approved text. A withdrawal removes every copy from the next request, even
-during a run, and shows as pending until then. If the run has no Memory text yet, a Send waits for
-the next run. These limits remain:
+agent request, with the approved text. After a withdrawal, the next request that Pi builds leaves
+that section out, even during a run. The withdrawal shows as pending until then. If the run has no
+Memory text yet, a Send waits for the next run. These limits remain:
 
 - An extension that runs later can still change the request, and earlier chat messages that repeat
   a line stay as they are.
@@ -59,6 +59,8 @@ the next run. These limits remain:
   answer there replaces it. The draft and the Log are not shared, so use one window for each session.
 - If the session file cannot be read, Memory is left out of that request and the HUD tells you. You
   can still withdraw.
+- If Pi reports an error when the HUD records that a request had your latest decision, that request
+  still follows the decision. The status stays pending, and the HUD tries again on the next request.
 - A copied session (`/clone` or `/fork`) has only the decisions on the path it copies. If that path
   leaves out a later withdrawal or replacement, the old lines can come back without asking.
 
@@ -69,10 +71,20 @@ After v4.3.5 the panel hides while a HUD dialog is open, and one Enter is enough
 
 Pi's dialog does not scroll, and Enter still chooses Yes when Yes is off the screen. In v4.3.5, a long
 Memory list can be approved without all of it being shown, so use a window tall enough to show every
-line and both choices. After v4.3.5, Send does not ask when the window is too short to show every
-line. It says so, and the draft stays. Withdraw still asks, and gives the number of approved lines
-instead of listing them. The window is checked once, as the dialog opens, and rows that another
-extension adds are not counted. If you cannot see every line and both choices, press Esc.
+line and both choices.
+
+After v4.3.5, Send and Withdraw ask in an overlay as wide as the window, drawn on top of the chat.
+Output from a pending `!` command, or a list of queued messages, cannot push the choices off the
+screen. If the window is too short for the whole question, Send says so and offers only Close, and
+the draft stays. Withdraw still asks, and gives the number of approved lines instead of listing
+them. The HUD checks the window each time it draws the question. If the size changes, a key does
+nothing until the right version of the question is drawn. If Pi's dialog does not load, Send is
+refused, and Withdraw asks the short question in the place Pi uses for other dialogs.
+
+Another extension's overlay, or a short notice from Pi, can still cover the question. The HUD's
+menus are not overlays, so pending output or queued messages can still hide their choices. In an
+open note's menu, "Send to the agent now" comes first unless you already sent the note. If you
+cannot read a question or a menu in full, press Esc.
 
 The panel only displays. It never takes the keyboard, so the prompt is the one place you type,
 and every line wraps inside the panel. Pick a heads-up in the menu to read it: the line, why it

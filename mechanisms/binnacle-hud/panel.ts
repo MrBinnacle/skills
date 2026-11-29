@@ -62,3 +62,40 @@ export class Panel {
 
   invalidate(): void {}
 }
+
+type View = { render(width: number): string[]; handleInput(data: string): void; invalidate(): void };
+
+/**
+ * A question drawn as a full-width overlay: `full` when all of it fits the window, else `short`.
+ * Pi's inline dialog shares the window with rows an extension cannot measure, such as queued
+ * messages. They can push lines and choices off the screen, where Enter still chooses Yes.
+ */
+export class Question {
+  focused = false; // Pi sets it. Another dialog can take the keys, so this draws nothing without them.
+  private shown: View | undefined;
+
+  constructor(
+    private terminal: { readonly rows: number; readonly columns: number },
+    private full: View,
+    private short: View,
+  ) {}
+
+  private view(): View {
+    return this.full.render(this.terminal.columns).length <= this.terminal.rows ? this.full : this.short;
+  }
+
+  render(width: number): string[] {
+    this.shown = this.focused ? this.view() : undefined;
+    return this.shown?.render(width) ?? [];
+  }
+
+  // A key counts only for the view on screen: not before it is drawn, nor once a resize changes it.
+  handleInput(data: string): void {
+    if (this.shown === this.view()) this.shown.handleInput(data);
+  }
+
+  invalidate(): void {
+    this.full.invalidate();
+    this.short.invalidate();
+  }
+}
