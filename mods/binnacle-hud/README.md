@@ -132,6 +132,10 @@ The mod's `tsconfig.json` extends `.claude-plugin/types/tsconfig.json`, which is
 
 The side panel needs fullscreen (`/tui fullscreen`) and a window at least 110 columns wide. A click on the panel also puts the cursor in the field.
 
+**While Claude is replying:** in v4.3.5, Claude Code holds `/hud` until the reply ends. What you type before then goes to the prompt, and Enter sends it to Claude. After v4.3.5, `/hud` opens at once. In either version, type a thought only when the panel says "enter keeps it in Log".
+
+Claude Code adds each command and its reply to the conversation, and Claude can read them. The replies to `/hud` and `/log` do not include your thought.
+
 If Claude Code refuses `/hud` or `/log`, for example because a later release or another plugin takes the name, the HUD still opens and a notice names the command it could not add.
 
 ## Log a thought from the phone
@@ -191,7 +195,8 @@ On Claude Code 2.1.332 on Windows, on 2026-11-29, in live terminal sessions with
 - **Code after v4.3.5, after `/clear`:** the next request did not have the old line, and the HUD said "Not sent."
 - **Code after v4.3.5, after `--continue` and after `/resume`:** requests still had the old line. A line sent before the first prompt after `--continue` was not in the next request. The HUD said "Can't confirm Memory." each time. It also said so after `/compact`, an exit and `--continue`, but no prompt followed that resume.
 - **v4.3.5, with `--continue` only:** the same two request results, with the wrong statuses described above. A new session's first request did not have the old line.
-- **Dialogs:** on code after v4.3.5, the Memory questions and a typed answer were not found in the recorded requests. This does not cover v4.3.5's dialog, the `/log` dialog or the side agent, so it is not a guarantee.
+- **`/hud` during a reply, code after v4.3.5:** with the reply held open for 15 seconds, the field took the cursor and Enter kept a thought. The reply finished, no extra request was sent, and the thought was not in the next request. The text of `/hud`'s reply was. On v4.3.5, `/hud` was queued and the field did not take the cursor. `/log`, on code after v4.3.5, opened its question during a reply and kept a typed thought. The reply finished, no extra request was sent, and neither the thought nor the question was in the next request. `/log` during a reply was not run on v4.3.5 or from the phone.
+- **Dialogs:** on code after v4.3.5, the Memory questions and a typed answer were not found in the recorded requests. This does not cover v4.3.5's dialog, other choices in the `/log` dialog or the side agent, so it is not a guarantee.
 
 Claude Code's type notes say that a resumed session's recorded section text stands. In some of these tests, a later change replaced it. The HUD does not rely on either.
 

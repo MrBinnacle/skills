@@ -16,11 +16,12 @@ const pane = (placement: 'dock' | 'inline' = 'dock') => ({
 type Store = Record<string, any>
 type Start = { refuse?: string; openFails?: boolean; deny?: string[]; unreadable?: string; answer?: string; version?: string; base?: string }
 const start = async ($: any, on: any, store: Store, how: Start = {}) => {
-  const seen = { registered: [] as string[], toasts: [] as string[], opened: 0, versionReads: 0 }
+  const seen = { registered: [] as string[], immediate: [] as string[], toasts: [] as string[], opened: 0, versionReads: 0 }
   const versions: Record<string, number> = {}
-  on('command.register', (_: unknown, e: { name: string }) => {
+  on('command.register', (_: unknown, e: { name: string; immediate?: true }) => {
     if (e.name === how.refuse) return { deny: 'a built-in holds the name' }
     seen.registered.push(e.name)
+    if (e.immediate) seen.immediate.push(e.name)
     return { value: { command: e.name } }
   })
   on('ui.open', () => {
@@ -65,6 +66,11 @@ test('a refused /log still opens the pane, migrates old state, registers /hud an
   expect(store.memory[0].id).toBeDefined()
   expect(seen.registered).toEqual(['hud'])
   expect(seen.toasts).toEqual(['binnacle-hud could not register /log: Claude Code refused the name.'])
+})
+
+test('both commands run while Claude is replying', async ($, on) => {
+  const seen = await start($, on, {})
+  expect(seen.immediate).toEqual(['hud', 'log'])
 })
 
 test('a refused /hud does not stop /log from registering', async ($, on) => {

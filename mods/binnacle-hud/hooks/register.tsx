@@ -240,10 +240,11 @@ async function send($: EngineInterface, withdraw = false): Promise<void> {
     .catch(() => { if (refusal) $.ui.toast(refusedText(withdraw, refusal)) })
 }
 
+// immediate: a queued /hud would leave the next thing typed in the prompt, where Enter sends it to Claude.
 const COMMANDS = [
-  { name: 'hud', description: 'Open the Binnacle HUD. /hud narrow hide|strip sets what it does without room to dock' },
-  { name: 'log', description: 'Keep a thought in the Binnacle Log, from any surface, the phone included' },
-]
+  { name: 'hud', immediate: true, description: 'Open the Binnacle HUD. /hud narrow hide|strip sets what it does without room to dock' },
+  { name: 'log', immediate: true, description: 'Keep a thought in the Binnacle Log, from any surface, the phone included' },
+] as const
 
 export const register: Register = (on, options) => {
   const noDock = narrowOf(options.narrow)
