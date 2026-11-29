@@ -42,6 +42,13 @@ def plain_run_failures() -> list[str]:
     return [f"a plain run: got exit {code}, wrong bytes in {wrong}: {out}"] if code or wrong else []
 
 
+def default_root_failures() -> list[str]:
+    with tempfile.TemporaryDirectory() as tmp:
+        run = subprocess.run([sys.executable, str(SCRIPT), "--check"], cwd=tmp,
+                             capture_output=True, text=True, encoding="utf-8")
+    return [f"--check with no --root: got exit {run.returncode}: {run.stdout + run.stderr}"] if run.returncode else []
+
+
 def escaped_text_failures() -> list[str]:
     failures: list[str] = []
     with tempfile.TemporaryDirectory() as tmp:
@@ -60,6 +67,7 @@ def escaped_text_failures() -> list[str]:
 def main() -> int:
     # Skip the second if the first fails: it could write its sample text into the real pictures.
     failures = plain_run_failures() or escaped_text_failures()
+    failures += default_root_failures()
     cases = (
         ("the committed pictures", lambda root: None, 0, "PASS"),
         ("a caption edited on the page", lambda root: edit(root, "site/hud.html", "Your thoughts.", "Your ideas."), 1, SVG),

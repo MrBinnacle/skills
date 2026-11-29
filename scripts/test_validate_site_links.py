@@ -154,15 +154,21 @@ def second_page_failures() -> list[str]:
 
 
 def missing_index_failures() -> list[str]:
-    tmp = _copy_with("")
-    try:
-        for page in (tmp / "site").glob("*.html"):
-            page.unlink()
-        got = sl.check(tmp)
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+    failures: list[str] = []
     want = ["site/index.html does not exist"]
-    return [] if got == want else [f"no pages: want {want}, got {got}"]
+    for label, other in (("no pages", False), ("only another page", True)):
+        tmp = _copy_with("")
+        try:
+            for page in (tmp / "site").glob("*.html"):
+                page.unlink()
+            if other:
+                (tmp / "site" / "zz.html").write_text("<!doctype html><body></body>", encoding="utf-8")
+            got = sl.check(tmp)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        if got != want:
+            failures.append(f"{label}: want {want}, got {got}")
+    return failures
 
 
 def main() -> int:
