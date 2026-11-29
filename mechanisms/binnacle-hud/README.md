@@ -1,5 +1,7 @@
 # binnacle-hud (Pi)
 
+[Binnacle HUD, both hosts side by side](https://mrbinnacle.github.io/skills/hud.html)
+
 The Binnacle HUD for Pi. It is a rewrite for Pi of the Claude Code mod in
 [`mods/binnacle-hud/`](../../mods/binnacle-hud/README.md), not a port, and it has three parts:
 
@@ -15,9 +17,11 @@ model receives. It checks that the Log and an unsent Memory draft never reach an
 Memory reaches the agent, also after `/compact`, and never the observer; and that a note reaches
 the agent only under the rule below, and not after you leave `forward`. With the unit tests beside
 it, it goes red on each of eleven faults planted in `index.ts` and `observer.ts` (checked
-2026-11-26, Pi 1.6.1). One of them found that a text search for the Memory line would pass
-after `/compact` even with Memory removed. Pi keeps the old system message and adds a patch that
-sets the section to null, so the test folds those patches the way a provider reads them.
+2026-11-26, Pi 1.6.1). Both files changed after that run, including the code for sending Memory and
+checking that it arrived, and the run has not been repeated on this release. One of the faults found
+that a text search for the Memory line would pass after `/compact` even with Memory removed. Pi
+keeps the old system message and adds a patch that sets the section to null, so the test folds
+those patches the way a provider reads them.
 
 [Inspect the Memory and heads-up transitions](transitions/README.md).
 
@@ -27,18 +31,41 @@ sets the section to null, so the test folds those patches the way a provider rea
 | --- | --- |
 | `alt+h` or `/hud` | Shows the panel and opens one menu: each open heads-up, then keep a thought, add, send or remove a Memory line, forget a thought, hide the panel. |
 | `/log <text>`, `/log` | Keeps a thought in the Log; with no text, asks for it. |
-| `/hud add <line>`, `/hud send` | Adds a Memory line; sends Memory after you confirm the lines. Sending an empty Memory withdraws it. |
-| **Review Log and draft Memory** in the menu | Select any retained thought and edit a copy. Saving adds it to the draft. The original stays in the Log. |
-| **Withdraw approved Memory** or `/hud withdraw` | Shows the approved lines and asks you to confirm. Your draft stays. The HUD removes every copy of the Memory section from the agent's next request, even during a run, and says the withdrawal is pending until then. An extension that runs later can still change that request, and earlier chat messages that repeat a line stay as they are. Your latest Send or withdrawal still applies after `/tree`; the draft changes with the branch. If the same session is open in two Pi windows, a Send or withdrawal in one does not change the other until you reopen the session there. A copied session (`/clone` or `/fork`) has only the decisions on the path it copies. If that path leaves out a later withdrawal or replacement, the old lines can come back without asking. |
+| `/hud add <line>`, `/hud send` | Adds a Memory line; sends Memory after you confirm the lines. Sending an empty Memory withdraws it. **In v4.3.5**, the last Send on the session's current branch applies when a run starts. A message steered or queued into a run already under way can still carry the old lines. Going back with `/tree`, or copying an earlier path, can bring back replaced or withdrawn lines, or leave out later ones, without asking. |
+| **Review Log and draft Memory** in the menu (not in v4.3.5) | Select any retained thought and edit a copy. Saving adds it to the draft. The original stays in the Log. |
+| **Withdraw approved Memory** or `/hud withdraw` (not in v4.3.5) | Shows the approved lines and asks you to confirm. Your draft stays. See "Memory after v4.3.5" below. |
 | `/hud observer off\|panel\|forward` | Sets the observer for every session. `off` makes no call. `panel`, the default, keeps notes with you. `forward` also gives a note to the agent. Stored in `binnacle-hud.json` in Pi's agent directory; another running Pi reads it when its next session starts. Leaving `forward` keeps any note still waiting for your next message with you. |
 | `/hud close` | Closes the panel. |
+
+**Withdrawing Memory in v4.3.5 has limits.** On models that accept system messages mid-conversation, replaced
+or withdrawn lines can stay in later requests, even after the HUD says Memory is withdrawn. If you
+run `/compact` before your next message, the old lines can stay after it too. If the same session is
+open in two Pi windows, a Send or withdrawal in one does not change the other, and reopening the
+session can bring back the old lines.
+
+**Memory after v4.3.5** (not in v4.3.5). The HUD keeps at most one copy of its Memory section in each
+agent request, with the approved text. A withdrawal removes every copy from the next request, even
+during a run, and shows as pending until then. If the run has no Memory text yet, a Send waits for
+the next run. These limits remain:
+
+- An extension that runs later can still change the request, and earlier chat messages that repeat
+  a line stay as they are.
+- In a loaded session, your latest Send or withdrawal still applies after `/tree`. The draft changes
+  with the branch.
+- If the same session is open in two Pi windows, a Send or withdrawal in one does not change the
+  other until you reopen the session there. Until then, the other window can keep sending withdrawn
+  lines. Use one window for each session. A withdrawal in an out-of-date window shows its old lines,
+  but after you reopen the session it can also clear newer lines that you approved in the other
+  window. This comes from reading the code and has not been run.
+- A copied session (`/clone` or `/fork`) has only the decisions on the path it copies. If that path
+  leaves out a later withdrawal or replacement, the old lines can come back without asking.
 
 The panel only displays. It never takes the keyboard, so the prompt is the one place you type,
 and every line wraps inside the panel. Pick a heads-up in the menu to read it: the line, why it
 matters, the call it needs from you, the details and the quoted evidence. Then:
 
-- **Send to the agent now.** Steers a running agent before its next model call, or starts a turn
-  on an idle one. Sending marks the note `u`, worth receiving. A sent note offers no second send.
+- **Send to the agent now.** Queues the note for a running agent's next model call, or starts a
+  turn on an idle one. Sending marks the note `u`, worth receiving. A sent note offers no second send.
 - **Copy to the clipboard.** The note's text alone; a terminal's mouse selection copies whole
   screen rows, the session behind the panel included.
 - **Useful, I knew this, Wrong, Dismiss.** The marks `u`, `k`, `w`, `x` below; each closes the
@@ -48,17 +75,45 @@ The line above the editor shows the newest open note until you have sent two mor
 
 ## When a note reaches the agent
 
-The observer runs on the session's model, after every 6 agent turns, or when the agent hands back
-with at least 3 turns unread. It runs one look at a time, and never starts an agent turn on its
-own; only your Send does. In
-`forward` mode a note goes to the agent unless the observer judged the agent already knows it:
+The observer runs on the session's model, at first after every 6 agent turns, or when the agent
+hands back with at least 3 turns unread. It runs one look at a time, and never starts an agent
+turn on its own; only your Send does.
 
-- **Agent busy:** the note is steered into the run before its next model call. A note that
+Since v4.3.5, the observer is not sent `!!` commands or their output (tested with scripted replies
+on Pi 1.6.1 and 1.7.0, not in live Pi). **v4.3.0 to v4.3.4 can send them.** The leak was reproduced
+with scripted replies on v4.3.3 and v4.3.4; in v4.3.0 to v4.3.2 it was found only by reading the
+code.
+
+**Update the HUD first.** Before you use `!!` for something private, install v4.3.5 or later
+everywhere you installed the HUD, then quit and reopen every Pi window. If a project has its own
+copy, Pi normally uses that copy there, so updating only your user copy can leave the old version
+running. If you cannot update every copy yet, run `/hud observer off`, then quit and reopen every
+Pi window. In each one, run `/hud observer` and check that the line starts with `Observer is off`.
+v4.3.0 to v4.3.3 can fail to save the setting, and reopening Pi can then turn the observer back on.
+If the line starts any other way, do not use `!!` for something private. Leave the observer off until you update every copy. On
+v4.3.3, turning it off does not cancel a review that is already open, and that review can still send
+later `!!` output. The advice on restarting, checking the setting and project copies comes from
+reading the code and has not been run. If you turn the observer back on before you update, in that
+session or after resuming it, the observer can still send that output. This was run with scripted
+replies on v4.3.4. Neither case was run on v4.3.0 to v4.3.3. Installing v4.3.5 does
+not undo anything already sent, and a note that one of those versions saved can still repeat that
+text in later requests.
+
+In `forward` mode a note goes to the agent unless the observer judged the agent already knows it:
+
+- **Agent busy:** the note is queued for the run's next model call. Pressing Esc or Pi's "restore
+  queued messages" key before that call can drop it. This also applies to a note you send from the menu. The HUD still records it as
+  sent and offers no second send. A note that
   arrives while the run's last model call is still open makes Pi run one more model call to read
   it, so that run costs one extra request (`consent.test.ts`, step 7).
-- **Agent idle:** the note goes out with your next message.
+- **Agent idle:** the note goes out with your next message, even after `/tree`. A copied session
+  can send it again.
 
-Two dismissals in a row double the wait between looks; reading a note resets it. A note whose
+A note can repeat text from files, tool output or web pages, including a planted instruction. In
+`forward` mode nothing asks you before it reaches the agent. How often an agent follows one has
+not been measured.
+
+A note whose
 quote is not in what the observer was shown is dropped. Each note records the prompt version that
 produced it, so your `u`, `k`, `w` and `x` marks are labels for that version. A look whose reply
 the HUD could not read moves no cursor, so the next look reads those turns again; a reply of

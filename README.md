@@ -19,6 +19,29 @@ Each of these happened in real work with a coding agent. This repository is what
 - **Cards** are instructions an agent loads for one specific mistake.
 - **Mods** add to Claude Code's own interface.
 
+## Binnacle HUD: a heads-up display for Claude Code and Pi
+
+### A thought is not a prompt.
+
+**Keep your thoughts. Choose what becomes context. See what surfaces.**
+
+Your coding agent is working, and you have a thought. It does not need to become the next prompt. Binnacle HUD gives it a place beside the session.
+
+**[See how Binnacle HUD works](https://mrbinnacle.github.io/skills/hud.html)** | Install: [Claude Code](mods/binnacle-hud/README.md#install-the-mod) or [Pi](#pi) | Use: [Claude Code](mods/binnacle-hud/README.md) or [Pi](mechanisms/binnacle-hud/README.md#use)
+
+<p><a href="https://mrbinnacle.github.io/skills/hud.html"><picture>
+  <source media="(max-width: 767.98px) and (prefers-color-scheme: dark)" srcset="site/hud-lanes-dark-narrow.svg">
+  <source media="(max-width: 767.98px)" srcset="site/hud-lanes-light-narrow.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="site/hud-lanes-dark.svg">
+  <img alt="Three paths, side by side. Log: your thought goes into the Log, starts no turn, and is not sent by HUD. Memory: draft lines reach the agent's system instructions only after you confirm them. Heads-ups or Observer: a note comes from the session to the HUD, and each host's rule decides whether it goes back." src="site/hud-lanes-light.svg">
+</picture></a></p>
+
+A solid arrow is a step that can happen. A dashed arrow depends on a rule. The double box is a confirmation you answer. The horizontal line is where the agent's context begins. The arrows show what the HUD does. They do not show whether Claude can read Claude Code's Memory question. These are diagrams, not screenshots.
+
+In Claude Code, the mod gives heads-ups to Claude automatically and has no setting to stop that. If you would rather read each note before Claude does, do not install this version. In Pi, notes stay with you unless you send one or turn on `forward` mode. Unless you turn it off, Pi's observer makes extra calls to your session's model, which can use your provider's quota or credit. `/hud observer off` stops new reviews.
+
+The Log and Memory belong to one session, but if you copy a Pi session, the copy can keep both without asking again. Going back with `/tree` can also bring back Pi Memory you replaced or withdrew, or drop Memory you approved later, without asking. In Claude Code, whether a Log thought stays out of a later model request has not been verified. Memory's Send question shows your draft lines, and it is not known whether Claude can read that question, even if you do not confirm.
+
 ## See a guard fire
 
 With Pi installed, clone the repository and run the demo from its root. It needs no API key and takes a few seconds.
@@ -42,6 +65,8 @@ The pictures are one run of that command, drawn by [`render-demo.mjs`](mechanism
 
 ### Claude Code
 
+These commands install the engineering cards. For Binnacle HUD alone, use [its install steps](mods/binnacle-hud/README.md#install-the-mod).
+
 Run these one at a time. Claude Code reads a paste of both as one malformed URL.
 
 ```text
@@ -52,14 +77,14 @@ Run these one at a time. Claude Code reads a paste of both as one malformed URL.
 /plugin install mrbinnacle-engineering
 ```
 
-Install `mrbinnacle-orchestration`, `mrbinnacle-meta`, `binnacle-hud` and `tips-anywhere` the same way if you want them. They appear after `/reload-plugins`.
+Install `mrbinnacle-orchestration`, `mrbinnacle-meta`, `binnacle-hud` and `tips-anywhere` the same way if you want them. They appear after `/reload-plugins`. If you install both `binnacle-hud` and `tips-anywhere`, do not choose **Hand to Claude** on the phone: Claude can get the note twice.
 
 `claude plugin details mrbinnacle-engineering` shows what a plugin adds to each session. `claude plugin uninstall mrbinnacle-engineering` removes it.
 
 ### Pi
 
 ```bash
-pi install git:github.com/MrBinnacle/skills@v4.3.4
+pi install git:github.com/MrBinnacle/skills@v4.3.5
 ```
 
 This installs the cards, the four guards and the Binnacle HUD. `pi list` confirms the install, and `pi remove` with the same source undoes it.
@@ -72,8 +97,8 @@ This installs the cards, the four guards and the Binnacle HUD. `pi list` confirm
 | [`eol-guard`](mechanisms/eol-guard/) | Tells the agent when it has converted a file's line endings. | Pi |
 | [`reviewer`](mechanisms/reviewer/) | Reviews a diff in a fresh read-only session. | Pi |
 | [`session-packet`](mechanisms/session-packet/) | Hands a session's state to the next one. | Pi |
-| [`binnacle-hud`](mechanisms/binnacle-hud/) | A panel for your own notes, the lines you want the agent to keep, and an observer that reads the session and raises at most one note; a note reaches the agent only in `forward` mode. | Pi |
-| [`binnacle-hud`](mods/binnacle-hud/README.md) | A side panel for your own notes, and for the lines you want Claude to keep. | Claude Code |
+| [`binnacle-hud`](mechanisms/binnacle-hud/) | A panel for your thoughts, confirmed Memory and session observations. Send an open observer note yourself, or enable `forward` mode for eligible automatic delivery. | Pi |
+| [`binnacle-hud`](mods/binnacle-hud/README.md) | A side panel for your thoughts, confirmed Memory and Claude Code's built-in heads-ups, with automatic note routing. | Claude Code |
 | [`tips-anywhere`](mods/tips-anywhere/README.md) | Brings Claude Code's "You should know" notes to the phone app. | Claude Code |
 | [Cards](CATALOG.md) | A card for each mistake, grouped by subject. | Claude Code, Pi |
 
