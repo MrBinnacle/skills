@@ -79,8 +79,8 @@ export function fold(all: readonly EntryLike[], branch: readonly EntryLike[]): S
   }
   for (const r of records(branch)) {
     if (r.k === "draft") s.draft = r.lines.slice(0, MEMORY_MAX);
-    // Sending an empty Memory withdraws it from later requests.
-    else if (r.k === "approve") s.approved = r.lines.length ? { lines: r.lines.slice(0, MEMORY_MAX), at: r.at } : null;
+    // No lines is a withdrawal. It is kept so that a request without them can confirm it.
+    else if (r.k === "approve") s.approved = { lines: r.lines.slice(0, MEMORY_MAX), at: r.at };
     else if (r.k === "delivered") s.delivered = { at: r.at, since: r.since };
   }
   return s;
@@ -102,6 +102,9 @@ export function statusOf(s: Pick<State, "draft" | "approved" | "delivered">): { 
   const snap = s.approved;
   if (!snap) return { text: s.draft.length ? "Not sent." : "Empty.", tone: null, send: s.draft.length > 0 };
   const arrived = s.delivered?.at === snap.at;
+  if (!snap.lines.length) {
+    return { text: arrived ? "Withdrawn from the agent's instructions." : "Withdrawal saved. Waiting for a request without the lines.", tone: null, send: s.draft.length > 0 };
+  }
   if (!same(s.draft, snap.lines)) {
     return arrived
       ? { text: `Changed since Send. The agent has the ${hhmm(snap.at)} version.`, tone: "accent", send: true }

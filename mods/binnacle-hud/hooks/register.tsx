@@ -222,7 +222,7 @@ async function send($: EngineInterface, withdraw = false): Promise<void> {
   // The engine caches a section answer for the thread; dropping it makes the next turn ask again.
   if (withdraw && refusal) $.ui.toast(`Withdrawal failed. Previously approved Memory remains in force: ${refusal}`)
   if (!refusal) $.ui.invalidate('prompt.section')
-  await update($, view, v => ({ ...v, failed: refusal, refusedLines: lines }))
+  await update($, view, v => ({ ...v, failed: refusal, refusedLines: withdraw ? prior?.lines : lines, refusedWithdraw: withdraw }))
 }
 
 const COMMANDS = [
@@ -376,9 +376,10 @@ export const register: Register = (on, options) => {
     const offered = (await read($, notes)).list
     const status = said.text
     // A refusal is news only beside the lines it refused, and while they differ from the last Send.
-    const besideRefused = !!st.refusedLines && same(lines, st.refusedLines)
-    const sentThem = !said.send
-    const refused = besideRefused && !sentThem ? st.failed : ''
+    // A refused withdrawal is news while the lines it would have withdrawn stay approved.
+    const besideRefused = !!st.refusedLines && same(st.refusedWithdraw ? snap?.lines ?? [] : lines, st.refusedLines)
+    const sentThem = !said.send && !st.refusedWithdraw
+    const refused = besideRefused && !sentThem && st.failed ? `${st.refusedWithdraw ? 'Not withdrawn' : 'Not sent'}. ${st.failed}` : ''
 
     const focused = e.props.isFocused
     const inline = e.props.placement === 'inline'
@@ -413,7 +414,7 @@ export const register: Register = (on, options) => {
       <Box flexDirection="column">
         {header('Memory', lines.length ? `${lines.length} lines` : 'empty')}
         {!(refused && !snap) && <Text wrap="wrap" color={said.tone ? TONE[said.tone] : undefined} dimColor={!said.tone}>{status}</Text>}
-        {refused && <Text wrap="wrap" color={TONE.warning}>{`Not sent. ${refused}`}</Text>}
+        {refused && <Text wrap="wrap" color={TONE.warning}>{refused}</Text>}
         {!!snap?.lines.length && !same(lines, snap.lines) && quiet(`Approved snapshot:\n${snap.lines.join('\n')}\nWorking draft:`)}
         {rows.map((r, i) => (
           <Text key={`mem-${r.id}`} wrap={inline ? 'truncate-end' : 'wrap'} maxLines={inline ? undefined : rowLines}><Text dimColor>{i + 1} </Text>{r.text}</Text>
@@ -444,6 +445,7 @@ export const register: Register = (on, options) => {
     const loadThought = async (text: string) => {
       const at = edits
       await update($, typed, value => value === '' && edits === at ? text : value)
+        .catch(() => $.ui.toast('Could not copy the thought to the field. It is still in the Log.'))
     }
     const thought = (t: Thought, i: number) => (
       <Box key={`log-${i}`} flexDirection="row" justifyContent="space-between">
@@ -522,7 +524,7 @@ export const register: Register = (on, options) => {
 
     // --- inline: summary, actions, the field -------------------------------
     if (inline) {
-      const parts = [`memory ${refused ? `Not sent. ${refused}` : status}`, `log ${thoughts.length}`, ...(offered.length ? [`heads-ups ${offered.length}`] : [])]
+      const parts = [`memory ${refused || status}`, `log ${thoughts.length}`, ...(offered.length ? [`heads-ups ${offered.length}`] : [])]
       const section = st.expand === 1 ? memory : st.expand === 2 ? log : opened ? headsUps : null
       const hasField = !section || st.expand === 2
       return (

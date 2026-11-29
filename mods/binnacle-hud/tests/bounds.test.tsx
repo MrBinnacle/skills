@@ -325,3 +325,11 @@ test('p refused by a Memory that filled meanwhile adds nothing', async ($, on) =
   await ui.unmount()
   expect(s.cell('memory').value).toHaveLength(20)
 })
+
+test('an edit copy that cannot be saved says so', async ($, on) => {
+  const store: Store = { log: thoughts(1), view: { ring: 2, expand: 2, failed: '' } }
+  const seen = await start($, on, store, { deny: ['typed'] })
+  const ui = await $.ui.mount(pane())
+  await ui.press({ key: 'edit-log-0' })
+  expect(seen.toasts).toEqual(['Could not copy the thought to the field. It is still in the Log.'])
+})

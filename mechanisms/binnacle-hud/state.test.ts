@@ -24,7 +24,7 @@ describe("fold", () => {
   });
   test("an empty Send withdraws Memory", () => {
     const branch = [e({ k: "approve", lines: ["a"], at: 1 }), e({ k: "approve", lines: [], at: 2 })];
-    expect(fold([], branch).approved).toBeNull();
+    expect(fold([], branch).approved).toEqual({ lines: [], at: 2 });
     expect(fold([], branch.slice(0, 1)).approved).toEqual({ lines: ["a"], at: 1 });
   });
   test("records skip other types and malformed data", () => {
@@ -47,6 +47,11 @@ describe("statusOf", () => {
   });
   test("a carried delivery of an older Send does not count", () => {
     expect(statusOf({ draft: ["a"], approved: { lines: ["a"], at: 5 }, delivered: { at: 1, since: 2 } }).tone).toBeNull();
+  });
+  test("a withdrawal is pending until a request goes out without the lines", () => {
+    const approved = { lines: [], at: 2 };
+    expect(statusOf({ draft: [], approved, delivered: { at: 1, since: 1 } })).toMatchObject({ text: "Withdrawal saved. Waiting for a request without the lines.", send: false });
+    expect(statusOf({ draft: ["a"], approved, delivered: { at: 2, since: 3 } })).toMatchObject({ text: "Withdrawn from the agent's instructions.", send: true });
   });
   test("edited after Send", () => {
     expect(statusOf({ draft: ["b"], approved: { lines: ["a"], at: 1 }, delivered: { at: 1, since: 2 } }).text).toStartWith("Changed since Send. The agent has");

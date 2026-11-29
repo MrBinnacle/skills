@@ -509,3 +509,66 @@ test("an older thought can become edited Memory and be withdrawn with its draft 
   expect((await h.start()).sections[SECTION]).toBeUndefined();
   expect(h.entries.filter(e => e.data.k === "draft").at(-1).data.lines).toEqual(["approved wording"]);
 });
+
+describe("withdrawal feedback", () => {
+  const sent = async (picks: string[] = []) => {
+    const h = harness([], { picks });
+    await h.emit("session_start");
+    await h.run("hud", "add keep this");
+    await h.run("hud", "send");
+    const { sections } = await h.start();
+    const carrying = { messages: [{ role: "system", sections: { ...sections } }] };
+    await h.emit("context_with_system", carrying);
+    return { h, carrying };
+  };
+  const strip = (h: ReturnType<typeof harness>) => h.widgets.at(-1)!.join(" ");
+  const delivered = (h: ReturnType<typeof harness>) => h.entries.filter((e) => e.data?.k === "delivered").length;
+
+  test("a run that still carries the lines keeps the withdrawal pending", async () => {
+    const { h, carrying } = await sent();
+    expect(strip(h)).toContain("Memory in instructions");
+    await h.run("hud", "withdraw");
+    expect(h.notes.at(-1)).toBe("Withdrawal saved. Waiting for a request without the lines.");
+    expect(strip(h)).toContain("Memory withdrawal pending");
+    await h.emit("context_with_system", carrying);
+    expect(delivered(h)).toBe(1);
+    expect(strip(h)).toContain("Memory withdrawal pending");
+    await h.start();
+    await h.emit("context_with_system", { messages: [...carrying.messages, { role: "system", sections: { [SECTION]: null } }] });
+    expect(delivered(h)).toBe(2);
+    expect(strip(h)).toContain("Memory not sent");
+    await h.emit("context_with_system", { messages: [] });
+    expect(delivered(h)).toBe(2);
+  });
+
+  test("Send is offered only with lines to send, and withdraw only with lines to withdraw", async () => {
+    const { h } = await sent();
+    h.entries.push({ type: "custom", customType: TYPE, data: { k: "draft", lines: [] } });
+    await h.emit("session_tree");
+    await h.run("hud", "");
+    expect(h.asked.at(-1)).not.toContain("Send Memory to the agent");
+    expect(h.asked.at(-1)).toContain("Withdraw approved Memory");
+    await h.run("hud", "withdraw");
+    await h.run("hud", "");
+    expect(h.asked.at(-1)).not.toContain("Withdraw approved Memory");
+    const before = h.entries.length;
+    await h.run("hud", "withdraw");
+    expect(h.notes.at(-1)).toBe("No approved Memory to withdraw.");
+    await h.run("hud", "send");
+    expect(h.notes.at(-1)).toBe("Memory is empty.");
+    expect(h.entries).toHaveLength(before);
+  });
+
+  test("a full Memory is refused before the editor opens", async () => {
+    const h = harness([], { picks: ["Review Log"] });
+    await h.emit("session_start");
+    await h.run("log", "a thought");
+    for (let i = 0; i < 20; i++) await h.run("hud", `add line ${i}`);
+    let opened = 0;
+    Object.assign(h.ctx.ui, { editor: async () => { opened++; return "lost work"; } });
+    await h.run("hud", "");
+    expect(opened).toBe(0);
+    expect(h.asked).toHaveLength(1);
+    expect(h.notes.at(-1)).toBe("Memory keeps at most 20 lines.");
+  });
+});

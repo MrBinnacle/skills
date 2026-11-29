@@ -73,8 +73,10 @@ export default function (pi: ExtensionAPI) {
     const t = ctx.ui.theme;
     const fresh = state.notes.filter((n) => !n.mark && prompts.filter((p) => p > n.at).length < STRIP_PROMPTS).at(-1);
     const parts: string[] = [];
-    if (state.approved && !same(state.draft, state.approved.lines)) parts.push("Memory draft changed");
-    else if (state.approved) parts.push(state.delivered?.at === state.approved.at ? "Memory in instructions" : "Memory sent");
+    const snap = state.approved;
+    const arrived = !!snap && state.delivered?.at === snap.at;
+    if (snap?.lines.length) parts.push(!same(state.draft, snap.lines) ? "Memory draft changed" : arrived ? "Memory in instructions" : "Memory sent");
+    else if (snap && !arrived) parts.push("Memory withdrawal pending");
     else if (state.draft.length) parts.push("Memory not sent");
     const open = state.notes.filter((n) => !CLOSED.has(n.mark)).length;
     if (open) parts.push(`${open} heads-up${open === 1 ? "" : "s"}`);
@@ -145,6 +147,7 @@ export default function (pi: ExtensionAPI) {
     notes.forEach((n, i) => rows.set(`${i + 1}. ${n.line}`, () => noteMenu(c, n)));
     rows.set("Keep a thought in the Log", () => logPrompt(c));
     if (state.log.length) rows.set("Review Log and draft Memory", async () => {
+      if (state.draft.length >= MEMORY_MAX) return c.ui.notify(`Memory keeps at most ${MEMORY_MAX} lines.`, "warning");
       const recent = [...state.log].reverse();
       const options = recent.map((item, i) => `${i + 1}. ${item.text}`);
       const pick = await c.ui.select("Choose a thought to edit into Memory", options);
@@ -153,11 +156,11 @@ export default function (pi: ExtensionAPI) {
       if (!selected) return;
       const text = clip((await c.ui.editor("Edit Memory draft · original thought stays in Log", selected.text)) ?? "");
       if (!text || epoch !== branchEpoch) return;
-      if (state.draft.length >= MEMORY_MAX) return c.ui.notify("Memory is full. Nothing added.", "warning");
+      if (state.draft.length >= MEMORY_MAX) return c.ui.notify("Memory filled while you were editing. Nothing added.", "warning");
       add({ k: "draft", lines: [...state.draft, text] });
       c.ui.notify("Added to the Memory draft. Send to approve.", "info");
     });
-    if (state.approved) rows.set("Withdraw approved Memory", () => sendMemory(c, true));
+    if (state.approved?.lines.length) rows.set("Withdraw approved Memory", () => sendMemory(c, true));
     rows.set("Add a Memory line", async () => {
       if (state.draft.length >= MEMORY_MAX) return c.ui.notify(`Memory keeps at most ${MEMORY_MAX} lines.`, "warning");
       const text = clip((await c.ui.input("Add a Memory line", "a fact the agent should keep")) ?? "");
@@ -165,7 +168,7 @@ export default function (pi: ExtensionAPI) {
       if (state.draft.length >= MEMORY_MAX) return c.ui.notify("Memory filled while you were typing. Nothing added.", "warning");
       add({ k: "draft", lines: [...state.draft, text] });
     });
-    if (statusOf(state).send) rows.set("Send Memory to the agent", () => sendMemory(c));
+    if (state.draft.length && statusOf(state).send) rows.set("Send Memory to the agent", () => sendMemory(c));
     if (state.draft.length) rows.set("Remove a Memory line", async () => {
       const lines = [...state.draft];
       const options = lines.map((line, i) => `${i + 1}. ${line}`);
@@ -234,8 +237,8 @@ export default function (pi: ExtensionAPI) {
   }
 
   async function sendMemory(c: ExtensionContext, withdraw = false) {
-    if (withdraw && !state.approved) return c.ui.notify("No approved Memory to withdraw.", "info");
-    if (!state.draft.length && !state.approved) return c.ui.notify("Memory is empty.", "info");
+    if (withdraw && !state.approved?.lines.length) return c.ui.notify("No approved Memory to withdraw.", "info");
+    if (!state.draft.length && !state.approved?.lines.length) return c.ui.notify("Memory is empty.", "info");
     if (!c.hasUI || confirming) return;
     const lines = withdraw ? [] : [...state.draft];
     const ticket = (confirming = Symbol());
@@ -246,7 +249,7 @@ export default function (pi: ExtensionAPI) {
       if (!(await c.ui.confirm(lines.length ? "Send Memory" : "Withdraw Memory", question)) || confirming !== ticket) return;
       const at = Math.max(Date.now(), (state.approved?.at ?? 0) + 1, (state.delivered?.at ?? 0) + 1);
       add({ k: "approve", lines, at });
-      c.ui.notify(lines.length ? "Sent. Waiting for a request carrying these lines." : "Memory withdrawn from future prompts.", "info");
+      c.ui.notify(lines.length ? "Sent. Waiting for a request carrying these lines." : "Withdrawal saved. Waiting for a request without the lines.", "info");
     } finally {
       if (confirming === ticket) confirming = undefined;
     }
@@ -419,7 +422,7 @@ export default function (pi: ExtensionAPI) {
     for (const m of event.messages as Array<{ role: string; sections?: Record<string, string | null> }>) {
       if (m.role === "system" && m.sections && SECTION in m.sections) carried = m.sections[SECTION];
     }
-    if (carried === memoryText(snap)) add({ k: "delivered", at: snap.at, since: Date.now() });
+    if (snap.lines.length ? carried === memoryText(snap) : !carried) add({ k: "delivered", at: snap.at, since: Date.now() });
   });
 
   pi.on("turn_end", async (_e, c) => {
@@ -461,7 +464,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.registerCommand("hud", {
-    description: "Binnacle panel: /hud, /hud add <Memory line>, /hud send, /hud observer off|panel|forward, /hud close",
+    description: "Binnacle panel: /hud, /hud add <Memory line>, /hud send, /hud withdraw, /hud observer off|panel|forward, /hud close",
     getArgumentCompletions: (p) => ["add ", "send", "withdraw", "close", "observer off", "observer panel", "observer forward"].filter((x) => x.startsWith(p)).map((x) => ({ value: x, label: x.trim() })),
     handler: async (args, c) => {
       ctx = c;

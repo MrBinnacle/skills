@@ -30,3 +30,13 @@ test("an empty panel names all three paths and the active observer policy", () =
   const rows = panel({}).render(40).join("\n");
   for (const label of ["Log", "/log", "Memory", "Heads-ups", "panel only", "alt+h"]) expect(rows).toContain(label);
 });
+
+test("the approved snapshot shows beside a changed draft, and not after a withdrawal", () => {
+  const draft = ["new wording"];
+  const changed = panel({ draft, approved: { lines: ["old wording"], at: 1 } }).render(60).join("");
+  expect(changed).toContain("Approved snapshot");
+  expect(changed).toContain("old wording");
+  const withdrawn = panel({ draft, approved: { lines: [], at: 2 } }).render(60).join("");
+  expect(withdrawn).not.toContain("Approved snapshot");
+  expect(withdrawn).toContain("new wording");
+});

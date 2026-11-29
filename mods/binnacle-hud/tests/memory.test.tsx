@@ -233,3 +233,39 @@ test('editing an older Log thought leaves the original and approves only the edi
   expect(store.approved.lines).toEqual(['edited instruction'])
   expect(store.log.map((row: any) => row.text)).toEqual(['original thought', 'newer thought'])
 })
+
+for (const memory of [['approved wording'], ['later draft']]) {
+  test(`a refused withdrawal stays on screen as not withdrawn, with the draft ${memory[0]}`, async ($, on) => {
+    const toasts: string[] = []
+    on('ui.toast', (_: unknown, e: { text: string }) => { toasts.push(e.text); return { value: undefined } })
+    const store: Store = { approved: { at: NOW, lines: ['approved wording'] }, delivered: { at: NOW, since: NOW }, memory }
+    await start($, on, store, () => 'Withdraw', [], 'policy says no')
+    let ui = await $.ui.mount(pane())
+    await ui.press({ key: 'k-w' })
+    expect(store.approved.lines).toEqual(['approved wording'])
+    ui = await redraw($, ui)
+    const text = await shown(ui)
+    expect(text).toContain('Not withdrawn. binnacle-hud: $.state.set: policy says no')
+    expect(text).not.toContain('Not sent.')
+    expect(text).toContain(memory[0] === 'approved wording' ? "In Claude's instructions since" : 'Changed since Send. Claude has')
+    expect(toasts.join(' ')).toContain('remains in force')
+    store.approved = { at: NOW + 1, lines: ['a newer Send'] }
+    expect(await shown(await redraw($, ui))).not.toContain('Not withdrawn.')
+  })
+}
+
+test('the strip says a refused withdrawal was not withdrawn', { options: { narrow: 'strip' } }, async ($, on) => {
+  const store: Store = { approved: { at: NOW, lines: ['a'] }, memory: ['a'], view: { ring: 2, expand: 0, failed: 'policy says no', refusedLines: ['a'], refusedWithdraw: true } }
+  await start($, on, store)
+  expect(await shown(await $.ui.mount(pane('inline')))).toContain('memory Not withdrawn. policy says no')
+})
+
+test('a Send refused after a refused withdrawal says not sent', async ($, on) => {
+  const store: Store = { approved: { at: NOW, lines: ['a'] }, memory: ['b'], view: { ring: 2, expand: 0, failed: 'old', refusedLines: ['a'], refusedWithdraw: true } }
+  await start($, on, store, () => 'Send', [], 'policy says no')
+  const ui = await $.ui.mount(pane())
+  await ui.press({ key: 'k-s' })
+  const text = await shown(await redraw($, ui))
+  expect(text).toContain('Not sent. binnacle-hud: $.state.set: policy says no')
+  expect(text).not.toContain('Not withdrawn.')
+})

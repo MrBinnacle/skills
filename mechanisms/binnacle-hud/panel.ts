@@ -50,7 +50,7 @@ export class Panel {
     const status = statusOf(s);
     head("Memory", s.draft.length ? `${s.draft.length} of ${MEMORY_MAX} lines` : "");
     put(status.tone ? t.fg(status.tone, status.text) : t.fg("dim", status.text));
-    if (s.approved && !same(s.approved.lines, s.draft)) {
+    if (s.approved?.lines.length && !same(s.approved.lines, s.draft)) {
       put("Approved snapshot");
       s.approved.lines.forEach(line => put(line, "  "));
       put("Working draft");
