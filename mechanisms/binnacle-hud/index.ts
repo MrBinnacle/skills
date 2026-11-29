@@ -27,6 +27,28 @@ export function readMode(path = settingsPath()): Mode {
     return DEFAULT_MODE;
   }
 }
+/**
+ * The Memory decisions saved in the session file, or undefined before Pi creates it. Pi loads a
+ * session once, so a window cannot see what another one saved unless it reads the file.
+ * shortcut: reads the whole file each time; read only the new bytes if that delays requests.
+ */
+function savedApprovals(file: string | undefined) {
+  if (!file) return undefined;
+  let text: string;
+  try {
+    text = readFileSync(file, "utf-8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw e;
+  }
+  return text.split("\n").filter((l) => l.includes('"approve"')).flatMap((l) => {
+    try {
+      return [JSON.parse(l)];
+    } catch {
+      return []; // the other window is still writing it
+    }
+  });
+}
 function writeMode(mode: Mode, path = settingsPath()) {
   mkdirSync(dirname(path), { recursive: true });
   const temp = `${path}.${randomUUID()}.tmp`;
@@ -56,11 +78,22 @@ export default function (pi: ExtensionAPI) {
   let menuEpoch: number | undefined;
   let confirming: symbol | undefined;
   const dialogs = new Set<symbol>();
+  let unread = false; // the session file exists, but the last read failed
   let prompts: number[] = []; // when the person sent each prompt this session
 
   const refold = () => {
     if (!ctx) return;
     state = fold(ctx.sessionManager.getEntries(), ctx.sessionManager.getBranch());
+    const failed = unread;
+    try {
+      const saved = savedApprovals(ctx.sessionManager.getSessionFile());
+      if (saved) state.approved = fold(saved, []).approved;
+      unread = false;
+    } catch {
+      unread = true;
+      state.delivered = null;
+      if (!failed && ctx.hasUI) ctx.ui.notify("Memory is left out of requests: the session file could not be read.", "warning");
+    }
     paint();
   };
   const add = (rec: Rec) => {
@@ -267,6 +300,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   async function sendMemory(c: ExtensionContext, withdraw = false) {
+    refold();
     if (withdraw && !state.approved?.lines.length) return c.ui.notify("No approved Memory to withdraw.", "info");
     if (!state.draft.length && !state.approved?.lines.length) return c.ui.notify("Memory is empty.", "info");
     if (!c.hasUI || confirming) return;
@@ -283,6 +317,7 @@ export default function (pi: ExtensionAPI) {
       }
       if (confirming !== ticket) return;
       if (!(await dialog(() => c.ui.confirm(lines.length ? "Send Memory" : "Withdraw Memory", question))) || confirming !== ticket) return;
+      refold();
       const at = Math.max(Date.now(), (state.approved?.at ?? 0) + 1, (state.delivered?.at ?? 0) + 1);
       add({ k: "approve", lines, at });
       c.ui.notify(lines.length ? "Sent. Waiting for a request carrying these lines." : "Withdrawal saved. Waiting for a request without the lines.", "info");
@@ -440,7 +475,8 @@ export default function (pi: ExtensionAPI) {
   pi.on("before_agent_start", async (event, c) => {
     ctx = c;
     const sections = event.systemPromptOptions.sections ?? (event.systemPromptOptions.sections = {});
-    if (state.approved?.lines.length) sections[SECTION] = memoryText(state.approved);
+    refold();
+    if (!unread && state.approved?.lines.length) sections[SECTION] = memoryText(state.approved);
     else delete sections[SECTION];
     if (event.messageType !== "user") return;
     prompts.push(Date.now());
@@ -454,11 +490,12 @@ export default function (pi: ExtensionAPI) {
   // Pi keeps each earlier value of a section, and models with supportsMidConvoSystemMessages are
   // sent them all (1.7.0). A later handler can still change what this one returns and records.
   pi.on("context_with_system", async (event) => {
+    refold();
     const snap = state.approved;
     const all = event.messages as Array<{ sections?: Record<string, string | null> }>;
     const has = (m: (typeof all)[number]) => SECTION in (m.sections ?? {});
     const last = all.findLastIndex(has);
-    const text = snap?.lines.length && all[last]?.sections?.[SECTION] ? requestText(snap) : "";
+    const text = !unread && snap?.lines.length && all[last]?.sections?.[SECTION] ? requestText(snap) : "";
     const messages = all.map((m, i) => {
       if (!has(m)) return m;
       const sections = { ...m.sections };
@@ -466,7 +503,7 @@ export default function (pi: ExtensionAPI) {
       else delete sections[SECTION];
       return { ...m, sections };
     });
-    if (snap && state.delivered?.at !== snap.at && (text || !snap.lines.length)) add({ k: "delivered", at: snap.at, since: Date.now() });
+    if (!unread && snap && state.delivered?.at !== snap.at && (text || !snap.lines.length)) add({ k: "delivered", at: snap.at, since: Date.now() });
     return last < 0 ? undefined : { messages: messages as typeof event.messages };
   });
 

@@ -52,11 +52,13 @@ the next run. These limits remain:
   a line stay as they are.
 - In a loaded session, your latest Send or withdrawal still applies after `/tree`. The draft changes
   with the branch.
-- If the same session is open in two Pi windows, a Send or withdrawal in one does not change the
-  other until you reopen the session there. Until then, the other window can keep sending withdrawn
-  lines. Use one window for each session. A withdrawal in an out-of-date window shows its old lines,
-  but after you reopen the session it can also clear newer lines that you approved in the other
-  window. This comes from reading the code and has not been run.
+- If the same session is open in two Pi windows, a Send or withdrawal saved in one also applies in
+  the other. Each window checks the session file before each agent request, Send and Withdraw. Until
+  then, its panel and the line above the editor can show the older decision. A request already being
+  sent does not change. If a decision is saved while the other window is asking you to confirm, your
+  answer there replaces it. The draft and the Log are not shared, so use one window for each session.
+- If the session file cannot be read, Memory is left out of that request and the HUD tells you. You
+  can still withdraw.
 - A copied session (`/clone` or `/fork`) has only the decisions on the path it copies. If that path
   leaves out a later withdrawal or replacement, the old lines can come back without asking.
 
@@ -69,8 +71,8 @@ Pi's dialog does not scroll, and Enter still chooses Yes when Yes is off the scr
 Memory list can be approved without all of it being shown, so use a window tall enough to show every
 line and both choices. After v4.3.5, Send does not ask when the window is too short to show every
 line. It says so, and the draft stays. Withdraw still asks, and gives the number of approved lines
-instead of listing them. The window is checked once, as the dialog opens, and rows that another extension adds are not
-counted. If you cannot see every line and both choices, press Esc.
+instead of listing them. The window is checked once, as the dialog opens, and rows that another
+extension adds are not counted. If you cannot see every line and both choices, press Esc.
 
 The panel only displays. It never takes the keyboard, so the prompt is the one place you type,
 and every line wraps inside the panel. Pick a heads-up in the menu to read it: the line, why it

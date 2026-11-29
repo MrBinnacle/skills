@@ -1,5 +1,5 @@
 import { mock, afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import extension, { readMode, settingsPath, STRIP_PROMPTS } from "./index";
@@ -47,7 +47,7 @@ function harness(replies: string[] = [], opts: { idle?: boolean; refuseSteer?: b
     mode: "print",
     model: { id: "m", provider: "p" },
     isIdle: () => opts.idle ?? true,
-    sessionManager: { getEntries: () => entries, getBranch: () => entries },
+    sessionManager: { getEntries: () => entries, getBranch: () => entries, getSessionFile: (): string | undefined => undefined },
     ui: { notify: (m: string) => notes.push(m), setWidget: (_: string, lines?: string[]) => widgets.push(lines), theme: { fg: (_: string, t: string) => t, bold: (t: string) => t }, confirm: async () => true, select: async (_t: string, o: string[]) => { asked.push(o); const p = picks.shift(); return p === undefined ? undefined : o.find((x) => x.startsWith(p)); }, input: async () => picks.shift() },
     modelRegistry: {
       complete: async (_model: unknown, context: any) => {
@@ -792,4 +792,68 @@ test("a window too short to show every line cannot approve Memory, and never blo
   } finally {
     Object.assign(process.stdout, size);
   }
+});
+
+describe("one session open in two windows", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hud-two-"));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const approve = (lines: string[], at: number) => ({ type: "custom", customType: TYPE, data: { k: "approve", lines, at } });
+  const line = (e: unknown) => `${JSON.stringify(e)}\n`;
+  const request = (h: ReturnType<typeof harness>) =>
+    h.emit("context_with_system", { messages: [{ role: "system", sections: { [SECTION]: "from this run" } }] }).then((out: any) => out.messages[0].sections[SECTION] as string | undefined);
+  /** This window loaded one approval. The file can move on without it. */
+  const open = async (name: string) => {
+    const h = harness();
+    const file = join(dir, name);
+    h.entries.push(approve(["old line"], 1));
+    Object.assign(h.ctx.sessionManager, { getSessionFile: () => file });
+    return { h, file };
+  };
+
+  test("a withdrawal saved by the other window stops this window's requests, even mid-run", async () => {
+    const { h, file } = await open("withdraw.jsonl");
+    writeFileSync(file, line(approve(["old line"], 1)));
+    await h.emit("session_start");
+    expect(await request(h)).toContain("old line");
+    appendFileSync(file, line(approve([], 2)));
+    expect(await request(h)).toBeUndefined();
+    expect((await h.start()).sections[SECTION]).toBeUndefined();
+    expect(h.widgets.at(-1)?.join(" ") ?? "").not.toContain("Memory in instructions");
+  });
+
+  test("a Withdraw here shows and withdraws the lines the other window approved", async () => {
+    const { h, file } = await open("newer.jsonl");
+    writeFileSync(file, line(approve(["old line"], 1)));
+    await h.emit("session_start");
+    appendFileSync(file, line(approve(["newer line"], 2)));
+    let question = "";
+    Object.assign(h.ctx.ui, { confirm: async (_: string, q: string) => ((question = q), false) });
+    await h.run("hud", "withdraw");
+    expect(question).toContain("newer line");
+    expect(question).not.toContain("old line");
+  });
+
+  test("a half-written last record is skipped, and a session not saved yet uses this window's records", async () => {
+    const { h, file } = await open("torn.jsonl");
+    await h.emit("session_start");
+    expect(await request(h)).toContain("old line");
+    writeFileSync(file, line(approve(["saved line"], 2)) + line(approve([], 3)).slice(0, 60));
+    expect(await request(h)).toContain("saved line");
+  });
+
+  test("a file that cannot be read keeps Memory out of requests, says so once, and still allows Withdraw", async () => {
+    const { h } = await open("unused.jsonl");
+    await h.emit("session_start");
+    expect(await request(h)).toContain("old line");
+    Object.assign(h.ctx.sessionManager, { getSessionFile: () => dir }); // reading a directory fails
+    expect(await request(h)).toBeUndefined();
+    expect((await h.start()).sections[SECTION]).toBeUndefined();
+    expect(h.notes.filter((n) => n.includes("could not be read"))).toHaveLength(1);
+    expect(h.widgets.at(-1)?.join(" ")).not.toContain("Memory in instructions");
+    let asked = 0;
+    Object.assign(h.ctx.ui, { confirm: async () => (asked++, true) });
+    await h.run("hud", "withdraw");
+    expect(asked).toBe(1);
+    expect(h.entries.at(-1).data).toMatchObject({ k: "approve", lines: [] });
+  });
 });
