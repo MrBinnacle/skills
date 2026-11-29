@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { grounded, newest, recordOf, OUTPUT_TOKENS, parseRecheck, parseReply, PROMPT_VERSION, quoted, RECHECK, recheckMessage, repeats, serialize, SYSTEM, TRANSCRIPT_CHARS, userMessage, Watch, type Msg } from "./observer";
 import { type Kit, openNotes, Panel } from "./panel";
-import { CLOSED, clip, fold, type How, type Mark, MEMORY_MAX, memoryText, type Note, type Rec, SECTION, same, type State, statusOf, TYPE } from "./state";
+import { CLOSED, clip, fold, type How, type Mark, MEMORY_MAX, memoryText, type Note, type Rec, requestText, SECTION, same, type State, statusOf, TYPE } from "./state";
 
 /** off: no looks. panel: notes stay with the person. forward: notes also reach the agent. */
 export type Mode = "off" | "panel" | "forward";
@@ -414,15 +414,23 @@ export default function (pi: ExtensionAPI) {
     return { message: { customType: TYPE, content: waiting.map(quoted).join("\n\n"), display: true, details: { keys: waiting.map((n) => n.key) } } };
   });
 
-  // Delivery is a fact about a request, not a Send: record it when a request carries the snapshot.
+  // Pi keeps each earlier value of a section, and some models are sent them all (1.7.0). Keep
+  // one copy at most, with the approved text. Delivery is a fact about these messages, not a Send.
   pi.on("context_with_system", async (event) => {
     const snap = state.approved;
-    if (!snap || state.delivered?.at === snap.at) return;
-    let carried: string | null | undefined;
-    for (const m of event.messages as Array<{ role: string; sections?: Record<string, string | null> }>) {
-      if (m.role === "system" && m.sections && SECTION in m.sections) carried = m.sections[SECTION];
-    }
-    if (snap.lines.length ? carried === memoryText(snap) : !carried) add({ k: "delivered", at: snap.at, since: Date.now() });
+    const all = event.messages as Array<{ sections?: Record<string, string | null> }>;
+    const has = (m: (typeof all)[number]) => SECTION in (m.sections ?? {});
+    const last = all.findLastIndex(has);
+    const text = snap?.lines.length && all[last]?.sections?.[SECTION] ? requestText(snap) : "";
+    const messages = all.map((m, i) => {
+      if (!has(m)) return m;
+      const sections = { ...m.sections };
+      if (i === last && text) sections[SECTION] = text;
+      else delete sections[SECTION];
+      return { ...m, sections };
+    });
+    if (snap && state.delivered?.at !== snap.at && (text || !snap.lines.length)) add({ k: "delivered", at: snap.at, since: Date.now() });
+    return last < 0 ? undefined : { messages: messages as typeof event.messages };
   });
 
   pi.on("turn_end", async (_e, c) => {

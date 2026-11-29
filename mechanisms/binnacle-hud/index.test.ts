@@ -19,6 +19,7 @@ function harness(replies: string[] = [], opts: { idle?: boolean; refuseSteer?: b
   const asked: string[][] = [];
   const on = new Map<string, Handler[]>();
   const commands = new Map<string, Handler>();
+  const completions = new Map<string, Handler>();
   const entries: any[] = [];
   const sent: Array<{ message: any; options: any }> = [];
   const requests: any[] = [];
@@ -28,7 +29,10 @@ function harness(replies: string[] = [], opts: { idle?: boolean; refuseSteer?: b
   let step = 0;
   const pi = {
     on: (ev: string, h: Handler) => on.set(ev, [...(on.get(ev) ?? []), h]),
-    registerCommand: (name: string, o: { handler: Handler }) => commands.set(name, o.handler),
+    registerCommand: (name: string, o: { handler: Handler; getArgumentCompletions?: Handler }) => {
+      commands.set(name, o.handler);
+      if (o.getArgumentCompletions) completions.set(name, o.getArgumentCompletions);
+    },
     registerShortcut: () => {},
     registerMessageRenderer: () => {},
     appendEntry: (customType: string, data: unknown) => entries.push({ type: "custom", customType, data, id: `c${++n}` }),
@@ -71,9 +75,10 @@ function harness(replies: string[] = [], opts: { idle?: boolean; refuseSteer?: b
     const event = { messageType, systemPromptOptions: { sections: {} as Record<string, string> } };
     return emit("before_agent_start", event).then((result) => ({ result, sections: event.systemPromptOptions.sections }));
   };
-  return { emit, run, say, turns, start, entries, sent, requests, notes, widgets, ctx, asked };
+  return { emit, run, say, turns, start, entries, sent, requests, notes, widgets, ctx, asked, completions };
 }
 
+const tagged = (text?: string) => `<${SECTION}>\n${text}\n</${SECTION}>`;
 const NOTE = (extra = {}) => JSON.stringify({ tag: "heads-up", note: "The agent skipped the migration test.", details: "**Skipped**\n- why", evidence: "working on the migration", agentKnows: false, ...extra });
 
 describe("Log", () => {
@@ -424,15 +429,42 @@ test("a delayed observer reply after off leaves no note or cursor", async () => 
   expect(h.entries.filter(e => ["reviewed", "note"].includes(e.data?.k))).toHaveLength(0);
 });
 
-test("an old longer snapshot cannot receipt a newly approved prefix", async () => {
+test("a request holding superseded Memory goes out with the approved text", async () => {
   const h = harness();
   await h.emit("session_start");
   await h.run("hud", "add task");
   await h.run("hud", "send");
   const { sections } = await h.start();
+  const approved = sections[SECTION];
   sections[SECTION] += " that was superseded";
-  await h.emit("context_with_system", { messages: [{ role: "system", sections }] });
-  expect(h.entries.some(e => e.data?.k === "delivered")).toBe(false);
+  const out = await h.emit("context_with_system", { messages: [{ role: "system", sections }] });
+  expect(out?.messages[0].sections[SECTION]).toBe(tagged(approved));
+  expect(h.entries.filter(e => e.data?.k === "delivered")).toHaveLength(1);
+});
+
+test("only the newest Memory copy stays, and nothing else in the request changes", async () => {
+  const h = harness();
+  await h.emit("session_start");
+  const untouched = [{ role: "system", content: "base", sections: { other: "kept" } }, { role: "user", content: "hi" }];
+  expect(await h.emit("context_with_system", { messages: untouched })).toBeUndefined();
+  await h.run("hud", "add keep this");
+  await h.run("hud", "send");
+  const { sections } = await h.start();
+  const messages = [
+    { role: "system", content: "base", sections: { [SECTION]: "old A", other: "kept" }, toolsAdded: [{ name: "bash" }] },
+    { role: "user", content: "old A is quoted here" },
+    { role: "system", content: "", sections: { [SECTION]: "old B" }, toolsRemoved: [{ name: "read" }] },
+    { role: "system", content: "", sections: { [SECTION]: "old C", later: null } },
+  ];
+  const before = structuredClone(messages);
+  const out = await h.emit("context_with_system", { messages });
+  expect(messages).toEqual(before);
+  expect(out?.messages).toEqual([
+    { role: "system", content: "base", sections: { other: "kept" }, toolsAdded: [{ name: "bash" }] },
+    messages[1],
+    { role: "system", content: "", sections: {}, toolsRemoved: [{ name: "read" }] },
+    { role: "system", content: "", sections: { [SECTION]: tagged(sections[SECTION]), later: null } },
+  ]);
 });
 
 test("a failed observer settings write keeps the effective mode and reports it", async () => {
@@ -524,20 +556,46 @@ describe("withdrawal feedback", () => {
   const strip = (h: ReturnType<typeof harness>) => h.widgets.at(-1)!.join(" ");
   const delivered = (h: ReturnType<typeof harness>) => h.entries.filter((e) => e.data?.k === "delivered").length;
 
-  test("a run that still carries the lines keeps the withdrawal pending", async () => {
+  test("a withdrawal is pending until the next request, which goes out without the lines", async () => {
     const { h, carrying } = await sent();
     expect(strip(h)).toContain("Memory in instructions");
     await h.run("hud", "withdraw");
     expect(h.notes.at(-1)).toBe("Withdrawal saved. Waiting for a request without the lines.");
     expect(strip(h)).toContain("Memory withdrawal pending");
-    await h.emit("context_with_system", carrying);
     expect(delivered(h)).toBe(1);
-    expect(strip(h)).toContain("Memory withdrawal pending");
-    await h.start();
-    await h.emit("context_with_system", { messages: [...carrying.messages, { role: "system", sections: { [SECTION]: null } }] });
+    const out = await h.emit("context_with_system", carrying);
+    expect(out?.messages.map((m: any) => m.sections)).toEqual([{}]);
     expect(delivered(h)).toBe(2);
     expect(strip(h)).toContain("Memory not sent");
+    const patched = { messages: [...carrying.messages, { role: "system", sections: { [SECTION]: null } }] };
+    const later = await h.emit("context_with_system", patched);
+    expect(later?.messages.map((m: any) => m.sections)).toEqual([{}, {}]);
+    expect(delivered(h)).toBe(2);
+  });
+
+  test("a withdrawal with no section in the request is recorded", async () => {
+    const h = harness();
+    await h.emit("session_start");
+    await h.run("hud", "add keep this");
+    await h.run("hud", "send");
+    await h.run("hud", "withdraw");
     await h.emit("context_with_system", { messages: [] });
+    expect(delivered(h)).toBe(1);
+  });
+
+  test("a Send after a withdrawal in one run never brings the withdrawn lines back", async () => {
+    const { h, carrying } = await sent();
+    await h.run("hud", "withdraw");
+    h.entries.push({ type: "custom", customType: TYPE, data: { k: "draft", lines: ["new line"] } });
+    await h.emit("session_tree");
+    await h.run("hud", "send");
+    const removed = { messages: [...carrying.messages, { role: "system", sections: { [SECTION]: null } }] };
+    const waiting = await h.emit("context_with_system", removed);
+    expect(waiting?.messages.map((m: any) => m.sections)).toEqual([{}, {}]);
+    expect(delivered(h)).toBe(1);
+    const out = await h.emit("context_with_system", carrying);
+    expect(out?.messages[0].sections[SECTION]).toContain("new line");
+    expect(out?.messages[0].sections[SECTION]).not.toContain("keep this");
     expect(delivered(h)).toBe(2);
   });
 
@@ -570,5 +628,79 @@ describe("withdrawal feedback", () => {
     expect(opened).toBe(0);
     expect(h.asked).toHaveLength(1);
     expect(h.notes.at(-1)).toBe("Memory keeps at most 20 lines.");
+  });
+
+  test("the withdrawal question names the action, shows the approved lines and says the draft stays", async () => {
+    const { h } = await sent();
+    const asked: string[][] = [];
+    Object.assign(h.ctx.ui, { confirm: async (...a: string[]) => { asked.push(a); return false; } });
+    await h.run("hud", "withdraw");
+    expect(asked).toEqual([["Withdraw Memory", "Remove approved Memory from future prompts? Your draft stays.\n\nkeep this"]]);
+  });
+
+  test("/hud completes withdraw", () => {
+    expect(harness().completions.get("hud")!("w")).toEqual([{ value: "withdraw", label: "withdraw" }]);
+  });
+});
+
+describe("Review Log", () => {
+  const drafts = (h: ReturnType<typeof harness>) => h.entries.filter((e) => e.data?.k === "draft");
+  const reviewing = async (editor: (h: ReturnType<typeof harness>) => Promise<string | undefined>) => {
+    const h = harness([], { picks: ["Review Log", "1."] });
+    await h.emit("session_start");
+    await h.run("log", "a thought");
+    Object.assign(h.ctx.ui, { editor: () => editor(h) });
+    return h;
+  };
+
+  test("the menu offers it only when the Log holds a thought", async () => {
+    const h = harness();
+    await h.emit("session_start");
+    await h.run("hud", "");
+    expect(h.asked.at(-1)).not.toContain("Review Log and draft Memory");
+    await h.run("log", "a thought");
+    await h.run("hud", "");
+    expect(h.asked.at(-1)).toContain("Review Log and draft Memory");
+  });
+
+  test("a branch change while choosing opens no editor", async () => {
+    let opened = 0;
+    const h = await reviewing(async () => { opened++; return "late"; });
+    const select = h.ctx.ui.select;
+    h.ctx.ui.select = async (title: string, options: string[]) => {
+      const pick = await select(title, options);
+      if (title.startsWith("Choose a thought")) await h.emit("session_tree");
+      return pick;
+    };
+    await h.run("hud", "");
+    expect(h.asked).toHaveLength(2);
+    expect(opened).toBe(0);
+  });
+
+  test("a branch change while editing saves nothing", async () => {
+    const h = await reviewing(async (h) => { await h.emit("session_tree"); return "late"; });
+    await h.run("hud", "");
+    expect(h.asked).toHaveLength(2);
+    expect(drafts(h)).toEqual([]);
+  });
+
+  test("an edit left empty or cancelled saves nothing", async () => {
+    for (const text of ["  ", undefined]) {
+      let opened = 0;
+      const h = await reviewing(async () => { opened++; return text; });
+      await h.run("hud", "");
+      expect(opened).toBe(1);
+      expect(drafts(h)).toEqual([]);
+    }
+  });
+
+  test("a Memory that fills during the edit stays at its limit and says so", async () => {
+    const h = await reviewing(async (h) => {
+      for (let i = 0; i < 20; i++) await h.run("hud", `add line ${i}`);
+      return "one too many";
+    });
+    await h.run("hud", "");
+    expect(drafts(h).at(-1).data.lines).toHaveLength(20);
+    expect(h.notes.at(-1)).toBe("Memory filled while you were editing. Nothing added.");
   });
 });

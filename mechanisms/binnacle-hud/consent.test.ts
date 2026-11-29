@@ -55,13 +55,42 @@ async function until(ok: () => boolean, what: string) {
   if (!ok()) throw new Error(`timed out waiting for ${what}`);
 }
 // The Memory section a request leaves in force: system messages patch sections in order, and a
-// null removes one. A text search is not enough: after /compact the request still holds the old
-// system message carrying Memory, followed by a patch that removes it.
+// null removes one. It does not show an earlier copy, so payload() checks what a provider builds.
 const memoryIn = (c: Call) => {
   let v: string | null | undefined;
   for (const m of JSON.parse(c.text).messages ?? []) if (m.role === "system" && m.sections && SECTION in m.sections) v = m.sections[SECTION];
   return v ?? "";
 };
+// The request body Pi builds from a call for one API, stopped before any network request.
+const BUILDERS = [["anthropic", "anthropic-messages"], ["openai", "openai-responses"], ["openrouter", "openai-completions"]];
+async function payload(c: Call, [provider, name]: string[], midConvo: boolean) {
+  const api = await import(pathToFileURL(join(PI, "..", "pi-ai", "dist", "api", `${name}.js`)).href);
+  const catalog = JSON.parse(readFileSync(join(PI, "..", "pi-ai", "dist", "providers", "data", `${provider}.json`), "utf-8"));
+  const model: any = Object.values(catalog[name!]).find((m: any) => m.compat?.supportsMidConvoSystemMessages);
+  let body = "";
+  const stream = api.stream({ ...model, compat: { ...model.compat, supportsMidConvoSystemMessages: midConvo } }, JSON.parse(c.text), {
+    apiKey: "unused", maxRetries: 0, fetch: async () => { throw new Error("no network in this test"); },
+    onPayload: (p: unknown) => { body = JSON.stringify(p); throw new Error("stop before the network"); },
+  });
+  for await (const _ of stream);
+  const items = body && (JSON.parse(body).messages ?? JSON.parse(body).input);
+  expect(items.length).toBeGreaterThan(0);
+  expect(items.filter((m: any) => ["system", "developer"].includes(m.role) && !m.content?.length && !m.tools)).toEqual([]);
+  return body;
+}
+// How many Sends and withdrawals the HUD has recorded as delivered.
+const receipts = () => entries().filter((e) => e.type === "custom" && e.customType === "binnacle-hud" && e.data?.k === "delivered").length;
+// How often `text` appears in each API's request, with mid-conversation system messages on, then off.
+async function copies(c: Call, text: string) {
+  const found: Record<string, number[]> = {};
+  for (const b of BUILDERS) {
+    found[b[1]!] = [];
+    for (const midConvo of [true, false]) found[b[1]!]!.push((await payload(c, b, midConvo)).split(text).length - 1);
+  }
+  return found;
+}
+const each = (n: number) => Object.fromEntries(BUILDERS.map(([, name]) => [name, [n, n]]));
+const memoryCopies = (c: Call) => copies(c, "Memory the person approved at");
 const agentCalls = (from = 0) => calls.slice(from).filter((c) => !c.observer);
 const observerCalls = () => calls.filter((c) => c.observer);
 
@@ -186,8 +215,10 @@ test.skipIf(!found)("consent holds across Pi's real agent loop", async () => {
   await session.prompt("/hud send");
   mark = calls.length;
   agentScript = [say("Ok.")];
+  expect(receipts()).toBe(0);
   await session.prompt("Check the memory.");
-  expect(memoryIn(agentCalls(mark)[0]!)).toContain("MEMORY-4be0");
+  expect(memoryIn(agentCalls(mark)[0]!)).toMatch(/^<binnacle_memory>\n[^]*MEMORY-4be0[^]*\n<\/binnacle_memory>$/);
+  expect(receipts()).toBe(1);
   agentScript = [];
   await session.compact();
   expect(entries().some((e) => e.type === "compaction")).toBe(true);
@@ -198,18 +229,38 @@ test.skipIf(!found)("consent holds across Pi's real agent loop", async () => {
   await until(() => observerCalls().length === 5, "the look after /compact");
   expect(memoryIn(agentCalls(mark)[0]!)).toContain("MEMORY-4be0");
 
+  expect(await memoryCopies(agentCalls(mark)[0]!)).toEqual(each(1));
+
+  // A changed Send replaces the old copy, and a withdrawal removes it, in what providers build.
+  await session.prompt("/hud add MEMORY-5cf1 a second approved line");
+  await session.prompt("/hud send");
+  mark = calls.length;
+  agentScript = [say("Ok.")];
+  await session.prompt("After a changed Send.");
+  expect(memoryIn(agentCalls(mark)[0]!)).toContain("MEMORY-5cf1");
+  expect(receipts()).toBe(2);
+  expect(await memoryCopies(agentCalls(mark)[0]!)).toEqual(each(1));
+
   await session.prompt("/hud withdraw");
   mark = calls.length;
   agentScript = [say("Ok.")];
   await session.prompt("After withdrawal.");
+  expect(receipts()).toBe(3);
   expect(agentCalls(mark).length).toBeGreaterThan(0);
-  for (const call of agentCalls(mark)) expect(memoryIn(call)).toBe("");
+  for (const call of agentCalls(mark)) {
+    expect(memoryIn(call)).toBe("");
+    expect(await memoryCopies(call)).toEqual(each(0));
+    expect(await copies(call, "MEMORY-4be0")).toEqual(each(0));
+  }
   await session.compact();
   mark = calls.length;
   agentScript = [say("Ok.")];
   await session.prompt("After withdrawal and compaction.");
   expect(agentCalls(mark).length).toBeGreaterThan(0);
-  for (const call of agentCalls(mark)) expect(memoryIn(call)).toBe("");
+  for (const call of agentCalls(mark)) {
+    expect(memoryIn(call)).toBe("");
+    expect(await memoryCopies(call)).toEqual(each(0));
+  }
 
   // Across every request of the session: the Log never left, the observer never saw Memory.
   expect(calls.length).toBeGreaterThan(10);

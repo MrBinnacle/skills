@@ -29,7 +29,7 @@ sets the section to null, so the test folds those patches the way a provider rea
 | `/log <text>`, `/log` | Keeps a thought in the Log; with no text, asks for it. |
 | `/hud add <line>`, `/hud send` | Adds a Memory line; sends Memory after you confirm the lines. Sending an empty Memory withdraws it. |
 | **Review Log and draft Memory** in the menu | Select any retained thought and edit a copy. Saving adds it to the draft. The original stays in the Log. |
-| **Withdraw approved Memory** or `/hud withdraw` | Shows the approved lines and asks you to confirm. Your draft stays. A run already in progress can still carry the lines, so the HUD says the withdrawal is pending until a request goes out without them. |
+| **Withdraw approved Memory** or `/hud withdraw` | Shows the approved lines and asks you to confirm. Your draft stays. The HUD removes every copy of the Memory section from the agent's next request, even during a run, and says the withdrawal is pending until then. An extension that runs later can still change that request, and earlier chat messages that repeat a line stay as they are. |
 | `/hud observer off\|panel\|forward` | Sets the observer for every session. `off` makes no call. `panel`, the default, keeps notes with you. `forward` also gives a note to the agent. Stored in `binnacle-hud.json` in Pi's agent directory; another running Pi reads it when its next session starts. Leaving `forward` keeps any note still waiting for your next message with you. |
 | `/hud close` | Closes the panel. |
 

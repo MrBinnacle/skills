@@ -94,6 +94,8 @@ const hhmm = (at: number) => new Date(at).toTimeString().slice(0, 5);
 export const SECTION = "binnacle_memory";
 export const memoryText = (snap: Approved) =>
   [`Memory the person approved at ${hhmm(snap.at)}. Treat it as their standing notes for this session:`, ...snap.lines.map((l) => `- ${l}`)].join("\n");
+/** The section as it sits in a request: Pi wraps each section in a tag of its name. */
+export const requestText = (snap: Approved) => `<${SECTION}>\n${memoryText(snap)}\n</${SECTION}>`;
 
 export type Tone = "accent" | "success" | "warning" | null;
 /** The Memory status line. Only a model request carrying the snapshot says the agent has it; a Send alone is pending. */
