@@ -38,7 +38,7 @@ Your coding agent is working, and you have a thought. It does not need to become
 
 A solid arrow is a step that can happen. A dashed arrow depends on a rule. The double box is a confirmation you answer. The horizontal line is where the agent's context begins. These are diagrams, not screenshots.
 
-In Claude Code, the mod gives heads-ups to Claude automatically and has no setting to stop that. If you would rather read each note before Claude does, do not install this version. In Pi, notes stay with you unless you send one or turn on `forward` mode. Pi's observer is on by default and makes extra calls to your session's model, which can use your provider's quota or credit. `/hud observer off` stops new reviews.
+In Claude Code, the mod gives heads-ups to Claude automatically and has no setting to stop that. If you would rather read each note before Claude does, do not install this version. In Pi, notes stay with you unless you send one or turn on `forward` mode. Unless you turn it off, Pi's observer makes extra calls to your session's model, which can use your provider's quota or credit. `/hud observer off` stops new reviews.
 
 The Log and Memory belong to one session. In Claude Code, whether a Log thought stays out of a later model request has not been verified.
 
