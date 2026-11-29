@@ -218,13 +218,11 @@ async function send($: EngineInterface, withdraw = false): Promise<void> {
   const question = withdraw ? `Withdraw these instructions from future prompts? Your draft stays.\n\n${prior?.lines.join('\n')}` : `Memory for Claude:\n${lines.map(l => `- ${l}`).join('\n')}\n\nGive Claude ${lines.length === 1 ? 'this' : 'these'} ${counted(lines.length)} now?`
   const answer = await $.ui.ask(question, [action, NOT_NOW]).catch(() => NOT_NOW)
   if (answer !== action) return
-  // The clock can fail after the yes too: nothing was saved, so it reads as a refusal.
   const refusal = await $.clock.now()
     .then(at => update($, approved, previous => ({ lines: withdraw ? [] : lines, at: Math.max(at, (previous?.at ?? 0) + 1) }))) // overwrite: the newest Send replaces what Claude reads
     .then(() => '', (err: unknown) => err instanceof Error ? err.message : String(err))
   // The engine caches a section answer for the thread; dropping it makes the next turn ask again.
   if (!refusal) $.ui.invalidate('prompt.section')
-  // When only this write fails the Send or withdrawal stands, and the status line says so.
   await update($, view, v => ({ ...v, failed: refusal, refusedLines: withdraw ? prior?.lines : lines, refusedWithdraw: withdraw }))
     .catch(() => { if (refusal) $.ui.toast(refusedText(withdraw, refusal)) })
 }
@@ -380,7 +378,6 @@ export const register: Register = (on, options) => {
     const offered = (await read($, notes)).list
     const status = said.text
     // A refusal is news only beside the lines it refused, and while they differ from the last Send.
-    // A refused withdrawal is news while the lines it would have withdrawn stay approved.
     const besideRefused = !!st.refusedLines && same(st.refusedWithdraw ? snap?.lines ?? [] : lines, st.refusedLines)
     const sentThem = !said.send && !st.refusedWithdraw
     const refused = besideRefused && !sentThem && st.failed ? refusedText(st.refusedWithdraw, st.failed) : ''

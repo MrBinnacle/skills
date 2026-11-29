@@ -1,7 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-// Panel defects from the 2026-11-28 audit of 09baae2; each test failed there.
-
 const NOW = Date.UTC(2026, 10, 23, 14, 2)
 const pane = (placement: 'dock' | 'inline' = 'dock', columns = 160) => ({
   plugin: 'binnacle-hud', component: 'Pane', requestId: 'binnacle-hud', surface: 'terminal',

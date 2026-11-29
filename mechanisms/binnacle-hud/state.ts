@@ -79,7 +79,6 @@ export function fold(all: readonly EntryLike[], branch: readonly EntryLike[]): S
   }
   for (const r of records(branch)) {
     if (r.k === "draft") s.draft = r.lines.slice(0, MEMORY_MAX);
-    // No lines is a withdrawal. It is kept so that a request without them can confirm it.
     else if (r.k === "approve") s.approved = { lines: r.lines.slice(0, MEMORY_MAX), at: r.at };
     else if (r.k === "delivered") s.delivered = { at: r.at, since: r.since };
   }
