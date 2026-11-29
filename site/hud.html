@@ -160,7 +160,7 @@
           <dt>Claude Code</dt>
           <dd>After Send the panel says “Sent at HH:MM. Not yet in Claude’s instructions.” It says “In Claude’s instructions since HH:MM.” when its hook supplies exactly those lines to Claude Code’s memory section. Another plugin could still change that section, and the hook cannot tell whether the prompt was built for a subagent. A Send makes Claude Code rewrite its prompt cache once, with extra cost and latency on the next request; the README reports that earlier thinking blocks are lost, which was not measured here. This version cannot withdraw Memory. Clearing the draft does not remove what you sent, but sending new lines replaces it. That the lines survive a real compaction follows from where they sit; it has not been observed.</dd>
           <dt>Pi</dt>
-          <dd>The line above the editor says “Memory sent”, then “Memory in instructions” once a request’s system section equals the approved text. The end-to-end test checks that sent Memory reaches the agent after <code>/compact</code>. Sending an empty Memory withdraws it.</dd>
+          <dd>The line above the editor says “Memory sent”, then “Memory in instructions” once a request’s system section equals the approved text. The end-to-end test checks that sent Memory reaches the agent after <code>/compact</code>. Sending an empty Memory withdraws it from the instructions in force. On models that accept system messages mid-conversation, replaced or withdrawn lines can stay in later requests until the conversation is compacted, even after the HUD says Memory is withdrawn.</dd>
         </dl>
       </div>
 
