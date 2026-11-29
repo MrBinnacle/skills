@@ -132,14 +132,13 @@ def check_repo_link(href: str, root: Path) -> str | None:
 
 
 def check(root: Path) -> list[str]:
-    """Every page in site/; a page other than index.html names itself at the end of each error."""
     site = root / "site"
     copies = deploy_copies((root / PAGES_WORKFLOW).read_text(encoding="utf-8"))
     pages: dict[str, _Links] = {}
-    for page in sorted(site.glob("*.html")):
+    for page in site.glob("*.html"):
         pages[page.name] = _Links()
-        pages[page.name].feed(landing_page(root) if page.name == "index.html" else page.read_text(encoding="utf-8").replace("<wbr>", ""))
-    errors: list[str] = []
+        pages[page.name].feed(page.read_text(encoding="utf-8"))
+    errors = [] if "index.html" in pages else ["site/index.html does not exist"]
     for name, links in pages.items():
         where = "" if name == "index.html" else f" ({name})"
         errors += [error + where for error in _check_page(links, root, copies, pages)]

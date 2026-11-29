@@ -40,7 +40,7 @@ A solid arrow is a step that can happen. A dashed arrow depends on a rule. The d
 
 In Claude Code, the mod gives heads-ups to Claude automatically and has no setting to stop that. If you would rather read each note before Claude does, do not install this version. In Pi, notes stay with you unless you send one or turn on `forward` mode. Unless you turn it off, Pi's observer makes extra calls to your session's model, which can use your provider's quota or credit. `/hud observer off` stops new reviews.
 
-The Log and Memory belong to one session. In Claude Code, whether a Log thought stays out of a later model request has not been verified.
+The Log and Memory belong to one session, but if you copy a Pi session, the copy can keep both without asking again. In Claude Code, whether a Log thought stays out of a later model request has not been verified.
 
 ## See a guard fire
 

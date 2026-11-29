@@ -129,7 +129,6 @@ def footer_column_failures() -> list[str]:
 
 
 def second_page_failures() -> list[str]:
-    """A page beside index.html is checked too, and its errors name it (site/hud.html)."""
     failures: list[str] = []
     good = '<a href="index.html">home</a><a href="#top" id="top">top</a><img src="assets/favicon.svg" alt="">'
     bad = '<a href="missing.html">x</a><a href="#nowhere">y</a>'
@@ -152,6 +151,18 @@ def second_page_failures() -> list[str]:
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     return failures
+
+
+def missing_index_failures() -> list[str]:
+    tmp = _copy_with("")
+    try:
+        for page in (tmp / "site").glob("*.html"):
+            page.unlink()
+        got = sl.check(tmp)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    want = ["site/index.html does not exist"]
+    return [] if got == want else [f"no pages: want {want}, got {got}"]
 
 
 def main() -> int:
@@ -182,13 +193,13 @@ def main() -> int:
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
-    failures += second_page_failures()
+    failures += second_page_failures() + missing_index_failures()
 
     for failure in failures:
         print(f"FAIL: {failure}")
     if failures:
         return 1
-    print(f"PASS: site link suite, {len(broken) + 16} checks")
+    print("PASS: site link suite")
     return 0
 
 
