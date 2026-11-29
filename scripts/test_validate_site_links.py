@@ -128,6 +128,49 @@ def footer_column_failures() -> list[str]:
     return failures
 
 
+def second_page_failures() -> list[str]:
+    failures: list[str] = []
+    good = '<a href="index.html">home</a><a href="#top" id="top">top</a><img src="assets/favicon.svg" alt="">'
+    bad = '<a href="missing.html">x</a><a href="#nowhere">y</a>'
+    for label, body, want in (
+        ("well-linked second page", good, []),
+        ("link to an id on another page", '<a href="index.html#main">a</a>', []),
+        ("missing id on another page", '<a href="index.html#only-here" id="only-here">a</a>',
+         ["index.html#only-here: no element with that id in index.html (zz.html)"]),
+        ("id on a page that does not exist", '<a href="missing.html#main">a</a>', [f"missing.html#main: {UNRESOLVED} (zz.html)"]),
+        ("id on a file that is not a page", '<a href="assets/favicon.svg#main">a</a>',
+         ["assets/favicon.svg#main: no element with that id in assets/favicon.svg (zz.html)"]),
+        ("broken second page", bad, [f"missing.html: {UNRESOLVED} (zz.html)", "#nowhere: no element with that id on the page (zz.html)"]),
+    ):
+        tmp = _copy_with("")
+        try:
+            (tmp / "site" / "zz.html").write_text(f"<!doctype html><body>{body}</body>", encoding="utf-8")
+            got = [error for error in sl.check(tmp) if error.endswith("(zz.html)")]
+            if got != want:
+                failures.append(f"{label}: want {want}, got {got}")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    return failures
+
+
+def missing_index_failures() -> list[str]:
+    failures: list[str] = []
+    want = ["site/index.html does not exist"]
+    for label, other in (("no pages", False), ("only another page", True)):
+        tmp = _copy_with("")
+        try:
+            for page in (tmp / "site").glob("*.html"):
+                page.unlink()
+            if other:
+                (tmp / "site" / "zz.html").write_text("<!doctype html><body></body>", encoding="utf-8")
+            got = sl.check(tmp)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        if got != want:
+            failures.append(f"{label}: want {want}, got {got}")
+    return failures
+
+
 def main() -> int:
     failures: list[str] = footer_column_failures() + src_failures()
 
@@ -156,11 +199,13 @@ def main() -> int:
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    failures += second_page_failures() + missing_index_failures()
+
     for failure in failures:
         print(f"FAIL: {failure}")
     if failures:
         return 1
-    print(f"PASS: site link suite, {len(broken) + 10} checks")
+    print("PASS: site link suite")
     return 0
 
 

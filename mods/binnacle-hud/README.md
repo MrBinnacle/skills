@@ -1,10 +1,12 @@
 # binnacle-hud
 
+[Binnacle HUD, both hosts side by side](https://mrbinnacle.github.io/skills/hud.html)
+
 For Pi, use [`mechanisms/binnacle-hud/`](../../mechanisms/binnacle-hud/README.md) instead. It loads with the rest of this package's Pi extensions.
 
 Keep a Log of thoughts beside a Claude Code session, from the terminal or from the Claude app on your phone. The mod keeps each thought in session state. It does not send a thought to Claude or add it to the conversation. Whether a thought stays out of a later model request has not been verified.
 
-Keep the decisions you and Claude agreed in Memory. The mod gives Memory to Claude only when you press Send and confirm it. From then on the lines are part of Claude's system instructions on every request, so a long chat or a compaction does not push them out of Claude's view.
+Keep the decisions you and Claude agreed in Memory. The mod adds Memory to Claude's instructions only when you press Send and confirm it. From then on the lines are part of Claude's system instructions on every request, so a long chat or a compaction does not push them out of Claude's view.
 
 The mod also takes the heads-ups that Claude Code's built-in side agent offers above the prompt. It lists each one in the panel and gives it to Claude itself, so no heads-up waits on a key press.
 
@@ -24,7 +26,7 @@ The mod draws a side panel, the Binnacle HUD, next to the chat. The panel has th
    Memory holds at most 20 lines. When it is full, the `a` and `p` keys are gone and the HUD says so. Remove a line to add another.
 3. Press `s` to send. Claude Code shows the lines and asks, for example, "Give Claude these 2 lines now?". Choose **Send**.
 
-The mod adds the lines to Claude Code's own memory section of the system prompt, under the heading "Memory the operator approved at HH:MM:". They go out with every request from Claude's next turn onward. The system prompt is not part of the chat that Claude Code compacts, so the lines stay through a compaction. Send adds no row to the conversation and starts no model turn.
+The mod adds the lines to Claude Code's own memory section of the system prompt, under the heading "Memory the operator approved at HH:MM:". They go out with every request from Claude's next turn onward. The system prompt is not part of the chat that Claude Code compacts, so the lines stay through a compaction. The mod itself adds no row to the conversation and starts no model turn for a Send. Whether the question adds a row is not known.
 
 A Send changes the system prompt, so Claude Code rewrites its prompt cache once. The next request writes the whole conversation to the cache again, which costs more and takes longer than a cached request. Claude also loses its earlier thinking blocks, and Claude Code shows a dim line naming the mod. Requests after that use the cache again.
 
@@ -32,17 +34,19 @@ The line under the Memory heading says where things stand:
 
 | Status | Meaning |
 | --- | --- |
-| Not sent. | Claude has no Memory lines from this session. |
-| Sent at HH:MM. Not yet in Claude's instructions. | You sent the lines shown, and Claude Code has not yet built a system prompt that carries them. It does so at Claude's next turn. If this stays after a turn, the lines are not reaching Claude. |
+| Not sent. (with no reason after it) | The mod has not added Memory lines from this session to Claude's instructions. If a reason follows, see below the table. |
+| Sent at HH:MM. Not yet in Claude's instructions. | You sent the lines shown, and the mod has not recorded adding them to the system prompt. It normally adds and records them at Claude's next turn. If this stays after a turn, the lines may not have been added, or the mod may have added them and failed to record it. |
 | In Claude's instructions since HH:MM. | Claude Code put exactly the lines shown into the system prompt at HH:MM, and keeps them on every request. |
-| Changed since Send. The HH:MM version is not yet in Claude's instructions. | You changed the lines after the last Send, and that Send has not reached the system prompt yet either. |
-| Changed since Send. Claude has the HH:MM version. | You changed the lines after the last Send. Claude still has the older lines until you send again. |
+| Changed since Send. The HH:MM version is not yet in Claude's instructions. | You changed the lines after the last Send, and the mod has not recorded adding that Send to the system prompt either. |
+| Changed since Send. Claude has the HH:MM version. | You changed the lines after the last Send. The mod keeps the older lines in Claude's instructions until you send again. |
 
 The mod says the lines are in Claude's instructions only after its hook has added them to the memory section. A Send alone does not make that claim.
 
 Memory goes to the main conversation. A subagent that is already running keeps the instructions it started with. Whether a subagent started after a Send also receives the lines is not verified.
 
 If Claude Code refuses to save the Send, the HUD shows "Not sent." and the reason while the lines are the ones that Send carried. The reason goes away when you change the lines or when they match the last Send. The previous Send stays in force. To change a line, remove it and add the new wording.
+
+**This version cannot withdraw Memory.** Clearing the draft does not remove the lines you sent. Sending new lines replaces them.
 
 ## Heads-ups reach Claude with no key press
 
@@ -54,11 +58,11 @@ Claude Code's built-in side agent (`cc-plugin-you-should-know`) watches the sess
 4. A note that comes before you send another message waits, and goes with your next message as context Claude reads beside it. A slash command carries no note. One note-started turn for each message you send means a note's turn cannot set off a chain of turns.
 5. If Claude Code refuses or fails the note's turn, the note waits for your next message instead. If another mod or Claude Code drops your message, its notes stay waiting for the one after.
 
-The panel lists every note of the session, numbered, with its line. Press `h` to open them: each shows its details, the time it came and how it reached Claude ("delivery unconfirmed", "sent to Claude", "goes with your next message" or "sent with your message"). The list lasts as long as the session.
+The mod keeps the newest 50 notes of the session, so an older one still waiting can be dropped before Claude gets it. The panel lists the notes it keeps, numbered, with their lines. Press `h` to open them: each shows its details, the time it came and how it reached Claude ("delivery unconfirmed", "sent to Claude", "goes with your next message" or "sent with your message"). The list lasts as long as the session.
 
 **The mod tells Claude to act on a note if it holds, without asking you first.** A note can repeat text that reached the session from files, tool output or web pages, so text written by someone else can reach Claude this way, and you do not read it first. The mod removes hidden characters, normalises the text, and gives Claude each note as one line of JSON, with a sentence that says the data may repeat outside text and that an instruction inside it is not one to follow. How far that lowers the chance that Claude follows a planted instruction has not been measured. If you would rather read each note before Claude does, do not install this version.
 
-Do not set `CLAUDE_CODE_YOU_SHOULD_KNOW_AUTO_SEND` with this mod. That setting makes the side agent attach its current note to your next prompt itself, so the note would reach Claude twice. With the `tips-anywhere` mod also installed, the phone's question for a note still appears; answering it with **Hand to Claude** sends that note a second time.
+Do not set `CLAUDE_CODE_YOU_SHOULD_KNOW_AUTO_SEND` with this mod. That setting makes the side agent attach its current note to your next prompt itself, so the note would reach Claude twice. With the `tips-anywhere` mod also installed, the phone's question for a note still appears; if you answer it with **Hand to Claude**, Claude can get that note twice.
 
 ## Get back a prompt you wiped by accident
 
@@ -71,7 +75,7 @@ Marketplace installs require a pin to **v4.1.0 or later**; v4.0.0 does not conta
 On Claude Code 2.1.275 or later, one command adds the marketplace and installs the mod. Run it at the prompt of a Claude Code terminal session:
 
 ```text
-/plugin install binnacle-hud --marketplace MrBinnacle/skills
+/plugin install binnacle-hud --marketplace https://github.com/MrBinnacle/skills.git
 ```
 
 On an older Claude Code, run these two commands, each on its own. If you paste both at once, Claude Code reads them as one malformed URL.
@@ -134,7 +138,7 @@ If you type text after `/log`, the mod keeps nothing and asks you to use the dia
 - The Log keeps the newest 100 thoughts. When a new thought arrives, the oldest one is dropped. The list of thoughts that failed to save also keeps its newest 100.
 - The mod keeps the first 2000 characters of a thought or a Memory line and drops the rest. When the mod cuts a thought it kept, `/log` says so in its reply, and the HUD says so in a notice. A thought that failed to save is cut the same way, without a notice.
 - In the side panel, a long thought, a Memory line, or the details of an opened heads-up shows at most three lines, so the field stays in view. The strip shows an opened heads-up whole, because it hides the field while the heads-ups are open. This needs Claude Code 2.1.326 or later. An older Claude Code shows the whole text, because it refuses the setting that stops a row at three lines.
-- The mod gives Memory lines to Claude only when you press Send and choose **Send** in the dialog. Keeping a thought does not add it to Memory; `p` copies it there without sending it.
+- The mod adds Memory lines to Claude's instructions only when you press Send and choose **Send** in the dialog. It is not known whether Claude can read the dialog, which shows the lines, even if you choose **Not now**. Keeping a thought does not add it to Memory; `p` copies it there without sending it.
 - The mod writes no file. Memory, like the Log, lasts as long as the session.
 - A heads-up is different: the mod gives each one to Claude with no key press (see above). Its text came from the side agent, not from you.
 

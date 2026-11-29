@@ -106,13 +106,14 @@
             font-family="&quot;IBM Plex Mono&quot;, ui-monospace, &quot;Cascadia Mono&quot;, Consolas, monospace"
             font-weight="500"> / skills</tspan></text>
       </svg>
+      <a class="head-link" href="hud.html">Binnacle HUD</a>
       <a class="head-link" href="https://github.com/MrBinnacle/skills"><svg class="icon icon-small" aria-hidden="true" focusable="false" width="16" height="16"><use href="#ph-github-logo"/></svg>GitHub</a>
     </div>
   </header>
 
   <main id="main" class="wrap">
 
-    <!-- Copy below is README.md's own wording (opening, See a guard fire, Install, How it is kept, Contribute). Change it there first. -->
+    <!-- Copy below is README.md's own wording (opening, Binnacle HUD, See a guard fire, Install, How it is kept, Contribute). Change it there first. -->
     <section class="hero">
       <h1>Less prompting. Better plumbing.</h1>
       <p class="incidents">
@@ -128,15 +129,33 @@
       </ul>
     </section>
 
+    <section class="feature" id="binnacle-hud" aria-labelledby="feature-h">
+      <p class="eyebrow">Binnacle HUD: a heads-up display for Claude Code and Pi</p>
+      <h2 id="feature-h">A thought is not a prompt.</h2>
+      <p class="lede">Keep your thoughts. Choose what becomes context. See what surfaces.</p>
+      <p>Your coding agent is working, and you have a thought. It does not need to become the next prompt. Binnacle HUD gives it a place beside the session.</p>
+      <p class="actions"><a class="cta" href="hud.html">See how Binnacle HUD works</a> <a href="hud.html#install">Install in Claude Code or Pi</a></p>
+      <picture>
+        <source media="(max-width: 767.98px) and (prefers-color-scheme: dark)" srcset="hud-lanes-dark-narrow.svg" width="320" height="1404">
+        <source media="(max-width: 767.98px)" srcset="hud-lanes-light-narrow.svg" width="320" height="1404">
+        <source media="(prefers-color-scheme: dark)" srcset="hud-lanes-dark.svg" width="960" height="468">
+        <img src="hud-lanes-light.svg" width="960" height="468" alt="Three paths, side by side. Log: your thought goes into the Log, starts no turn, and is not sent by HUD. Memory: draft lines reach the agent’s system instructions only after you confirm them. Heads-ups or Observer: a note comes from the session to the HUD, and each host’s rule decides whether it goes back.">
+      </picture>
+      <p class="key">A solid arrow is a step that can happen. A dashed arrow depends on a rule. The double box is a confirmation you answer. The horizontal line is where the agent’s context begins. The arrows show what the HUD does. They do not show whether Claude can read Claude Code’s Memory question. These are diagrams, not screenshots.</p>
+      <p>In Claude Code, the mod gives heads-ups to Claude automatically and has no setting to stop that. If you would rather read each note before Claude does, do not install this version. In Pi, notes stay with you unless you send one or turn on <code>forward</code> mode. Unless you turn it off, Pi’s observer makes extra calls to your session’s model, which can use your provider’s quota or credit. <code>/hud observer off</code> stops new reviews.</p>
+      <p>The Log and Memory belong to one session, but if you copy a Pi session, the copy can keep both without asking again. Going back with <code>/tree</code> can also bring back Pi Memory you replaced or withdrew, or drop Memory you approved later, without asking. In Claude Code, whether a Log thought stays out of a later model request has not been verified. Memory’s Send question shows your draft lines, and it is not known whether Claude can read that question, even if you do not confirm.</p>
+    </section>
+
     <section class="install">
       <div class="route">
-        <h2><svg class="icon" aria-hidden="true" focusable="false" width="20" height="20"><use href="#ph-terminal-window"/></svg>Install in Claude Code</h2>
+        <h2><svg class="icon" aria-hidden="true" focusable="false" width="20" height="20"><use href="#ph-terminal-window"/></svg>Install the cards in Claude Code</h2>
+        <p>For Binnacle HUD alone, use <a href="hud.html#install">its install steps</a>.</p>
         <p>Run these one at a time. Claude Code reads a paste of both as one malformed URL.</p>
         <div class="commands">
           <kbd>/plugin marketplace add https://github.com/<wbr>MrBinnacle/skills.git</kbd>
           <kbd>/plugin install mrbinnacle-engineering</kbd>
         </div>
-        <p>Install <code>mrbinnacle-orchestration</code>, <code>mrbinnacle-meta</code>, <code>binnacle-hud</code> and <code>tips-anywhere</code> the same way if you want them. They appear after <code>/reload-plugins</code>.</p>
+        <p>Install <code>mrbinnacle-orchestration</code>, <code>mrbinnacle-meta</code>, <code>binnacle-hud</code> and <code>tips-anywhere</code> the same way if you want them. They appear after <code>/reload-plugins</code>. If you install both <code>binnacle-hud</code> and <code>tips-anywhere</code>, do not choose <strong>Hand to Claude</strong> on the phone: Claude can get the note twice.</p>
       </div>
       <div class="route">
         <h2>Install in Pi</h2>
@@ -186,6 +205,7 @@
   <footer class="foot">
     <ul class="wrap">
       <li><a href="https://github.com/MrBinnacle/skills"><svg class="icon icon-small" aria-hidden="true" focusable="false" width="16" height="16"><use href="#ph-github-logo"/></svg>Repository</a></li>
+      <li><a href="hud.html">Binnacle HUD</a></li>
       <li><a href="https://github.com/MrBinnacle/skills/blob/main/LICENSE">MIT License</a></li>
     </ul>
   </footer>
