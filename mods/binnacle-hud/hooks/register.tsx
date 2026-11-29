@@ -16,6 +16,7 @@ import type { Approved, Delivered, Entry, Note, Notes, Row, Saved, Thought, View
 // Send gave Claude; and `delivered`, which Send the memory section last carried.
 // Draft and snapshot are two atoms so no edit can rewrite what was approved,
 // and only the section hook writes `delivered`, so a Send cannot claim it arrived.
+// `fromStart` is true once the HUD has seen this session before its first prompt.
 // `notes` holds the side-note agent's notes for the session: the mod takes its row off the band above the prompt,
 // lists the note here and hands it to Claude, so no note waits on a key press.
 const PANE = 'binnacle-hud'
@@ -28,9 +29,12 @@ const kept = atom({ plugin: 'binnacle-hud', key: 'log' } as const, [] as Thought
 const failed = atom({ plugin: 'binnacle-hud', key: 'failed' } as const, [] as Saved[])
 // Counts edits for both capture actions: equality cannot identify a retyped draft.
 let edits = 0
+// True while this process is in the session a /clear started.
+let cleared = false
 const draft = atom({ plugin: 'binnacle-hud', key: 'memory' } as const, [] as Saved[])
 const approved = atom({ plugin: 'binnacle-hud', key: 'approved' } as const, null as Approved | null)
 const delivered = atom({ plugin: 'binnacle-hud', key: 'delivered' } as const, null as Delivered | null)
+const fromStart = atom({ plugin: 'binnacle-hud', key: 'fromStart' } as const, false)
 // `free` is true until a note takes a turn of its own, and again once the person sends a message, so a note's turn
 // cannot set off another's.
 const notes = atom({ plugin: 'binnacle-hud', key: 'notes' } as const, { list: [] as Note[], free: true } as Notes)
@@ -158,6 +162,15 @@ export const statusOf = (lines: readonly string[], snap: Approved | null, seen: 
     : { text: `Sent at ${hhmm(snap.at)}. Not yet in Claude's instructions.`, tone: null, send: false }
 }
 
+// A resumed session keeps the prompt it recorded and starts with empty mod state, in a new process or by /resume
+// in this one. So without the session's start on record, the status claims nothing about what Claude has.
+const UNSEEN = "Can't confirm Memory. This session was resumed, or began before the HUD loaded. Earlier Memory may still be in Claude's instructions. To be sure, start a new session."
+const unseen = (snap: Approved | null) => `${!snap ? '' : snap.lines.length ? `Send saved at ${hhmm(snap.at)}. ` : 'Withdrawal saved. '}${UNSEEN}`
+const isNew = async ($: EngineInterface) => cleared || await $.session.turns().catch(() => undefined) === 0
+async function noteStart($: EngineInterface): Promise<void> {
+  if (await isNew($)) await update($, fromStart, () => true).catch(() => undefined) // overwrite: only true is ever written
+}
+
 // Appends in one update, so two quick keeps cannot overwrite each other.
 async function keep($: EngineInterface, text: string, from: Thought['from']): Promise<'empty' | 'kept' | 'recoverable' | 'lost'> {
   if (!text.trim()) return 'empty'
@@ -253,9 +266,15 @@ export const register: Register = (on, options) => {
     for (const command of COMMANDS) {
       await $.command.register(command).catch(() => $.ui.toast(`binnacle-hud could not register /${command.name}: Claude Code refused the name.`))
     }
+    await noteStart($)
     rowLines = await $.session.version().then(v => takesMaxLines(v.base ?? v.version) ? ROW_LINES : undefined, () => undefined)
     // The pane may have drawn before the version was known.
     if (rowLines) $.ui.invalidate('ui.render')
+    return next(e)
+  })
+
+  on('session.end', ($, e, next) => {
+    cleared = e.reason === 'clear'
     return next(e)
   })
 
@@ -295,6 +314,7 @@ export const register: Register = (on, options) => {
   // model turn, so it carries nothing. The notes are marked sent, and the turn freed, only once the message entered:
   // a message a hook beneath drops leaves them waiting. A message that changes nothing writes nothing.
   on('prompt.submit', async ($, e, next) => {
+    await noteStart($) // no session.start fires after /clear
     const from = e.origin?.kind
     if ((from !== 'composer' && from !== 'bridge') || e.text.startsWith('/')) return next(e)
     const now = await read($, notes)
@@ -373,7 +393,9 @@ export const register: Register = (on, options) => {
     const lines = rows.map(r => r.text)
     const last = rows.at(-1)?.id
     const snap = await read($, approved)
-    const said = statusOf(lines, snap, await read($, delivered))
+    const seen = await read($, fromStart) || await isNew($)
+    const drawn = statusOf(lines, snap, await read($, delivered))
+    const said: Status = seen ? drawn : { ...drawn, text: unseen(snap), tone: 'warning' }
     const room = lines.length < MEMORY_MAX
     const offered = (await read($, notes)).list
     const status = said.text
@@ -414,7 +436,7 @@ export const register: Register = (on, options) => {
     const memory = (
       <Box flexDirection="column">
         {header('Memory', lines.length ? counted(lines.length) : 'empty')}
-        {!(refused && !snap) && <Text wrap="wrap" color={said.tone ? TONE[said.tone] : undefined} dimColor={!said.tone}>{status}</Text>}
+        {!(refused && !snap && seen) && <Text wrap="wrap" color={said.tone ? TONE[said.tone] : undefined} dimColor={!said.tone}>{status}</Text>}
         {refused && <Text wrap="wrap" color={TONE.warning}>{refused}</Text>}
         {!!snap?.lines.length && !same(lines, snap.lines) && (
           <Box flexDirection="column">

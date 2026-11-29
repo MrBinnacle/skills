@@ -27,6 +27,6 @@ export type View = { ring: 0 | 1 | 2; expand: number; failed: string; refusedLin
 
 declare module 'claude-code' {
   interface PluginState {
-    'binnacle-hud': { view: View; typed: string; log: Thought[]; failed: Saved[]; memory: Saved[]; approved: Approved | null; delivered: Delivered | null; notes: Notes }
+    'binnacle-hud': { view: View; typed: string; log: Thought[]; failed: Saved[]; memory: Saved[]; approved: Approved | null; delivered: Delivered | null; notes: Notes; fromStart: boolean }
   }
 }

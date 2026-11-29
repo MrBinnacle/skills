@@ -15,6 +15,7 @@ const start = async ($: any, on: any, store: Record<string, any> = {}, opts: Opt
   on('command.register', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.toast', (_: unknown, e: { text: string }) => { w.toasts.push(e.text); return { value: undefined } })
+  on('session.turns', () => ({ value: 0 }))
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   on('state.get', (_: unknown, e: { key: string }) => ({ value: { value: store[e.key], version: versions[e.key] ?? 0 } }))
   on('state.set', (_: unknown, e: { key: string; value: unknown; ifVersion?: number }) => {

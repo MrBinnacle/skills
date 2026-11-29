@@ -45,6 +45,7 @@ The line under the Memory heading says where things stand:
 | Changed since Send. Claude has the HH:MM version. | You changed the lines after the last Send. The mod keeps the older lines in Claude's instructions until you send again or, after v4.3.5, withdraw them. |
 | Withdrawal saved. Waiting for the next instructions. (not in v4.3.5) | You withdrew the lines, and the mod has not recorded leaving them out of the system prompt. If it left them out but could not save that record, this can stay. |
 | Withdrawn from Claude's instructions. (not in v4.3.5) | The mod recorded that it left the lines out of its part of the system prompt. |
+| Can't confirm Memory. (not in v4.3.5) | The HUD did not see this session start, so it cannot tell what Claude has. "Send saved at HH:MM." or "Withdrawal saved." before it means only that the HUD saved your choice. See "After you resume a session" below. |
 
 The mod says the lines are in Claude's instructions only after its hook has added them to the memory section. A Send alone does not make that claim.
 
@@ -55,6 +56,15 @@ If Claude Code refuses to save the Send, the HUD shows "Not sent." and the reaso
 **Not in v4.3.5:** if Claude Code refuses to save a withdrawal, the HUD shows "Not withdrawn." and the reason while those lines are still the approved ones. The lines stay approved. If the HUD cannot save the reason for a refused Send or withdrawal, a notice shows the same text. If a line cannot be added to Memory, a notice says "Memory save failed. No line was added."
 
 **v4.3.5 cannot withdraw Memory.** In v4.3.5, clearing the draft does not remove the lines you sent. Sending new lines replaces them.
+
+### After you resume a session
+
+Claude Code can keep sending the Memory lines that a session already had when you resume it, with `claude --continue` or with `/resume`. The HUD opens with empty Memory, so it cannot list those lines or withdraw them. A Send or withdrawal you make after resuming may not reach Claude.
+
+- **In v4.3.5, the status can be wrong after you resume.** It can say "Not sent." while Claude still has the old lines. If you send Memory before your first prompt, it can say "In Claude's instructions" when the lines are not there. Do not rely on it in a resumed session.
+- **After v4.3.5,** the HUD says "Can't confirm Memory." in a resumed session. It says the same when it first loads partway through a session, or cannot read how many prompts the session has had.
+
+To stop using the old lines, start a new session or run `/clear`. In the tests below, neither carried the old lines over (`/clear` was tested only on code after v4.3.5). Earlier requests are not recalled, and the old session still has the lines if you resume it.
 
 ## Heads-ups reach Claude with no key press
 
@@ -142,12 +152,12 @@ If you type text after `/log`, the mod keeps nothing and asks you to use the dia
 
 - Keeping a thought starts no model turn, and the mod adds nothing to the conversation or the unfinished Claude prompt.
 - The command line and the mod's reply are part of the conversation, so neither one carries the thought.
-- The Log lasts as long as the session. A new session starts with an empty Log.
+- The Log lasts until you leave the session. A new session starts with an empty Log. In a test after v4.3.5, so did a session resumed in a new Claude Code process. Copy out any thought you need before you exit.
 - The Log keeps the newest 100 thoughts. When a new thought arrives, the oldest one is dropped. The list of thoughts that failed to save also keeps its newest 100.
 - The mod keeps the first 2000 characters of a thought or a Memory line and drops the rest. When the mod cuts a thought it kept, `/log` says so in its reply, and the HUD says so in a notice. A thought that failed to save is cut the same way, without a notice.
 - In the side panel, a long thought, a Memory line, or the details of an opened heads-up shows at most three lines, so the field stays in view. The strip shows an opened heads-up whole, because it hides the field while the heads-ups are open. This needs Claude Code 2.1.326 or later. An older Claude Code shows the whole text, because it refuses the setting that stops a row at three lines.
 - The mod adds Memory lines to Claude's instructions only when you press Send and choose **Send** in the dialog. It is not known whether Claude can read the dialog, which shows the lines, even if you choose **Not now**. Keeping a thought does not add it to Memory; `p` copies it there without sending it.
-- The mod writes no file. Memory, like the Log, lasts as long as the session.
+- The mod writes no file. Its own copy of Memory lasts as long as its copy of the Log. Claude Code saves its own record of the session, and in a test that record held the approved lines. See "After you resume a session" above.
 - A heads-up is different: the mod gives each one to Claude with no key press (see above). Its text came from the side agent, not from you.
 
 ### Where a kept thought goes
@@ -175,6 +185,16 @@ The mod's tests cover the field, `/log`, the refusal of text after `/log`, the p
 
 On 2026-11-23 the heads-up path was checked against the Claude Code 2.1.331 binary, which writes each offer as one store write of the turn id and the note, and with the mod's tests. A dev mod built for the design, which read the row instead of the store, hid the row and sent the note as a turn of its own in a live 2.1.331 session. This mod's store route has not yet run live.
 
+On Claude Code 2.1.332 on Windows, on 2026-11-29, in live terminal sessions with made-up text. A local test server gave scripted replies and recorded the main conversation's requests. No real model was used:
+
+- **Code after v4.3.5, in a new session:** an approved line was in the system prompt of the next request. After a withdrawal, the next request did not have it.
+- **Code after v4.3.5, after `/clear`:** the next request did not have the old line, and the HUD said "Not sent."
+- **Code after v4.3.5, after `--continue` and after `/resume`:** requests still had the old line. A line sent before the first prompt after `--continue` was not in the next request. The HUD said "Can't confirm Memory." each time. It also said so after `/compact`, an exit and `--continue`, but no prompt followed that resume.
+- **v4.3.5, with `--continue` only:** the same two request results, with the wrong statuses described above. A new session's first request did not have the old line.
+- **Dialogs:** on code after v4.3.5, the Memory questions and a typed answer were not found in the recorded requests. This does not cover v4.3.5's dialog, the `/log` dialog or the side agent, so it is not a guarantee.
+
+Claude Code's type notes say that a resumed session's recorded section text stands. In some of these tests, a later change replaced it. The HUD does not rely on either.
+
 These are not verified:
 
 - The heads-up path in a live session: the store route, the row leaving the band, and a note riding with a message.
@@ -182,9 +202,9 @@ These are not verified:
 - Whether the side agent offers fewer notes over time. It counts each message sent while its note is open and unanswered, and after a run of them it holds back later notes. With the row hidden, no note is ever answered, so every open note counts. A mod cannot answer for you, because it cannot write another plugin's store.
 - Whether the row's headline is always the note's line word for word. If it is not, the row stays above the prompt, and the note is still listed and sent.
 
-- Memory in a live interactive session. Its tests run against the test kit, and the probe ran headless.
-- Memory after a real compaction, from `/compact` or an automatic one. That the lines survive follows from the system prompt not being compacted; it was not observed.
-- Memory after resuming the session in a new Claude Code process.
+- Memory with a real model.
+- Memory in a request after a real compaction, from `/compact` or an automatic one. That the lines survive follows from the system prompt not being compacted; it was not observed.
+- Other ways to resume or copy a session, such as a fork, and any of these cases on another Claude Code version.
 - That the model read the lines. The status rests on the mod's hook adding them to the memory section, which is not proof that the model read them.
 - That no other plugin changes the memory section after this mod's hook. A plugin whose hook runs outside this one can replace the section, and the status would still say the lines are in Claude's instructions.
 - Which conversation the hook ran for. Claude Code does not say whether a section was built for the main conversation or a subagent, so a subagent started after a Send could turn the status before the main conversation picks the lines up.

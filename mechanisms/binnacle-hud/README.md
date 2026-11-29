@@ -33,7 +33,7 @@ those patches the way a provider reads them.
 | `/log <text>`, `/log` | Keeps a thought in the Log; with no text, asks for it. |
 | `/hud add <line>`, `/hud send` | Adds a Memory line; sends Memory after you confirm the lines. Sending an empty Memory withdraws it. **In v4.3.5**, the last Send on the session's current branch applies when a run starts. A message steered or queued into a run already under way can still carry the old lines. Going back with `/tree`, or copying an earlier path, can bring back replaced or withdrawn lines, or leave out later ones, without asking. |
 | **Review Log and draft Memory** in the menu (not in v4.3.5) | Select any retained thought and edit a copy. Saving adds it to the draft. The original stays in the Log. |
-| **Withdraw approved Memory** or `/hud withdraw` (not in v4.3.5) | Shows the approved lines and asks you to confirm. Your draft stays. See "Memory after v4.3.5" below. |
+| **Withdraw approved Memory** or `/hud withdraw` (not in v4.3.5) | Shows the approved lines, or only their number in a short window, and asks you to confirm. Your draft stays. See "Memory after v4.3.5" below. |
 | `/hud observer off\|panel\|forward` | Sets the observer for every session. `off` makes no call. `panel`, the default, keeps notes with you. `forward` also gives a note to the agent. Stored in `binnacle-hud.json` in Pi's agent directory; another running Pi reads it when its next session starts. Leaving `forward` keeps any note still waiting for your next message with you. |
 | `/hud close` | Closes the panel. |
 

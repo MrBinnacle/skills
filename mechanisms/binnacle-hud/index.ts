@@ -313,7 +313,7 @@ export default function (pi: ExtensionAPI) {
       if (!(await fits(c, question))) {
         if (lines.length) return c.ui.notify("Not sent. This window is too short to show every line. Make it taller, or shorten the draft.", "warning");
         const n = state.approved?.lines.length;
-        question = `Remove approved Memory (${n} ${n === 1 ? "line" : "lines"}) from future prompts? Your draft stays.`;
+        question = `Remove all approved Memory for this session (${n} ${n === 1 ? "line" : "lines"}) from future prompts? Your draft stays.`;
       }
       if (confirming !== ticket) return;
       if (!(await dialog(() => c.ui.confirm(lines.length ? "Send Memory" : "Withdraw Memory", question))) || confirming !== ticket) return;

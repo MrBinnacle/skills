@@ -16,6 +16,7 @@ async function start($: any, on: any, store: any, options: any = {}) {
   const events = { asked: [] as string[], prompt: [] as string[], writes: [] as string[] }
   on('command.register', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.turns', () => ({ value: 0 }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('ui.focus', { plugin: '*' }, () => ({ value: {} }))
   on('state.get', (_: any, e: any) => ({ value: { value: store[e.key], version: versions[e.key] ?? 0 } }))
