@@ -22,7 +22,7 @@ export type Note = { key: string; line: string; explanation: string; at: number;
 /** The session's notes, oldest first, and whether a note may still take a turn of its own before the person next speaks. */
 export type Notes = { list: Note[]; free: boolean }
 
-/** The pane's own state: where the focus ring is (0 nothing, 1 the field, 2 a button), the open section (0 none, 1 memory, 2 log, 4 heads-ups; 1 and 2 on the strip only; 3 was Watch and reads as none), why the last Send or withdrawal was not saved ('' when it was), the lines it was about, and whether it was a withdrawal. */
+/** The pane's own state: where the focus ring is (0 nothing, 1 the field, 2 a button), the open section (0 none, 1 memory, 2 log, 4 heads-ups; 1 on the strip only; 3 was Watch and reads as none), why the last Send or withdrawal was not saved ('' when it was), the lines it was about, and whether it was a withdrawal. */
 export type View = { ring: 0 | 1 | 2; expand: number; failed: string; refusedLines?: string[]; refusedWithdraw?: boolean }
 
 declare module 'claude-code' {

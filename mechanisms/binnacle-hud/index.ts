@@ -414,8 +414,8 @@ export default function (pi: ExtensionAPI) {
     return { message: { customType: TYPE, content: waiting.map(quoted).join("\n\n"), display: true, details: { keys: waiting.map((n) => n.key) } } };
   });
 
-  // Pi keeps each earlier value of a section, and some models are sent them all (1.7.0). Keep
-  // one copy at most, with the approved text. Delivery is a fact about these messages, not a Send.
+  // Pi keeps each earlier value of a section, and models with supportsMidConvoSystemMessages are
+  // sent them all (1.7.0). A later handler can still change what this one returns and records.
   pi.on("context_with_system", async (event) => {
     const snap = state.approved;
     const all = event.messages as Array<{ sections?: Record<string, string | null> }>;

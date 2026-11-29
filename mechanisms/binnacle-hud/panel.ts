@@ -51,7 +51,7 @@ export class Panel {
     head("Memory", s.draft.length ? `${s.draft.length} of ${MEMORY_MAX} lines` : "");
     put(status.tone ? t.fg(status.tone, status.text) : t.fg("dim", status.text));
     s.draft.forEach((text, n) => put(`${t.fg("dim", `${n + 1}`)} ${text}`, "  "));
-    // Last, because Pi cuts a tall overlay from the bottom (1.7.0) and the draft must stay in view.
+    // Last, so it cannot push the draft past the point where Pi cuts a tall overlay (1.7.0).
     if (s.approved?.lines.length && !same(s.approved.lines, s.draft)) {
       put("Approved snapshot");
       s.approved.lines.forEach(line => put(line, "  "));

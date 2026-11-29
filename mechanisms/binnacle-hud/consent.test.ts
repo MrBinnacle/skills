@@ -61,7 +61,6 @@ const memoryIn = (c: Call) => {
   for (const m of JSON.parse(c.text).messages ?? []) if (m.role === "system" && m.sections && SECTION in m.sections) v = m.sections[SECTION];
   return v ?? "";
 };
-// The request body Pi builds from a call for one API, stopped before any network request.
 const BUILDERS = [["anthropic", "anthropic-messages"], ["openai", "openai-responses"], ["openrouter", "openai-completions"]];
 async function payload(c: Call, [provider, name]: string[], midConvo: boolean) {
   const api = await import(pathToFileURL(join(PI, "..", "pi-ai", "dist", "api", `${name}.js`)).href);
@@ -78,9 +77,7 @@ async function payload(c: Call, [provider, name]: string[], midConvo: boolean) {
   expect(items.filter((m: any) => ["system", "developer"].includes(m.role) && !m.content?.length && !m.tools)).toEqual([]);
   return body;
 }
-// How many Sends and withdrawals the HUD has recorded as delivered.
 const receipts = () => entries().filter((e) => e.type === "custom" && e.customType === "binnacle-hud" && e.data?.k === "delivered").length;
-// How often `text` appears in each API's request, with mid-conversation system messages on, then off.
 async function copies(c: Call, text: string) {
   const found: Record<string, number[]> = {};
   for (const b of BUILDERS) {
@@ -231,7 +228,6 @@ test.skipIf(!found)("consent holds across Pi's real agent loop", async () => {
 
   expect(await memoryCopies(agentCalls(mark)[0]!)).toEqual(each(1));
 
-  // A changed Send replaces the old copy, and a withdrawal removes it, in what providers build.
   await session.prompt("/hud add MEMORY-5cf1 a second approved line");
   await session.prompt("/hud send");
   mark = calls.length;

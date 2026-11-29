@@ -1,7 +1,7 @@
 // The HUD's state is a fold over its own session entries (pi.appendEntry), which never enter the
-// model's context. The Log, the notes and the latest Memory decision come from every entry, so a
-// /tree jump loses no thought and undoes no withdrawal. The Memory draft and its delivery receipt
-// come from the active branch.
+// model's context. Pi's docs say to rebuild from the branch alone (1.7.0). The Log, the notes and
+// the latest Memory decision use every entry, so a /tree jump loses no thought and undoes no
+// withdrawal.
 import type { Tag } from "./observer";
 
 export const TYPE = "binnacle-hud";
