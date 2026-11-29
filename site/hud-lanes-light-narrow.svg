@@ -40,8 +40,8 @@
   </g>
   <g transform="translate(0 468)">
     <text class="name" x="10" y="28">Memory</text>
-    <text class="caption" x="10" y="50">Lines you choose. They cross only after</text>
-    <text class="caption" x="10" y="68">you confirm.</text>
+    <text class="caption" x="10" y="50">Lines you choose. Only confirmed lines</text>
+    <text class="caption" x="10" y="68">join the agent’s instructions.</text>
     <g transform="translate(10 84)">
             <defs><marker id="ah-mem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="head" d="M0 0 L10 5 L0 10 z"/></marker></defs>
             <text class="zone" x="8" y="18">beside the session</text>
