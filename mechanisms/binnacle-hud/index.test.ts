@@ -573,6 +573,20 @@ describe("withdrawal feedback", () => {
     expect(delivered(h)).toBe(2);
   });
 
+  test("a receipt that cannot be saved leaves the withdrawal pending, and the request still goes out without the lines", async () => {
+    const { h, carrying } = await sent();
+    await h.run("hud", "withdraw");
+    const save = h.entries.push;
+    h.entries.push = () => { throw new Error("the disk is full"); };
+    const out = await h.emit("context_with_system", carrying).catch(() => carrying); // after an error, Pi sends what it had
+    h.entries.push = save;
+    expect(out?.messages.map((m: any) => m.sections)).toEqual([{}]);
+    expect(strip(h)).toContain("Memory withdrawal pending");
+    await h.emit("context_with_system", carrying);
+    expect(delivered(h)).toBe(2);
+    expect(strip(h)).toContain("Memory not sent");
+  });
+
   test("a withdrawal with no section in the request is recorded", async () => {
     const h = harness();
     await h.emit("session_start");
@@ -707,38 +721,54 @@ describe("Review Log", () => {
   });
 });
 
-// Before the tests below stub the kit: it is not installed here, so its import fails.
-test("without Pi's text kit, a Send that may not fit is refused, and a tab counts as the three columns Pi draws", async () => {
-  const size = { rows: process.stdout.rows, columns: process.stdout.columns };
-  try {
-    const h = harness([], { picks: ["Add a Memory line", `a${"\t".repeat(37)}b`] });
-    let asked = 0;
-    await h.run("hud", ""); // the menu keeps tabs; /hud add does not
-    Object.assign(h.ctx, { mode: "tui" });
-    Object.assign(h.ctx.ui, { confirm: async () => (asked++, false) });
-    // The question takes 2 + 1 + 3 rows when each tab counts as three characters, and 2 + 1 + 2 when it counts as one.
-    Object.assign(process.stdout, { rows: 21, columns: 80 });
-    await h.run("hud", "send");
-    expect(asked).toBe(0);
-    Object.assign(process.stdout, { rows: 24, columns: 80 });
-    await h.run("hud", "send");
-    expect(asked).toBe(1);
-  } finally {
-    Object.assign(process.stdout, size);
-  }
+const PI = "@earendil-works/pi-coding-agent";
+
+test("when Pi's dialog does not load, a Send is refused and a Withdraw asks the short question", async () => {
+  mock.module(PI, () => ({ ExtensionSelectorComponent: undefined })); // named, so a later mock can replace it
+  const h = harness();
+  const asked: string[] = [];
+  Object.assign(h.ctx, { mode: "tui" });
+  Object.assign(h.ctx.ui, { confirm: async (_: string, q: string) => (asked.push(q), true) });
+  const approvals = () => h.entries.filter((e) => e.data?.k === "approve").map((e) => e.data.lines);
+  await h.run("hud", "add a line");
+  await h.run("hud", "send");
+  expect(h.notes.at(-1)).toBe("Not sent. Pi's dialog did not load.");
+  expect([asked, approvals()]).toEqual([[], []]);
+
+  h.entries.push({ type: "custom", customType: TYPE, data: { k: "approve", lines: ["a line"], at: 1 } });
+  await h.run("hud", "withdraw");
+  expect(asked).toEqual(["Remove all approved Memory for this session (1 line) from future prompts? Your draft stays."]);
+  expect(approvals().at(-1)).toEqual([]);
 });
 
+/** Pi's dialog, faked: the title's lines, then one row for each choice. Enter takes the first choice. */
+class Dialog {
+  constructor(private title: string, private options: string[], private pick: (o: string) => void, private cancel: () => void) {}
+  render = () => [...this.title.split("\n"), ...this.options];
+  handleInput = (key: string) => (key === "\r" ? this.pick(this.options[0]!) : this.cancel());
+  invalidate() {}
+}
+/** Opens the HUD's question in a window of `rows`, keeps what it draws, and presses `key`. */
+const answer = (open: any, rows: number, drawn: string[], key = "\r") => new Promise((done) => {
+  const question = open({ terminal: { rows, columns: 80 } }, undefined, undefined, done);
+  question.focused = true;
+  drawn.push(question.render(80).join("\n"));
+  question.handleInput(key);
+});
 const tui = () => ({ wrapTextWithAnsi: (t: string, w: number) => t.split("\n").flatMap((l) => l.match(new RegExp(`.{1,${w}}`, "g")) ?? [""]) });
 
 test("the panel stays hidden while a HUD dialog is open, and is shown after it", async () => {
   mock.module("@earendil-works/pi-tui", tui);
+  mock.module(PI, () => ({ ExtensionSelectorComponent: Dialog }));
   const h = harness();
   let overlay: any;
+  let question: (open: any) => Promise<unknown> = async (open) => (during.push(["question", overlay.visible()]), answer(open, 40, []));
   const during: Array<[string, boolean]> = [];
   const seen = <T>(dialog: string, answer?: T) => async () => (during.push([dialog, overlay.visible()]), answer);
   Object.assign(h.ctx, { mode: "tui" });
   Object.assign(h.ctx.ui, {
-    custom: (_: unknown, o: any) => ((overlay = o.overlayOptions()), new Promise(() => {})),
+    // Only the panel leaves the keys with the prompt.
+    custom: (open: any, o: any) => typeof o.overlayOptions === "function" ? ((overlay = o.overlayOptions()), new Promise(() => {})) : question(open),
     select: seen("select"), confirm: seen("confirm", true), input: seen("input"),
   });
   await h.run("hud", "add a line to read before approving");
@@ -746,11 +776,11 @@ test("the panel stays hidden while a HUD dialog is open, and is shown after it",
   await h.run("hud", "send");
   await h.run("hud", "withdraw");
   await h.run("log", "");
-  expect(during).toEqual([["select", false], ["confirm", false], ["confirm", false], ["input", false]]);
+  expect(during).toEqual([["select", false], ["question", false], ["question", false], ["input", false]]);
   expect(overlay.visible()).toBe(true);
 
   // A dialog left open when the branch changes does not keep the panel hidden.
-  Object.assign(h.ctx.ui, { confirm: () => new Promise(() => {}) });
+  question = () => new Promise(() => {});
   void h.run("hud", "send");
   await Bun.sleep(0);
   expect(overlay.visible()).toBe(false);
@@ -759,39 +789,36 @@ test("the panel stays hidden while a HUD dialog is open, and is shown after it",
 });
 
 test("a window too short to show every line cannot approve Memory, and never blocks a withdrawal", async () => {
-  mock.module("@earendil-works/pi-tui", tui);
-  const size = { rows: process.stdout.rows, columns: process.stdout.columns };
-  const window = (rows: number, columns: number) => Object.assign(process.stdout, { rows, columns });
-  try {
-    const h = harness();
-    const asked: string[] = [];
-    Object.assign(h.ctx, { mode: "tui" });
-    Object.assign(h.ctx.ui, { custom: () => new Promise(() => {}), confirm: async (_: string, q: string) => (asked.push(q), true) });
-    const approvals = () => h.entries.filter((e) => e.data?.k === "approve").map((e) => e.data.lines.length);
-    // Twenty lines that each wrap to two rows at 80 columns need 42 rows for the question.
-    for (let i = 0; i < 20; i++) await h.run("hud", `add ${i} ${"word ".repeat(18)}`);
+  mock.module(PI, () => ({ ExtensionSelectorComponent: Dialog }));
+  const h = harness();
+  const drawn: string[] = [];
+  let rows = 0;
+  let key = "\r";
+  Object.assign(h.ctx, { mode: "tui" });
+  // The inline dialog would say yes, so only the overlay can keep these approvals right.
+  Object.assign(h.ctx.ui, { custom: (open: any) => answer(open, rows, drawn, key), confirm: async () => true });
+  const approvals = () => h.entries.filter((e) => e.data?.k === "approve").map((e) => e.data.lines.length);
+  for (let i = 0; i < 20; i++) await h.run("hud", `add line ${i}`);
 
-    window(24, 80);
-    await h.run("hud", "send");
-    expect(asked).toEqual([]);
-    expect(approvals()).toEqual([]);
-    expect(h.notes.at(-1)).toContain("Not sent.");
-    window(57, 80); // one row short
-    await h.run("hud", "send");
-    expect(approvals()).toEqual([]);
+  rows = 24; // one short of the title, the question, a blank, 20 lines and two choices
+  await h.run("hud", "send");
+  expect(drawn.at(-1)).toBe("Send Memory\nNot sent. This window is too short to show every line. Make it taller, or close this and shorten the draft.\nClose");
+  expect(approvals()).toEqual([]);
 
-    window(58, 80);
-    await h.run("hud", "send");
-    expect(asked[0]).toContain("- 19 word");
-    expect(approvals()).toEqual([20]);
+  rows = 25;
+  key = "\x1b";
+  await h.run("hud", "send");
+  expect(drawn.at(-1)).toContain("- line 0\n");
+  expect(drawn.at(-1)).toEndWith("- line 19\nYes\nNo");
+  expect(approvals()).toEqual([]);
+  key = "\r";
+  await h.run("hud", "send");
+  expect(approvals()).toEqual([20]);
 
-    window(24, 80);
-    await h.run("hud", "withdraw");
-    expect(asked[1]).toBe("Remove all approved Memory for this session (20 lines) from future prompts? Your draft stays.");
-    expect(approvals()).toEqual([20, 0]);
-  } finally {
-    Object.assign(process.stdout, size);
-  }
+  rows = 24;
+  await h.run("hud", "withdraw");
+  expect(drawn.at(-1)).toBe("Withdraw Memory\nRemove all approved Memory for this session (20 lines) from future prompts? Your draft stays.\nYes\nNo");
+  expect(approvals()).toEqual([20, 0]);
 });
 
 describe("one session open in two windows", () => {
@@ -855,5 +882,45 @@ describe("one session open in two windows", () => {
     await h.run("hud", "withdraw");
     expect(asked).toBe(1);
     expect(h.entries.at(-1).data).toMatchObject({ k: "approve", lines: [] });
+  });
+
+  test("a Send in the same millisecond as the other window's does not take over its receipt", async () => {
+    const now = Date.now;
+    Date.now = () => 1000;
+    try {
+      const { h, file } = await open("same-time.jsonl");
+      const draft = { type: "custom", customType: TYPE, data: { k: "draft", lines: ["mine"] } };
+      const other = approve(["other"], 1000);
+      writeFileSync(file, line(approve(["old line"], 1)));
+      h.entries.push(draft);
+      await h.emit("session_start");
+      Object.assign(h.ctx.ui, { confirm: async () => (appendFileSync(file, line(other)), true) });
+      await h.run("hud", "send");
+      expect(h.entries.at(-1).data.lines).toEqual(["mine"]);
+      appendFileSync(file, line(h.entries.at(-1)));
+
+      const second = harness();
+      second.entries.push(other, { type: "custom", customType: TYPE, data: { k: "delivered", at: 1000, since: 1000 } }, draft);
+      Object.assign(second.ctx.sessionManager, { getSessionFile: () => file });
+      await second.emit("session_start");
+      expect(second.widgets.at(-1)?.join(" ")).toContain("Memory sent");
+    } finally {
+      Date.now = now;
+    }
+  });
+
+  test("no receipt is saved while the file cannot be read, and one is saved once it can", async () => {
+    const h = harness();
+    let file: string | undefined = dir; // reading a directory fails
+    h.entries.push(approve([], 1));
+    Object.assign(h.ctx.sessionManager, { getSessionFile: () => file });
+    await h.emit("session_start");
+    const receipts = async () => {
+      for (let i = 0; i < 3; i++) await h.emit("context_with_system", { messages: [] });
+      return h.entries.filter((e) => e.data?.k === "delivered").length;
+    };
+    expect(await receipts()).toBe(0);
+    file = undefined;
+    expect(await receipts()).toBe(1);
   });
 });

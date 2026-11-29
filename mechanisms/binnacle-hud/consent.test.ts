@@ -6,7 +6,7 @@
 //   - the observer is shown the transcript, and nothing else of the person's;
 //   - a note reaches the agent only when it is new to the agent and the observer is set to forward.
 // Skipped when no Pi install is found (set PI_CODING_AGENT_PACKAGE to point at one).
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, mock, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -95,6 +95,9 @@ beforeAll(async () => {
   if (!found) return;
   const pi = await import(pathToFileURL(join(PI, "dist", "index.js")).href);
   const ai = await import(pathToFileURL(join(PI, "..", "pi-ai", "dist", "index.js")).href);
+  // Pi's loader points the HUD at this module under Node. Bun resolves the name itself, so point it here.
+  mock.module(`${SCOPE}/pi-coding-agent`, () => pi);
+  pi.initTheme("dark");
   dir = mkdtempSync(join(tmpdir(), "binnacle-consent-"));
   process.env.PI_CODING_AGENT_DIR = join(dir, "agent"); // the observer setting file lands here, not in the real ~/.pi
 
@@ -130,13 +133,20 @@ beforeAll(async () => {
     cwd: dir, agentDir: join(dir, "agent"), model: faux.getModel(), modelRuntime, resourceLoader, tools: ["bash"],
     sessionManager, settingsManager: pi.SettingsManager.inMemory({ compaction: { enabled: false, keepRecentTokens: 1 } } as any),
   }));
-  // A terminal is present as far as the HUD can tell; the overlay never opens because no key is
-  // pressed. Pi spreads this object, so every member must be an own property, not a Proxy trap.
+  // A terminal is present as far as the HUD can tell. The panel never opens, so `custom` gets only
+  // the Memory question, and Enter answers it once it is drawn. The inline dialog always says no.
+  // Pi spreads this object, so every member must be an own property, not a Proxy trap.
   const plain = (s: string) => s;
   const theme = { fg: (_c: string, s: string) => s, bg: (_c: string, s: string) => s, bold: plain, italic: plain, underline: plain, dim: plain, strikethrough: plain, inverse: plain };
   const none = () => undefined;
+  const custom = (open: any) => new Promise((done) => {
+    const question = open({ terminal: { rows: 60, columns: 100 } }, theme, undefined, done);
+    question.focused = true;
+    question.render(100);
+    question.handleInput("\r");
+  });
   const ui: any = {
-    theme, confirm: async () => true, custom: () => new Promise(() => {}), select: async () => undefined, input: async () => undefined, editor: async () => undefined,
+    theme, confirm: async () => false, custom, select: async () => undefined, input: async () => undefined, editor: async () => undefined,
     notify: none, onTerminalInput: () => none, setStatus: none, setWorkingMessage: none, setWorkingVisible: none, setWorkingIndicator: none, setHiddenThinkingLabel: none,
     setWidget: none, setFooter: none, setHeader: none, setTitle: none, setEditorText: none, getEditorText: () => "", pasteToEditor: none, setEditorComponent: none,
     getAllThemes: () => [], getTheme: none, setTheme: () => ({ success: false }), getToolsExpanded: () => false, setToolsExpanded: none,
@@ -323,4 +333,36 @@ test.skipIf(!found)("consent holds across Pi's real agent loop", async () => {
   expect(memoryIn(withdrawn)).toBe("");
   expect(await memoryCopies(withdrawn)).toEqual(each(0));
   expect(receipts()).toBe(before + 1);
+}, 30_000);
+
+test.skipIf(!found)("withdrawn lines stay out of the request when its receipt cannot be saved", async () => {
+  const store = session.sessionManager;
+  const save = store.appendCustomEntry;
+  const next = async (text: string) => {
+    const from = calls.length;
+    agentScript = [say("Ok.")];
+    await session.prompt(text);
+    return agentCalls(from)[0]!;
+  };
+  for (const [line, fails] of [["RECEIPT-c1 saved", false], ["RECEIPT-c2 not saved", true]] as const) {
+    await session.prompt(`/hud add ${line}`);
+    await session.prompt("/hud send");
+    expect(await copies(await next("Carry the line."), line)).toEqual(each(1));
+    await session.prompt("/hud withdraw");
+    const before = receipts();
+    let refused = 0;
+    if (fails) store.appendCustomEntry = function (type: string, data: any) {
+      if (data?.k !== "delivered") return save.call(this, type, data);
+      refused++;
+      throw new Error("receipt save refused");
+    };
+    try {
+      expect(await copies(await next("After the withdrawal."), line)).toEqual(each(0));
+    } finally {
+      store.appendCustomEntry = save;
+    }
+    expect([refused > 0, receipts()]).toEqual([fails, before + (fails ? 0 : 1)]);
+    expect(await copies(await next("Once saving works."), line)).toEqual(each(0));
+    expect(receipts()).toBe(before + 1);
+  }
 }, 30_000);

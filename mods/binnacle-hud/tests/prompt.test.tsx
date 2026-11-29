@@ -332,3 +332,14 @@ test('a /clear does not vouch for a session branched from it after its first pro
   for (const key of Object.keys(store)) delete store[key]
   claimsNothing(JSON.stringify(await shown($)))
 })
+
+test('/clear then /resume with no prompt between claims nothing', async ($, on) => {
+  const store: Store = {}
+  const opts: Opts = { turns: 0 }
+  await start($, on, store, opts)
+  opts.turns = 2
+  await $.session.end({ reason: 'clear', sessionId: 's', resume: { id: 's' } } as never)
+  for (const key of Object.keys(store)) delete store[key]
+  await $.session.end({ reason: 'resume', sessionId: 's', resume: { id: 's' } } as never)
+  claimsNothing(JSON.stringify(await shown($)))
+})

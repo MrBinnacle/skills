@@ -32,8 +32,8 @@ MUTANTS = {
     "remove last acts on the drawn last": [("without([last])", "without([rows[0]!.id!])")],
     "0 targets the line shown last": [("rows.at(-1)?.id", "rows.findLast(r => r.id)?.id")],
     # Refusal wording and the stale-refusal draw (#666)
-    "status stays beside a refusal when a Send stands": [("!(refused && !snap)", "!refused")],
-    "a refusal with no Send says Not sent once": [("!(refused && !snap)", "true")],
+    "status stays beside a refusal when a Send stands": [("!(refused && !snap && seen)", "!refused")],
+    "a refusal with no Send says Not sent once": [("!(refused && !snap && seen)", "true")],
     "strip refusal wording": [("`memory ${refused || status}`", "`memory ${status}`")],
     "refusal wording": [("refusedText(st.refusedWithdraw, st.failed)", "st.failed")],
     "refusal hidden once lines match the snapshot": [("besideRefused && !sentThem", "besideRefused")],
