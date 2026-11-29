@@ -48,17 +48,22 @@ The line above the editor shows the newest open note until you have sent two mor
 
 ## When a note reaches the agent
 
-The observer runs on the session's model, after every 6 agent turns, or when the agent hands back
-with at least 3 turns unread. It runs one look at a time, and never starts an agent turn on its
-own; only your Send does. It is not sent `!!` commands or their output, but **v4.3.4 still sends
-them**. With that version, run `/hud observer off` before using `!!` for something private, and
-leave it off until you install a release with the fix. If you turn it back on sooner and resume
-the old session, the observer can still send that output. Even with the fix, a note v4.3.4
-already saved can repeat that text in later requests. In
-`forward` mode a note goes to the agent unless the observer judged the agent already knows it:
+The observer runs on the session's model, at first after every 6 agent turns, or when the agent
+hands back with at least 3 turns unread. It runs one look at a time, and never starts an agent
+turn on its own; only your Send does.
 
-- **Agent busy:** the note is queued for the run's next model call. Pressing Esc before that call
-  can drop it. This also applies to a note you send from the menu. The HUD still records it as
+Since v4.3.5, the observer is not sent `!!` commands or their output (tested with scripted replies
+on Pi 1.6.1 and 1.7.0, not in live Pi). **v4.3.0 to v4.3.4 can send them.** The leak was reproduced
+on v4.3.4; v4.3.0 to v4.3.3 were checked only by reading the code. With any of those versions, run
+`/hud observer off` before using `!!` for something private, and leave it off until you install
+v4.3.5 or later. If you turn it back on sooner and resume the old session, the observer can still
+send that output. Installing v4.3.5 does not undo anything already sent, and a note that one of those
+versions saved can still repeat that text in later requests.
+
+In `forward` mode a note goes to the agent unless the observer judged the agent already knows it:
+
+- **Agent busy:** the note is queued for the run's next model call. Pressing Esc or Pi's "restore
+  queued messages" key before that call can drop it. This also applies to a note you send from the menu. The HUD still records it as
   sent and offers no second send. A note that
   arrives while the run's last model call is still open makes Pi run one more model call to read
   it, so that run costs one extra request (`consent.test.ts`, step 7).
