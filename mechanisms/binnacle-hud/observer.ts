@@ -54,7 +54,7 @@ export type Msg =
   | { role: "assistant"; content: unknown }
   | { role: "toolResult"; toolName?: string; content: unknown; isError?: boolean }
   | { role: "custom"; customType?: string; content: unknown }
-  | { role: "bashExecution"; command?: string; output?: string; exitCode?: number }
+  | { role: "bashExecution"; command?: string; output?: string; exitCode?: number; excludeFromContext?: boolean }
   | { role: string; [k: string]: unknown };
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
@@ -92,7 +92,8 @@ export function serialize(messages: readonly Msg[], ownType: string): string {
       const r = m as { toolName?: string; content: unknown; isError?: boolean };
       out.push(`[Tool result${r.isError ? ", error" : ""}${r.toolName ? ` from ${r.toolName}` : ""}]: ${squeeze(textOf(r.content).trim(), 800)}`);
     } else if (m.role === "bashExecution") {
-      const b = m as { command?: string; output?: string; exitCode?: number };
+      const b = m as { command?: string; output?: string; exitCode?: number; excludeFromContext?: boolean };
+      if (b.excludeFromContext) continue; // Pi keeps a !! command from the model, and the observer is one
       out.push(`[Person ran]: ${b.command ?? ""} (exit ${b.exitCode ?? "?"})\n${squeeze(b.output ?? "", 800)}`);
     } else if (m.role === "custom") {
       const c = m as { customType?: string; content: unknown };

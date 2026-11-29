@@ -37,6 +37,12 @@ describe("transcript", () => {
     expect(text).not.toContain("our own note");
     expect(text.length).toBeLessThan(1500);
   });
+  test("a command Pi keeps from the model (!!) is left out; a normal one (!) stays", () => {
+    const ran = (word: string, excludeFromContext?: boolean) => ({ role: "bashExecution", command: `cmd-${word}`, output: `out-${word}`, exitCode: 0, excludeFromContext });
+    expect(serialize([ran("hidden", true)], "binnacle-hud")).toBe("");
+    const shown = serialize([ran("hidden", true), ran("plain"), ran("false", false)], "binnacle-hud");
+    expect(shown).toBe("[Person ran]: cmd-plain (exit 0)\nout-plain\n\n[Person ran]: cmd-false (exit 0)\nout-false");
+  });
   test("newest keeps the end and starts at a paragraph", () => {
     const t = `${"a".repeat(100)}\n\nkeep this\n\nand this`;
     expect(newest(t, 25)).toBe("[earlier turns cut]\n\nkeep this\n\nand this");
