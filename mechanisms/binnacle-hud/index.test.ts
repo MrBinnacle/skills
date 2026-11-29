@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { mock, afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -640,6 +640,8 @@ describe("withdrawal feedback", () => {
 
   test("/hud completes withdraw", () => {
     expect(harness().completions.get("hud")!("w")).toEqual([{ value: "withdraw", label: "withdraw" }]);
+    // A fully typed word offers nothing, so one Enter runs the command.
+    for (const typed of ["send", "withdraw", "observer off"]) expect(harness().completions.get("hud")!(typed)).toEqual([]);
   });
 });
 
@@ -703,4 +705,91 @@ describe("Review Log", () => {
     expect(drafts(h).at(-1).data.lines).toHaveLength(20);
     expect(h.notes.at(-1)).toBe("Memory filled while you were editing. Nothing added.");
   });
+});
+
+// Before the tests below stub the kit: it is not installed here, so its import fails.
+test("without Pi's text kit, a Send that may not fit is refused, and a tab counts as the three columns Pi draws", async () => {
+  const size = { rows: process.stdout.rows, columns: process.stdout.columns };
+  try {
+    const h = harness([], { picks: ["Add a Memory line", `a${"\t".repeat(37)}b`] });
+    let asked = 0;
+    await h.run("hud", ""); // the menu keeps tabs; /hud add does not
+    Object.assign(h.ctx, { mode: "tui" });
+    Object.assign(h.ctx.ui, { confirm: async () => (asked++, false) });
+    // The question takes 2 + 1 + 3 rows when each tab counts as three characters, and 2 + 1 + 2 when it counts as one.
+    Object.assign(process.stdout, { rows: 21, columns: 80 });
+    await h.run("hud", "send");
+    expect(asked).toBe(0);
+    Object.assign(process.stdout, { rows: 24, columns: 80 });
+    await h.run("hud", "send");
+    expect(asked).toBe(1);
+  } finally {
+    Object.assign(process.stdout, size);
+  }
+});
+
+const tui = () => ({ wrapTextWithAnsi: (t: string, w: number) => t.split("\n").flatMap((l) => l.match(new RegExp(`.{1,${w}}`, "g")) ?? [""]) });
+
+test("the panel stays hidden while a HUD dialog is open, and is shown after it", async () => {
+  mock.module("@earendil-works/pi-tui", tui);
+  const h = harness();
+  let overlay: any;
+  const during: Array<[string, boolean]> = [];
+  const seen = <T>(dialog: string, answer?: T) => async () => (during.push([dialog, overlay.visible()]), answer);
+  Object.assign(h.ctx, { mode: "tui" });
+  Object.assign(h.ctx.ui, {
+    custom: (_: unknown, o: any) => ((overlay = o.overlayOptions()), new Promise(() => {})),
+    select: seen("select"), confirm: seen("confirm", true), input: seen("input"),
+  });
+  await h.run("hud", "add a line to read before approving");
+  await h.run("hud", "");
+  await h.run("hud", "send");
+  await h.run("hud", "withdraw");
+  await h.run("log", "");
+  expect(during).toEqual([["select", false], ["confirm", false], ["confirm", false], ["input", false]]);
+  expect(overlay.visible()).toBe(true);
+
+  // A dialog left open when the branch changes does not keep the panel hidden.
+  Object.assign(h.ctx.ui, { confirm: () => new Promise(() => {}) });
+  void h.run("hud", "send");
+  await Bun.sleep(0);
+  expect(overlay.visible()).toBe(false);
+  await h.emit("session_tree");
+  expect(overlay.visible()).toBe(true);
+});
+
+test("a window too short to show every line cannot approve Memory, and never blocks a withdrawal", async () => {
+  mock.module("@earendil-works/pi-tui", tui);
+  const size = { rows: process.stdout.rows, columns: process.stdout.columns };
+  const window = (rows: number, columns: number) => Object.assign(process.stdout, { rows, columns });
+  try {
+    const h = harness();
+    const asked: string[] = [];
+    Object.assign(h.ctx, { mode: "tui" });
+    Object.assign(h.ctx.ui, { custom: () => new Promise(() => {}), confirm: async (_: string, q: string) => (asked.push(q), true) });
+    const approvals = () => h.entries.filter((e) => e.data?.k === "approve").map((e) => e.data.lines.length);
+    // Twenty lines that each wrap to two rows at 80 columns need 42 rows for the question.
+    for (let i = 0; i < 20; i++) await h.run("hud", `add ${i} ${"word ".repeat(18)}`);
+
+    window(24, 80);
+    await h.run("hud", "send");
+    expect(asked).toEqual([]);
+    expect(approvals()).toEqual([]);
+    expect(h.notes.at(-1)).toContain("Not sent.");
+    window(57, 80); // one row short
+    await h.run("hud", "send");
+    expect(approvals()).toEqual([]);
+
+    window(58, 80);
+    await h.run("hud", "send");
+    expect(asked[0]).toContain("- 19 word");
+    expect(approvals()).toEqual([20]);
+
+    window(24, 80);
+    await h.run("hud", "withdraw");
+    expect(asked[1]).toContain("(20 lines)");
+    expect(approvals()).toEqual([20, 0]);
+  } finally {
+    Object.assign(process.stdout, size);
+  }
 });

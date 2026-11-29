@@ -55,6 +55,7 @@ export default function (pi: ExtensionAPI) {
   let branchEpoch = 0;
   let menuEpoch: number | undefined;
   let confirming: symbol | undefined;
+  const dialogs = new Set<symbol>();
   let prompts: number[] = []; // when the person sent each prompt this session
 
   const refold = () => {
@@ -99,6 +100,19 @@ export default function (pi: ExtensionAPI) {
     return kit;
   }
 
+  // The panel is drawn over Pi's dialogs, so it hides while one of the HUD's is open: nobody
+  // should approve Memory they cannot read. Pi's ui_prompt events cannot say when, because the
+  // open panel counts as a prompt itself.
+  async function dialog<T>(ask: () => Promise<T>): Promise<T> {
+    const id = Symbol();
+    dialogs.add(id);
+    try {
+      return await ask();
+    } finally {
+      dialogs.delete(id);
+    }
+  }
+
   // The panel only displays; it never takes the keys, so the prompt stays the one place to type.
   async function show(c: ExtensionContext) {
     if (panel || c.mode !== "tui") return;
@@ -115,9 +129,10 @@ export default function (pi: ExtensionAPI) {
         overlay: true,
         overlayOptions: () => {
           const cols = process.stdout.columns ?? 120;
+          const visible = () => !dialogs.size;
           return cols >= 110
-            ? { anchor: "top-right", width: "36%", minWidth: 40, maxHeight: "85%", margin: { top: 1, right: 1 }, nonCapturing: true }
-            : { anchor: "top-center", width: "94%", maxHeight: "70%", margin: { top: 1 }, nonCapturing: true };
+            ? { visible, anchor: "top-right", width: "36%", minWidth: 40, maxHeight: "85%", margin: { top: 1, right: 1 }, nonCapturing: true }
+            : { visible, anchor: "top-center", width: "94%", maxHeight: "70%", margin: { top: 1 }, nonCapturing: true };
         },
       },
     ).finally(() => (panel = undefined));
@@ -133,7 +148,7 @@ export default function (pi: ExtensionAPI) {
     if (!c.hasUI || menuEpoch === branchEpoch) return;
     const epoch = (menuEpoch = branchEpoch);
     try {
-      await chooseAction(c, epoch);
+      await dialog(() => chooseAction(c, epoch));
     } finally {
       if (menuEpoch === epoch) menuEpoch = undefined;
     }
@@ -232,8 +247,23 @@ export default function (pi: ExtensionAPI) {
 
   async function logPrompt(c: ExtensionContext) {
     const epoch = branchEpoch;
-    const text = await c.ui.input("Keep a thought in the Log", "never reaches the model");
+    const text = await dialog(() => c.ui.input("Keep a thought in the Log", "never reaches the model"));
     if (epoch === branchEpoch && text && keep(text)) c.ui.notify("Kept in the Log.", "info");
+  }
+
+  // Pi's dialog does not scroll, and Enter chooses Yes even when Yes is off the screen.
+  // shortcut: checked once, as the dialog opens, and rows another extension draws are not counted;
+  // a dialog that scrolls would fix both.
+  async function fits(c: ExtensionContext, question: string) {
+    if (c.mode !== "tui") return true;
+    const { rows = 24, columns = 80 } = process.stdout;
+    const width = Math.max(1, columns - 2);
+    const text = question.replace(/\t/g, "   "); // as Pi draws a tab
+    const k = await loadKit();
+    // Without the kit, count every character as two columns wide, so the estimate errs towards not asking.
+    const tall = k ? k.wrapTextWithAnsi(text, width).length : text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil((2 * l.length) / width)), 0);
+    // 16 rows: the dialog's title, choices, key help, blanks and borders, then the strip and Pi's footer.
+    return tall + 16 <= rows;
   }
 
   async function sendMemory(c: ExtensionContext, withdraw = false) {
@@ -243,10 +273,16 @@ export default function (pi: ExtensionAPI) {
     const lines = withdraw ? [] : [...state.draft];
     const ticket = (confirming = Symbol());
     try {
-      const question = lines.length
+      let question = lines.length
         ? `Give these lines to the agent’s instructions?\n\n${lines.map(l => `- ${l}`).join("\n")}`
         : `Remove approved Memory from future prompts? Your draft stays.\n\n${state.approved?.lines.join("\n") ?? ""}`;
-      if (!(await c.ui.confirm(lines.length ? "Send Memory" : "Withdraw Memory", question)) || confirming !== ticket) return;
+      if (!(await fits(c, question))) {
+        if (lines.length) return c.ui.notify("Not sent. This window is too short to show every line. Make it taller, or shorten the draft.", "warning");
+        const n = state.approved?.lines.length;
+        question = `Remove approved Memory (${n} ${n === 1 ? "line" : "lines"}) from future prompts? Your draft stays.`;
+      }
+      if (confirming !== ticket) return;
+      if (!(await dialog(() => c.ui.confirm(lines.length ? "Send Memory" : "Withdraw Memory", question))) || confirming !== ticket) return;
       const at = Math.max(Date.now(), (state.approved?.at ?? 0) + 1, (state.delivered?.at ?? 0) + 1);
       add({ k: "approve", lines, at });
       c.ui.notify(lines.length ? "Sent. Waiting for a request carrying these lines." : "Withdrawal saved. Waiting for a request without the lines.", "info");
@@ -378,6 +414,7 @@ export default function (pi: ExtensionAPI) {
   function leaveBranch() {
     branchEpoch++;
     confirming = undefined;
+    dialogs.clear();
     cancelReview();
     watch = new Watch();
   }
@@ -473,7 +510,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.registerCommand("hud", {
     description: "Binnacle panel: /hud, /hud add <Memory line>, /hud send, /hud withdraw, /hud observer off|panel|forward, /hud close",
-    getArgumentCompletions: (p) => ["add ", "send", "withdraw", "close", "observer off", "observer panel", "observer forward"].filter((x) => x.startsWith(p)).map((x) => ({ value: x, label: x.trim() })),
+    getArgumentCompletions: (p) => ["add ", "send", "withdraw", "close", "observer off", "observer panel", "observer forward"].filter((x) => x.startsWith(p) && x !== p).map((x) => ({ value: x, label: x.trim() })),
     handler: async (args, c) => {
       ctx = c;
       const [word = "", ...rest] = args.trim().split(/\s+/);

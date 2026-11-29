@@ -60,6 +60,18 @@ the next run. These limits remain:
 - A copied session (`/clone` or `/fork`) has only the decisions on the path it copies. If that path
   leaves out a later withdrawal or replacement, the old lines can come back without asking.
 
+In v4.3.5 the panel can cover the HUD's own dialogs. At 80 columns by 24 rows it covered the
+question in the Send dialog, and it can cover the lines you are about to approve. Run `/hud close`
+before `/hud send`. In v4.3.5, each needs a second Enter, because the first accepts the completion.
+After v4.3.5 the panel hides while a HUD dialog is open, and one Enter is enough.
+
+Pi's dialog does not scroll, and Enter still chooses Yes when Yes is off the screen. In v4.3.5, a long
+Memory list can be approved without all of it being shown, so use a window tall enough to show every
+line and both choices. After v4.3.5, Send does not ask when the window is too short to show every
+line. It says so, and the draft stays. Withdraw still asks, and gives the number of approved lines
+instead of listing them. The window is checked once, as the dialog opens, and rows that another extension adds are not
+counted. If you cannot see every line and both choices, press Esc.
+
 The panel only displays. It never takes the keyboard, so the prompt is the one place you type,
 and every line wraps inside the panel. Pick a heads-up in the menu to read it: the line, why it
 matters, the call it needs from you, the details and the quoted evidence. Then:
@@ -227,7 +239,9 @@ record is refused. Transcripts hold private work: keep `<out>` outside every rep
 
 ## Not checked
 
-The overlay and the menu were not driven in a live terminal; `panel.test.ts` renders the panel
-with a stand-in kit and `index.test.ts` answers the menu with scripted picks. The recheck prompt
+The overlay and the menu were driven in a live terminal only on Windows with Pi 1.7.0, inside a
+terminal multiplexer, with scripted model replies and made-up text. No real model was used. That run
+does not show that the notes are useful. `panel.test.ts` renders the panel with a stand-in kit and
+`index.test.ts` answers the menu with scripted picks. The recheck prompt
 was not measured on recorded sessions; one county note is its only evidence.
 `bun test mechanisms` passed on Linux in a Debian container (`oven/bun:1`, bun 1.4.5, 2026-11-27): 350 pass, 0 fail; the consent test skips there because Pi's dist is not installed. Nothing ran on macOS.
