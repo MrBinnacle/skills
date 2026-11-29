@@ -36,9 +36,11 @@ Your coding agent is working, and you have a thought. It does not need to become
   <img alt="Three paths, side by side. Log: your thought goes into the Log, starts no turn, and is not sent by HUD. Memory: draft lines reach the agent's system instructions only after you confirm them. Heads-ups or Observer: a note comes from the session to the HUD, and each host's rule decides whether it goes back." src="site/hud-lanes-light.svg">
 </picture></a></p>
 
-A solid arrow always happens. A dashed arrow depends on a rule. The double box is a confirmation you answer. The horizontal line is where the agent's context begins. These are diagrams, not screenshots.
+A solid arrow is a step that can happen. A dashed arrow depends on a rule. The double box is a confirmation you answer. The horizontal line is where the agent's context begins. These are diagrams, not screenshots.
 
-A note can reach the agent without you pressing anything. Whether it does depends on the host. In Claude Code, whether a Log thought stays out of a later model request has not been verified.
+In Claude Code, the mod gives heads-ups to Claude automatically and has no setting to stop that. If you would rather read each note before Claude does, do not install this version. In Pi, notes stay with you unless you send one or turn on `forward` mode. Pi's observer is on by default and makes extra calls to your session's model, which can use your provider's quota or credit. `/hud observer off` stops new reviews.
+
+The Log and Memory belong to one session. In Claude Code, whether a Log thought stays out of a later model request has not been verified.
 
 ## See a guard fire
 
@@ -63,6 +65,8 @@ The pictures are one run of that command, drawn by [`render-demo.mjs`](mechanism
 
 ### Claude Code
 
+These commands install the engineering cards. For Binnacle HUD alone, use [its install steps](mods/binnacle-hud/README.md#install-the-mod).
+
 Run these one at a time. Claude Code reads a paste of both as one malformed URL.
 
 ```text
@@ -73,7 +77,7 @@ Run these one at a time. Claude Code reads a paste of both as one malformed URL.
 /plugin install mrbinnacle-engineering
 ```
 
-Install `mrbinnacle-orchestration`, `mrbinnacle-meta`, `binnacle-hud` and `tips-anywhere` the same way if you want them. They appear after `/reload-plugins`.
+Install `mrbinnacle-orchestration`, `mrbinnacle-meta`, `binnacle-hud` and `tips-anywhere` the same way if you want them. They appear after `/reload-plugins`. If you install both `binnacle-hud` and `tips-anywhere`, do not choose **Hand to Claude** on the phone: it sends the note a second time.
 
 `claude plugin details mrbinnacle-engineering` shows what a plugin adds to each session. `claude plugin uninstall mrbinnacle-engineering` removes it.
 

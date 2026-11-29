@@ -131,7 +131,7 @@
           </svg>
         </figure>
       </div>
-      <p class="key">Boxes are places a thought, a line or a note can be. A solid arrow always happens. A dashed arrow depends on a rule. The double box is a confirmation you answer. The horizontal line is where the agent’s context begins. These are diagrams, not screenshots.</p>
+      <p class="key">Boxes are places a thought, a line or a note can be. A solid arrow is a step that can happen. A dashed arrow depends on a rule. The double box is a confirmation you answer. The horizontal line is where the agent’s context begins. These are diagrams, not screenshots.</p>
     </section>
 
     <section class="paths" aria-labelledby="paths-h">
@@ -142,10 +142,12 @@
         <h3>Log</h3>
         <p class="rule-line">Keeping a thought starts no agent turn.</p>
         <dl>
+          <dt>Both</dt>
+          <dd>The Log belongs to one session and keeps the newest 100 thoughts. It is not a place for notes you need in a later session.</dd>
           <dt>Claude Code</dt>
           <dd>Type in the HUD’s field and press Enter. From the Claude app on your phone, send <code>/log</code> alone and type the thought in the dialog under Other; text typed after <code>/log</code> goes into the conversation. The mod keeps the thought in session state and does not send it to Claude. Whether a thought stays out of a later model request has not been verified. Other plugins in the session can read the Log.</dd>
           <dt>Pi</dt>
-          <dd><code>/log &lt;text&gt;</code> or the HUD menu. A test that runs Pi’s real agent loop with scripted model replies captures every request and checks that no Log thought reaches one.</dd>
+          <dd><code>/log &lt;text&gt;</code> or the HUD menu. A test that runs Pi’s real agent loop with scripted model replies captures every request and checks that no Log thought reaches one. Pi saves the Log in the session file, unless you start Pi with <code>--no-session</code>. Forget removes a thought from the Log, but its earlier record stays in that file.</dd>
         </dl>
       </div>
 
@@ -156,7 +158,7 @@
           <dt>Both</dt>
           <dd>Edits you make while the question is open stay in the draft and do not change this Send. Memory lasts for the session; a new session starts empty.</dd>
           <dt>Claude Code</dt>
-          <dd>After Send the panel says “Sent at HH:MM. Not yet in Claude’s instructions.” It says “In Claude’s instructions since HH:MM.” only after its hook has added exactly those lines to Claude Code’s memory section. Another plugin could still change that section, and the hook cannot tell whether the prompt was built for a subagent. A Send makes Claude Code rewrite its prompt cache once, with extra cost and latency on the next request; earlier thinking blocks are lost according to the released README. That the lines survive a real compaction follows from where they sit; it has not been observed.</dd>
+          <dd>After Send the panel says “Sent at HH:MM. Not yet in Claude’s instructions.” It says “In Claude’s instructions since HH:MM.” when its hook supplies exactly those lines to Claude Code’s memory section. Another plugin could still change that section, and the hook cannot tell whether the prompt was built for a subagent. A Send makes Claude Code rewrite its prompt cache once, with extra cost and latency on the next request; the README reports that earlier thinking blocks are lost, which was not measured here. This version cannot withdraw Memory. Clearing the draft does not remove what you sent, but sending new lines replaces it. That the lines survive a real compaction follows from where they sit; it has not been observed.</dd>
           <dt>Pi</dt>
           <dd>The line above the editor says “Memory sent”, then “Memory in instructions” once a request’s system section equals the approved text. The end-to-end test checks that sent Memory reaches the agent after <code>/compact</code>. Sending an empty Memory withdraws it.</dd>
         </dl>
@@ -167,9 +169,9 @@
         <p class="rule-line">A note can reach the agent without you pressing anything. Whether it does depends on the host.</p>
         <dl>
           <dt>Claude Code</dt>
-          <dd>The mod takes the heads-ups that Claude Code’s built-in side agent offers and gives each one to Claude with no key press. At most one note starts a turn for each message you send; later notes go with your next message. The mod tells Claude to weigh each note and act on it if it holds; nothing asks you first. A note can repeat text that reached the session from files, tool output or web pages, and how far the mod’s framing lowers the chance that Claude follows a planted instruction has not been measured. This mod’s route has not yet run in a live session.</dd>
+          <dd>The mod takes the heads-ups that Claude Code’s built-in side agent offers and gives each one to Claude with no key press. At most one note starts a turn for each message you send; later notes go with your next message. The mod tells Claude to weigh each note and act on it if it holds; nothing asks you first, and the mod has no setting to stop this. If you would rather read each note before Claude does, do not install this version. A note can repeat text that reached the session from files, tool output or web pages, and how far the mod’s framing lowers the chance that Claude follows a planted instruction has not been measured. This mod’s route has not yet run in a live session.</dd>
           <dt>Pi</dt>
-          <dd id="pi-observer">A second model call reads the new turns after every 6 agent turns, or when the agent hands back with at least 3 unread, and raises a note only when it can quote the record. Until you change it, the observer runs in <code>panel</code> mode: the note stays with you, and the observer never starts a run on its own in this release. Your Send from the menu can. In <code>forward</code> mode a note also goes to a busy agent before its next model call, or to an idle one with your next message, unless the observer judged the agent already knows it.</dd>
+          <dd id="pi-observer">A second model call reads the new turns after every 6 agent turns, or when the agent hands back with at least 3 unread, and raises a note only when it can quote the record. Until you change it, the observer runs in <code>panel</code> mode: the note stays with you, and the observer never starts a run on its own in this release. Your Send from the menu can. In <code>forward</code> mode a note also goes to a busy agent before its next model call, or to an idle one with your next message, unless the observer judged the agent already knows it. The observer is on by default. Its calls use your session’s model and can use your provider’s quota or credit; their cost has not been measured. <code>/hud observer off</code> stops new reviews, and the setting is saved for every session. Another Pi that is already open follows it when its next session starts.</dd>
         </dl>
       </div>
     </section>
@@ -178,9 +180,9 @@
       <h2 id="checked-h">What was checked</h2>
       <p>This page has no screenshots yet. The figures are diagrams drawn from the code, not captures of a session. The Pi README reports a retrospective evaluation of an earlier observer prompt: 4 of 20 notes were judged worth receiving, and none were judged untrue. The same model judged the recorded sessions in hindsight. These are not delivered-note results or a measured recall rate; the shipped prompt's usefulness remains to be established.</p>
       <ul>
-        <li><strong>Pi.</strong> The consent rules run end to end against Pi’s real agent loop, session store and extension loader, with only the model’s replies scripted. With the unit tests beside it, the suite fails on each of eleven faults planted in the code (Pi 1.6.1, 2026-11-26).</li>
-        <li><strong>Claude Code.</strong> On 2.1.319, a thought kept from the phone left the session at 0 turns, and a conversation export held the <code>/log</code> command and its reply but not the thought. The Memory mechanism reached the model on the next turn in a headless probe on 2.1.325.</li>
-        <li><strong>Not checked.</strong> The Claude Code heads-up route in a live session, Claude Code Memory after a real compaction, and the Pi overlay in a live terminal. Each README lists the rest.</li>
+        <li><strong>Pi.</strong> The consent rules run end to end against Pi’s real agent loop, session store and extension loader, with only the model’s replies scripted. With the unit tests beside it, the suite fails on each of eleven faults planted in the code (Pi 1.6.1, 2026-11-26). The observer code changed after that run, and the run has not been repeated on this release.</li>
+        <li><strong>Claude Code.</strong> On 2.1.319, a thought kept from the phone left the session at 0 turns, and a conversation export held the <code>/log</code> command and its reply but not the thought. The Memory mechanism reached the model on the next turn in a headless probe on 2.1.325, which used a separate test mod.</li>
+        <li><strong>Not checked.</strong> The Claude Code heads-up route in a live session, Claude Code Memory in a live interactive session or after a real compaction, whether hiding heads-up rows makes Claude Code offer fewer later ones, and the Pi overlay in a live terminal. Each README lists the rest.</li>
       </ul>
       <p><a href="https://github.com/MrBinnacle/skills/blob/main/mods/binnacle-hud/README.md">Claude Code README</a> · <a href="https://github.com/MrBinnacle/skills/blob/main/mechanisms/binnacle-hud/README.md">Pi README</a></p>
     </section>
@@ -307,10 +309,11 @@
         </div>
         <p>On an older Claude Code, run <code>/plugin marketplace add https://github.com/<wbr>MrBinnacle/skills.git</code>, then <code>/plugin install binnacle-hud</code>, one at a time. If the marketplace is already added, run <code>claude plugin marketplace update mrbinnacle-skills</code> in a shell first. Then run <code>/reload-plugins</code> or start a new session.</p>
         <p>First use: turn on <code>/tui fullscreen</code> in a window at least 110 columns wide and run <code>/hud</code>. Type a thought and press Enter: it is in the Log, and no turn starts. Type a line, press Tab, then <kbd>a</kbd> to add it to Memory, and <kbd>s</kbd> to send it. Claude Code shows the lines and asks before they go; choose Send.</p>
+        <p>If the window has no room for the side panel, <code>/hud narrow strip</code> shows the HUD above the prompt. To remove the mod, run <code>claude plugin uninstall binnacle-hud</code> in a shell.</p>
       </div>
       <div class="route">
         <h2>Install in Pi</h2>
-        <p>The HUD installs with the rest of the package. Use <a href="https://github.com/MrBinnacle/skills#pi">the install command in the README</a>.</p>
+        <p>The HUD installs with the rest of the package: the cards and the <code>verify-gate</code>, <code>eol-guard</code>, <code>reviewer</code> and <code>session-packet</code> extensions. <code>verify-gate</code> can send a run back to run a check. The README has <a href="https://github.com/MrBinnacle/skills#pi">the commands to install and remove the package</a>.</p>
         <p>First use: press <kbd>alt+h</kbd> or run <code>/hud</code>. <code>/log &lt;text&gt;</code> keeps a thought. <code>/hud add &lt;line&gt;</code> adds a Memory line, and <code>/hud send</code> sends Memory after you confirm the lines.</p>
       </div>
     </section>
