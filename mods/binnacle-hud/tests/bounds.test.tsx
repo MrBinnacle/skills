@@ -208,21 +208,21 @@ test('Memory below the cap still offers both add keys', async ($, on) => {
   expect(idle).not.toContain('keeps at most')
 })
 
-test('a docked Log thought and Memory line stop at three lines; the strip truncates to one', { options: { narrow: 'strip' } }, async ($, on) => {
+test('a docked Log thought, Memory line and approved line stop at three lines; the strip truncates to one', { options: { narrow: 'strip' } }, async ($, on) => {
   const at = '2026-11-17T09:00:00.000Z'
-  const store: Store = { log: [{ text: 'logword '.repeat(400), at, from: 'terminal' }], memory: [{ id: 'm', text: 'memword '.repeat(400) }], typed: '', view: { ring: 0, expand: 2, failed: '' } }
+  const store: Store = { log: [{ text: 'logword '.repeat(400), at, from: 'terminal' }], memory: [{ id: 'm', text: 'memword '.repeat(400) }], approved: { lines: ['okword '.repeat(400)], at: NOW }, typed: '', view: { ring: 0, expand: 2, failed: '' } }
   await start($, on, store, { version: '2.1.326' })
-  const rows = { 1: /memword memword/, 2: /logword logword/ }
+  const rows = [[1, /memword memword/], [1, /okword okword/], [2, /logword logword/]] as const
   const dock = await $.ui.mount(pane())
-  for (const text of Object.values(rows)) {
+  for (const [, text] of rows) {
     const row = await dock.find({ type: 'Text', text })
     expect(row).toBeDefined()
     expect(row?.props.maxLines).toBe(3)
   }
   await dock.unmount()
   // The strip shows one section at a time: expand 1 is Memory, 2 is the Log.
-  for (const [expand, text] of Object.entries(rows)) {
-    store.view = { ring: 0, expand: Number(expand), failed: '' }
+  for (const [expand, text] of rows) {
+    store.view = { ring: 0, expand, failed: '' }
     const strip = await $.ui.mount({ ...pane('inline'), props: { ...pane('inline').props, bodyColumns: 90 } })
     const row = await strip.find({ type: 'Text', text })
     expect(row).toBeDefined()

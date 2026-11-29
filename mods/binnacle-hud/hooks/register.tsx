@@ -148,7 +148,7 @@ export const statusOf = (lines: readonly string[], snap: Approved | null, seen: 
   const arrived = seen?.at === snap.at
   if (!snap.lines.length) return {
     text: arrived ? "Withdrawn from Claude's instructions." : "Withdrawal saved. Waiting for the next instructions.",
-    tone: null, send: lines.length > 0,
+    tone: null, send: true,
   }
   if (!same(lines, snap.lines)) return arrived
     ? { text: `Changed since Send. Claude has the ${hhmm(snap.at)} version.`, tone: 'claude', send: true }
@@ -377,7 +377,7 @@ export const register: Register = (on, options) => {
     const room = lines.length < MEMORY_MAX
     const offered = (await read($, notes)).list
     const status = said.text
-    // A refusal is news only beside the lines it refused, and while they differ from the last Send.
+    // A refusal is news only beside the lines it was about: the draft for a Send until a Send carries it, the approved lines for a withdrawal.
     const besideRefused = !!st.refusedLines && same(st.refusedWithdraw ? snap?.lines ?? [] : lines, st.refusedLines)
     const sentThem = !said.send && !st.refusedWithdraw
     const refused = besideRefused && !sentThem && st.failed ? refusedText(st.refusedWithdraw, st.failed) : ''
@@ -416,7 +416,15 @@ export const register: Register = (on, options) => {
         {header('Memory', lines.length ? counted(lines.length) : 'empty')}
         {!(refused && !snap) && <Text wrap="wrap" color={said.tone ? TONE[said.tone] : undefined} dimColor={!said.tone}>{status}</Text>}
         {refused && <Text wrap="wrap" color={TONE.warning}>{refused}</Text>}
-        {!!snap?.lines.length && !same(lines, snap.lines) && quiet(`Approved snapshot:\n${snap.lines.join('\n')}\nWorking draft:`)}
+        {!!snap?.lines.length && !same(lines, snap.lines) && (
+          <Box flexDirection="column">
+            {quiet('Approved snapshot:')}
+            {snap.lines.map((line, i) => (
+              <Text key={`approved-${i}`} dimColor wrap={inline ? 'truncate-end' : 'wrap'} maxLines={inline ? undefined : rowLines}>{line}</Text>
+            ))}
+            {quiet('Working draft:')}
+          </Box>
+        )}
         {rows.map((r, i) => (
           <Text key={`mem-${r.id}`} wrap={inline ? 'truncate-end' : 'wrap'} maxLines={inline ? undefined : rowLines}><Text dimColor>{i + 1} </Text>{r.text}</Text>
         ))}

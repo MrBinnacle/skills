@@ -50,12 +50,12 @@ export class Panel {
     const status = statusOf(s);
     head("Memory", s.draft.length ? `${s.draft.length} of ${MEMORY_MAX} lines` : "");
     put(status.tone ? t.fg(status.tone, status.text) : t.fg("dim", status.text));
+    s.draft.forEach((text, n) => put(`${t.fg("dim", `${n + 1}`)} ${text}`, "  "));
+    // Last, because Pi cuts a tall overlay from the bottom (1.7.0) and the draft must stay in view.
     if (s.approved?.lines.length && !same(s.approved.lines, s.draft)) {
       put("Approved snapshot");
       s.approved.lines.forEach(line => put(line, "  "));
-      put("Working draft");
     }
-    s.draft.forEach((text, n) => put(`${t.fg("dim", `${n + 1}`)} ${text}`, "  "));
 
     return out.map((l) => kit.truncateToWidth(` ${l}`, width, "…", true));
   }
