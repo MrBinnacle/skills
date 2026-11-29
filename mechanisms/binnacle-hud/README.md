@@ -17,7 +17,8 @@ model receives. It checks that the Log and an unsent Memory draft never reach an
 Memory reaches the agent, also after `/compact`, and never the observer; and that a note reaches
 the agent only under the rule below, and not after you leave `forward`. With the unit tests beside
 it, it goes red on each of eleven faults planted in `index.ts` and `observer.ts` (checked
-2026-11-26, Pi 1.6.1). One of them found that a text search for the Memory line would pass
+2026-11-26, Pi 1.6.1). The observer code changed after that run, and the run has not been
+repeated on this release. One of the faults found that a text search for the Memory line would pass
 after `/compact` even with Memory removed. Pi keeps the old system message and adds a patch that
 sets the section to null, so the test folds those patches the way a provider reads them.
 
@@ -32,6 +33,12 @@ sets the section to null, so the test folds those patches the way a provider rea
 | `/hud add <line>`, `/hud send` | Adds a Memory line; sends Memory after you confirm the lines. Sending an empty Memory withdraws it. The last Send on the session's current branch applies when a run starts. A message steered or queued into a run already under way can still carry the old lines. Going back with `/tree`, or copying an earlier path, can bring back replaced or withdrawn lines, or leave out later ones, without asking. |
 | `/hud observer off\|panel\|forward` | Sets the observer for every session. `off` makes no call. `panel`, the default, keeps notes with you. `forward` also gives a note to the agent. Stored in `binnacle-hud.json` in Pi's agent directory; another running Pi reads it when its next session starts. Leaving `forward` keeps any note still waiting for your next message with you. |
 | `/hud close` | Closes the panel. |
+
+**Withdrawing Memory has limits.** On models that accept system messages mid-conversation, replaced
+or withdrawn lines can stay in later requests, even after the HUD says Memory is withdrawn. If you
+run `/compact` before your next message, the old lines can stay after it too. If the same session is
+open in two Pi windows, a Send or withdrawal in one does not change the other, and reopening the
+session can bring back the old lines.
 
 The panel only displays. It never takes the keyboard, so the prompt is the one place you type,
 and every line wraps inside the panel. Pick a heads-up in the menu to read it: the line, why it
@@ -54,11 +61,17 @@ turn on its own; only your Send does.
 
 Since v4.3.5, the observer is not sent `!!` commands or their output (tested with scripted replies
 on Pi 1.6.1 and 1.7.0, not in live Pi). **v4.3.0 to v4.3.4 can send them.** The leak was reproduced
-on v4.3.4; v4.3.0 to v4.3.3 were checked only by reading the code. With any of those versions, run
-`/hud observer off` before using `!!` for something private, and leave it off until you install
-v4.3.5 or later. If you turn it back on sooner and resume the old session, the observer can still
-send that output. Installing v4.3.5 does not undo anything already sent, and a note that one of those
-versions saved can still repeat that text in later requests.
+with scripted replies on v4.3.3 and v4.3.4; in v4.3.0 to v4.3.2 it was found only by reading the
+code.
+
+**Update the HUD first.** Before you use `!!` for something private, install v4.3.5 or later, then
+quit and reopen every Pi window. If you cannot update yet, run `/hud observer off`, then quit and
+reopen every Pi window, and leave the observer off until you update. On v4.3.3, turning it off does
+not cancel a review that is already open, and that review can still send later `!!` output. The
+restart step comes from reading the code and has not been run. If you turn the observer back on
+before you update and resume the old session, the observer can still send that output. Installing
+v4.3.5 does not undo anything already sent, and a note that one of those versions saved can still
+repeat that text in later requests.
 
 In `forward` mode a note goes to the agent unless the observer judged the agent already knows it:
 

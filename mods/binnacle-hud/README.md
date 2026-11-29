@@ -46,6 +46,8 @@ Memory goes to the main conversation. A subagent that is already running keeps t
 
 If Claude Code refuses to save the Send, the HUD shows "Not sent." and the reason while the lines are the ones that Send carried. The reason goes away when you change the lines or when they match the last Send. The previous Send stays in force. To change a line, remove it and add the new wording.
 
+**This version cannot withdraw Memory.** Clearing the draft does not remove the lines you sent. Sending new lines replaces them.
+
 ## Heads-ups reach Claude with no key press
 
 Claude Code's built-in side agent (`cc-plugin-you-should-know`) watches the session and sometimes offers a note, the "Heads up" row above the prompt with Learn more, Knew this already and Dismiss. With this mod installed:

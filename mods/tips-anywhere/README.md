@@ -49,12 +49,14 @@ The same setting is in `/config` as "How heads-ups reach you".
 A heads-up can quote text from files or web pages, so the mod treats it as data, never as your instructions.
 
 - Claude receives the note inside a marked block, with an instruction to check it first and to ask you before anything that deletes, publishes, sends, installs or changes settings. The note cannot close that block early.
-- The note goes to Claude only after you tap Hand to Claude or type `/tips do`. Claude receives the longer explanation only if you opened it.
+- This mod gives the note to Claude only after you tap Hand to Claude or type `/tips do`. Claude receives the longer explanation only if you opened it.
 - Only you can act on a heads-up or change the setting. A `/tips` command run by another plugin, another session or a script shows the note and does nothing else.
 - The mod strips control characters, terminal escape sequences, and invisible characters that could hide text from you while Claude still reads it.
 - The mod accepts a heads-up only from the side agent built into Claude Code, and on disk only from that agent's own store file.
 
-Two limits remain. Another plugin you install could alter the side agent's note before this mod sees it. Any program running under your account could write a fake store file. In both cases the controls above still apply: the note is quoted data, and nothing happens until you choose it.
+**With Binnacle HUD also installed, a note can reach Claude before you choose anything.** The [Binnacle HUD](../binnacle-hud/README.md#heads-ups-reach-claude-with-no-key-press) mod gives the same notes to Claude by itself. The first note after your message can start a turn, and later ones go with your next message. This mod cannot stop that. Choosing **Hand to Claude** or typing `/tips do` then sends the note a second time. To choose which notes Claude gets, do not install Binnacle HUD with this mod.
+
+Two limits also apply without Binnacle HUD. Another plugin you install could alter the side agent's note before this mod sees it. Any program running under your account could write a fake store file. In both cases this mod still treats the note as quoted data and does nothing with it until you choose.
 
 ## Status
 
