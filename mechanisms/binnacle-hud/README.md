@@ -45,10 +45,10 @@ session can bring back the old lines.
 
 **Memory after v4.3.5** (not in v4.3.5). The HUD keeps at most one copy of its Memory section in each
 agent request, with the approved text. After a withdrawal, the next request that Pi builds leaves
-that section out, even during a run. The withdrawal shows as pending until then. If the run has no
-Memory text yet, a Send waits for the next run. Messages that you queue during a run are part of that
-run, so they go out without the new lines. To include the lines, wait for the run to end before you
-send your message. These limits remain:
+that section out, even during a run. The withdrawal shows as pending until then. If the run started
+without Memory, a Send waits for the next run. In that case, messages that you queue during the run
+are part of it, so they go out without the new lines. To include the lines, wait for the run to end
+before you send your message. These limits remain:
 
 - An extension that runs later can still change the request, and earlier chat messages that repeat
   a line stay as they are.
@@ -59,8 +59,16 @@ send your message. These limits remain:
   then, its panel and the line above the editor can show the older decision. A request already being
   sent does not change. If a decision is saved while the other window is asking you to confirm, your
   answer there replaces it. The draft and the Log are not shared, so use one window for each session.
-- If the session file cannot be read, Memory is left out of that request and the HUD tells you. You
-  can still withdraw.
+- If the HUD cannot read your latest decision in the session file, it leaves Memory out of requests
+  and tells you. This happens when the file cannot be read, or when a damaged record after the last
+  readable decision could hold a newer one. A stopped save can leave part of a record, and Pi adds
+  the next record to the same line. If Memory is still left out, run `/hud withdraw`, or `/hud send`
+  to approve new lines. You can withdraw even if this window has no approved lines, and the lines it
+  shows can be older than the latest decision. After a Send or withdrawal, if the latest decision
+  still cannot be read, the HUD saves yours a second time, on its own line.
+- If a save stops before the record says that it is a decision, nothing marks it as one. If Pi has
+  added anything after it, the earlier decision applies. Check the status after any error, and repeat
+  the Send or withdrawal if you did not see "Sent" or "Withdrawal saved".
 - If Pi reports an error when the HUD records that a request had your latest decision, that request
   still follows the decision. The status stays pending, and the HUD tries again on the next request.
 - A copied session (`/clone` or `/fork`) has only the decisions on the path it copies. If that path
@@ -84,9 +92,10 @@ nothing until the right version of the question is drawn. If Pi's dialog does no
 refused, and Withdraw asks the short question in the place Pi uses for other dialogs.
 
 Another extension's overlay, or a short notice from Pi, can still cover the question. The HUD's
-menus are not overlays, so pending output or queued messages can still hide their choices. In an
-open note's menu, "Send to the agent now" comes first unless you already sent the note. If you
-cannot read a question or a menu in full, press Esc.
+menus are not overlays, so a long note, pending output or queued messages can still hide their
+choices, and Enter still makes a choice you cannot see. In v4.3.5, the first choice for an unsent
+note is "Send to the agent now". After v4.3.5 it is "Copy to the clipboard", so Enter alone does not
+send the note. If you cannot read a question or a menu in full, press Esc.
 
 The panel only displays. It never takes the keyboard, so the prompt is the one place you type,
 and every line wraps inside the panel. Pick a heads-up in the menu to read it: the line, why it

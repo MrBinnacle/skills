@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { grounded, newest, recordOf, OUTPUT_TOKENS, parseRecheck, parseReply, PROMPT_VERSION, quoted, RECHECK, recheckMessage, repeats, serialize, SYSTEM, TRANSCRIPT_CHARS, userMessage, Watch, type Msg } from "./observer";
 import { type Kit, openNotes, Panel, Question } from "./panel";
-import { CLOSED, clip, fold, type How, type Mark, MEMORY_MAX, memoryText, type Note, type Rec, requestText, SECTION, same, type State, statusOf, TYPE } from "./state";
+import { CLOSED, clip, fold, type How, type Mark, MEMORY_MAX, memoryText, type Note, type Rec, records, requestText, SECTION, same, type State, statusOf, TYPE } from "./state";
 
 /** off: no looks. panel: notes stay with the person. forward: notes also reach the agent. */
 export type Mode = "off" | "panel" | "forward";
@@ -28,8 +28,10 @@ export function readMode(path = settingsPath()): Mode {
   }
 }
 /**
- * The Memory decisions saved in the session file, or undefined before Pi creates it. Pi loads a
- * session once, so a window cannot see what another one saved unless it reads the file.
+ * The latest Memory decision saved in the session file, or undefined before Pi creates it. Pi loads a
+ * session once, so a window cannot see what another one saved unless it reads the file. Throws when
+ * a damaged record after the last decision could hold a newer one: an unfinished write, or a
+ * decision that Pi appended to one.
  * shortcut: reads the whole file each time; read only the new bytes if that delays requests.
  */
 function savedApprovals(file: string | undefined) {
@@ -41,13 +43,21 @@ function savedApprovals(file: string | undefined) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw e;
   }
-  return text.split("\n").filter((l) => l.includes('"approve"')).flatMap((l) => {
+  let latest: Parameters<typeof fold>[0] = [];
+  let damaged: unknown;
+  text.split("\n").forEach((line, i, all) => {
+    if (!line.includes('"approve"') && (!line || i < all.length - 1)) return;
     try {
-      return [JSON.parse(l)];
-    } catch {
-      return []; // the other window is still writing it
+      const entry = JSON.parse(line);
+      if (!records([entry]).some((r) => r.k === "approve")) return;
+      latest = [entry];
+      damaged = undefined;
+    } catch (e) {
+      damaged = e;
     }
   });
+  if (damaged) throw damaged;
+  return latest;
 }
 function writeMode(mode: Mode, path = settingsPath()) {
   mkdirSync(dirname(path), { recursive: true });
@@ -78,7 +88,7 @@ export default function (pi: ExtensionAPI) {
   let menuEpoch: number | undefined;
   let confirming: symbol | undefined;
   const dialogs = new Set<symbol>();
-  let unread = false; // the session file exists, but the last read failed
+  let unread = false; // the session file exists, but its latest decision could not be read
   let prompts: number[] = []; // when the person sent each prompt this session
 
   const refold = () => {
@@ -92,7 +102,7 @@ export default function (pi: ExtensionAPI) {
     } catch {
       unread = true;
       state.delivered = null;
-      if (!failed && ctx.hasUI) ctx.ui.notify("Memory is left out of requests: the session file could not be read.", "warning");
+      if (!failed && ctx.hasUI) ctx.ui.notify("Memory is left out of requests: its latest decision could not be read. If this continues, run /hud withdraw, or /hud send to approve new lines.", "warning");
     }
     paint();
   };
@@ -248,7 +258,8 @@ export default function (pi: ExtensionAPI) {
     if (!n.mark) markNote(n.key, "read");
     const head = [n.line, n.stakes && `Why it matters: ${n.stakes}`, n.decision && `Your call: ${n.decision}`].filter(Boolean);
     const body = [...head, "", n.details, n.evidence ? `\nFrom the record: “${n.evidence}”` : "", `\n${n.how}`].join("\n");
-    const options = [...(SENT.has(n.how) ? [] : [SEND]), COPY, ...NOTE_MARKS.map(([label]) => label)];
+    // Copy comes first: Enter makes the first choice even when the window is too short to show it.
+    const options = [COPY, ...(SENT.has(n.how) ? [] : [SEND]), ...NOTE_MARKS.map(([label]) => label)];
     const pick = await c.ui.select(body, options);
     if (epoch !== branchEpoch) return;
     const latest = current();
@@ -295,8 +306,8 @@ export default function (pi: ExtensionAPI) {
 
   async function sendMemory(c: ExtensionContext, withdraw = false) {
     refold();
-    if (withdraw && !state.approved?.lines.length) return c.ui.notify("No approved Memory to withdraw.", "info");
-    if (!state.draft.length && !state.approved?.lines.length) return c.ui.notify("Memory is empty.", "info");
+    if (withdraw && !unread && !state.approved?.lines.length) return c.ui.notify("No approved Memory to withdraw.", "info");
+    if (!unread && !state.draft.length && !state.approved?.lines.length) return c.ui.notify("Memory is empty.", "info");
     if (!c.hasUI || confirming) return;
     const lines = withdraw ? [] : [...state.draft];
     const ticket = (confirming = Symbol());
@@ -308,7 +319,7 @@ export default function (pi: ExtensionAPI) {
       const n = state.approved?.lines.length;
       const short = lines.length
         ? "Not sent. This window is too short to show every line. Make it taller, or close this and shorten the draft."
-        : `Remove all approved Memory for this session (${n} ${n === 1 ? "line" : "lines"}) from future prompts? Your draft stays.`;
+        : `Remove all approved Memory for this session${n ? ` (${n} ${n === 1 ? "line" : "lines"})` : ""} from future prompts? Your draft stays.`;
       const tui = c.mode === "tui";
       const Dialog = tui ? await loadDialog() : undefined;
       if (confirming !== ticket) return;
@@ -323,6 +334,7 @@ export default function (pi: ExtensionAPI) {
       refold();
       const at = Math.max(Date.now(), (state.approved?.at ?? 0) + 1, (state.delivered?.at ?? 0) + 1);
       add({ k: "approve", lines, at });
+      if (unread) add({ k: "approve", lines, at }); // the first copy may be joined to a damaged record, which ends that line
       c.ui.notify(lines.length ? "Sent. Waiting for a request carrying these lines." : "Withdrawal saved. Waiting for a request without the lines.", "info");
     } finally {
       if (confirming === ticket) confirming = undefined;
