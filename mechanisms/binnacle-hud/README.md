@@ -49,8 +49,12 @@ The line above the editor shows the newest open note until you have sent two mor
 ## When a note reaches the agent
 
 The observer runs on the session's model, after every 6 agent turns, or when the agent hands back
-with at least 3 turns unread. It is not sent `!!` commands or their output. It runs one look at a time, and never starts an agent turn on its
-own; only your Send does. In
+with at least 3 turns unread. It runs one look at a time, and never starts an agent turn on its
+own; only your Send does. It is not sent `!!` commands or their output, but **v4.3.4 still sends
+them**. With that version, run `/hud observer off` before using `!!` for something private, and
+leave it off until you install a release with the fix. If you turn it back on sooner and resume
+the old session, the observer can still send that output. Even with the fix, a note v4.3.4
+already saved can repeat that text in later requests. In
 `forward` mode a note goes to the agent unless the observer judged the agent already knows it:
 
 - **Agent busy:** the note is queued for the run's next model call. Pressing Esc before that call
