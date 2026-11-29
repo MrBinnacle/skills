@@ -4,7 +4,7 @@
 
 For Pi, use [`mechanisms/binnacle-hud/`](../../mechanisms/binnacle-hud/README.md) instead. It loads with the rest of this package's Pi extensions.
 
-Keep a Log of thoughts beside a Claude Code session, from the terminal or from the Claude app on your phone. The mod keeps each thought in session state. It does not send a thought to Claude or add it to the conversation. Whether a thought stays out of a later model request has not been verified.
+Keep a Log of thoughts beside a Claude Code session, from the terminal or from the Claude app on your phone. The mod keeps each thought in session state. It does not send a thought to Claude or add it to the conversation. That a thought stays out of every later model request has not been verified.
 
 Keep the decisions you and Claude agreed in Memory. The mod adds Memory to Claude's instructions only when you press Send and confirm it. From then on the lines are part of Claude's system instructions on every request, so a long chat or a compaction does not push them out of Claude's view.
 
@@ -213,7 +213,7 @@ These are not verified:
 - That the model read the lines. The status rests on the mod's hook adding them to the memory section, which is not proof that the model read them.
 - That no other plugin changes the memory section after this mod's hook. A plugin whose hook runs outside this one can replace the section, and the status would still say the lines are in Claude's instructions.
 - Which conversation the hook ran for. Claude Code does not say whether a section was built for the main conversation or a subagent, so a subagent started after a Send could turn the status before the main conversation picks the lines up.
-- That the thought is absent from what Claude reads on a later turn. The export suggests so, but no turn was sent to check it.
+- That a thought kept in v4.3.5, or sent from the phone, is absent from what Claude reads on a later turn. The export suggests so, but no turn was sent to check it.
 - Pasting, dictation, and long text in the phone's dialog.
 
 Choosing **Chat about this** in the `/log` dialog keeps nothing, and the reply is "Nothing kept." Claude Code's documentation says the dialog call fails on that choice, as it does when the dialog is dismissed ([events](https://code.claude.com/docs/en/plugins/mods/events.md), read 2026-11-17). The mod treats both failures the same way, and a test covers the dismissed dialog. The choice itself was not tried on a phone.
