@@ -37,8 +37,8 @@ The panel only displays. It never takes the keyboard, so the prompt is the one p
 and every line wraps inside the panel. Pick a heads-up in the menu to read it: the line, why it
 matters, the call it needs from you, the details and the quoted evidence. Then:
 
-- **Send to the agent now.** Steers a running agent before its next model call, or starts a turn
-  on an idle one. Sending marks the note `u`, worth receiving. A sent note offers no second send.
+- **Send to the agent now.** Queues the note for a running agent's next model call, or starts a
+  turn on an idle one. Sending marks the note `u`, worth receiving. A sent note offers no second send.
 - **Copy to the clipboard.** The note's text alone; a terminal's mouse selection copies whole
   screen rows, the session behind the panel included.
 - **Useful, I knew this, Wrong, Dismiss.** The marks `u`, `k`, `w`, `x` below; each closes the
@@ -53,16 +53,19 @@ with at least 3 turns unread. It runs one look at a time, and never starts an ag
 own; only your Send does. In
 `forward` mode a note goes to the agent unless the observer judged the agent already knows it:
 
-- **Agent busy:** the note is steered into the run before its next model call. A note that
+- **Agent busy:** the note is queued for the run's next model call. Pressing Esc before that call
+  can drop it. This also applies to a note you send from the menu. The HUD still records it as
+  sent and offers no second send. A note that
   arrives while the run's last model call is still open makes Pi run one more model call to read
   it, so that run costs one extra request (`consent.test.ts`, step 7).
-- **Agent idle:** the note goes out with your next message.
+- **Agent idle:** the note goes out with your next message, even after `/tree`. A copied session
+  can send it again.
 
 A note can repeat text from files, tool output or web pages, including a planted instruction. In
 `forward` mode nothing asks you before it reaches the agent. How often an agent follows one has
 not been measured.
 
-Two dismissals in a row double the wait between looks; reading a note resets it. A note whose
+A note whose
 quote is not in what the observer was shown is dropped. Each note records the prompt version that
 produced it, so your `u`, `k`, `w` and `x` marks are labels for that version. A look whose reply
 the HUD could not read moves no cursor, so the next look reads those turns again; a reply of
