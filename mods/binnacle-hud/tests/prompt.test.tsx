@@ -320,3 +320,15 @@ test('after /clear the first prompt records the new session, and an in-process /
   await $.prompt.submit({ text: 'hello again', wait: false, origin: { kind: 'composer' } })
   claimsNothing(JSON.stringify(await shown($)))
 })
+
+// /branch also empties mod state, and no reason for it is listed for session.end (2.1.332 types).
+test('a /clear does not vouch for a session branched from it after its first prompt', async ($, on) => {
+  const store: Store = {}
+  const opts: Opts = { turns: 1 }
+  await start($, on, store, opts)
+  await $.session.end({ reason: 'clear', sessionId: 's', resume: { id: 's' } } as never)
+  await $.prompt.submit({ text: 'hello', wait: false, origin: { kind: 'composer' } })
+  expect(store.fromStart).toBe(true)
+  for (const key of Object.keys(store)) delete store[key]
+  claimsNothing(JSON.stringify(await shown($)))
+})

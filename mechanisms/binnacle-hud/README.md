@@ -143,12 +143,15 @@ shown; an unreadable answer keeps the note, which already passed the quote check
 arrive during that call it reads again, up to 3 times, then shows the note as last read.
 
 [`model/HudNote.tla`](model/HudNote.tla) is the lifecycle as a TLA+ model, checked with TLC and
-drawn by pstack's `statechart` skill (0.9.147, 2026-11-27). Three rules: a note is never shown
-after the agent already fixed it; a note reaches the agent at most once; a dropped note was
-really settled. With the recheck off (`off.cfg`) TLC breaks the first rule in 3 steps (the
-observer looks, the agent fixes it, the reply arrives), which is the county note. With it on
-(`on.cfg`) all three hold over 20 states. The model leaves out `forward` mode, the 3-read cap
-and more than one problem at a time. `index.test.ts` replays each path on the real code.
+drawn by pstack's `statechart` skill (0.9.147, 2026-11-27). It covers one problem and one note in
+`panel` mode, and checks three rules about that model: no note is shown after the agent already
+fixed the problem; the Send step happens at most once; a dropped note was really settled. With
+the recheck off (`off.cfg`) TLC breaks the first rule in 3 steps (the observer looks, the agent
+fixes it, the reply arrives), which is the county note. With it on (`on.cfg`) all three hold
+over 20 states. The model leaves out `forward` mode, the 3-read cap and more than one problem at
+a time. Its Send step counts the choice to send, not a request to the model. So it does not show
+that a real note reached the agent, or that a real note cannot be out of date.
+`index.test.ts` replays each path on the real code.
 
 ```mermaid
 stateDiagram-v2

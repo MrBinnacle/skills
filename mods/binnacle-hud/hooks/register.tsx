@@ -29,7 +29,7 @@ const kept = atom({ plugin: 'binnacle-hud', key: 'log' } as const, [] as Thought
 const failed = atom({ plugin: 'binnacle-hud', key: 'failed' } as const, [] as Saved[])
 // Counts edits for both capture actions: equality cannot identify a retyped draft.
 let edits = 0
-// True while this process is in the session a /clear started.
+// True from a /clear until the new session's first prompt, when fromStart takes over.
 let cleared = false
 const draft = atom({ plugin: 'binnacle-hud', key: 'memory' } as const, [] as Saved[])
 const approved = atom({ plugin: 'binnacle-hud', key: 'approved' } as const, null as Approved | null)
@@ -169,6 +169,7 @@ const unseen = (snap: Approved | null) => `${!snap ? '' : snap.lines.length ? `S
 const isNew = async ($: EngineInterface) => cleared || await $.session.turns().catch(() => undefined) === 0
 async function noteStart($: EngineInterface): Promise<void> {
   if (await isNew($)) await update($, fromStart, () => true).catch(() => undefined) // overwrite: only true is ever written
+  cleared = false
 }
 
 // Appends in one update, so two quick keeps cannot overwrite each other.
