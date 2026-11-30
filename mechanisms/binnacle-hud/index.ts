@@ -560,7 +560,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   // Pi can replay a saved request after Memory approval changes. The decision event does not
-  // identify the saved request, so stop refreshes while this HUD is loaded. Ordinary cache options are unchanged.
+  // identify the saved request.
   pi.on("cache_warming_decision", () => ({ action: "stop" }));
 
   // The last hook before the provider call sees the body Pi built. The Memory receipt records that

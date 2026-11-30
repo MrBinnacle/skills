@@ -410,6 +410,18 @@ describe("alt+h menu: the person acts on a heads-up without leaving the prompt",
     await h.run("hud", "");
     expect(h.asked.at(-1)!.some((o: string) => o.startsWith("1."))).toBe(false);
   });
+  test("the menu of a note kept in panel says it is saved in the session, not that it is only for the person", async () => {
+    const h = await raise([]);
+    const titles: string[] = [];
+    h.ctx.ui.select = async (title: string, options: string[]) => {
+      titles.push(title);
+      return options.find((o) => o.startsWith("1."));
+    };
+    await h.run("hud", "");
+    expect(titles).toHaveLength(2);
+    expect(titles[1]).toEndWith("Not forwarded by the HUD; saved in the session");
+    expect(h.sent).toHaveLength(0);
+  });
   test("a menu Send that no request holds stays listed with Copy and no Send, keeps its mark, and Dismiss removes it", async () => {
     for (const aborted of [true, false]) {
       const h = await raise(["1.", "Send"]);

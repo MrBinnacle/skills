@@ -192,7 +192,6 @@ export function grounded(evidence: string, shown: string): boolean {
   return parts.some((p) => p.length >= 12) && parts.every((p) => hay.includes(p));
 }
 
-/** The record inside a `userMessage`: request, summary and new turns, not the instruction. */
 export function recordOf(message: string): string {
   return [...message.matchAll(/<(request|earlier_summary|new_turns)>\n([\s\S]*?)\n<\/\1>/g)].map((m) => m[2]).join("\n");
 }
