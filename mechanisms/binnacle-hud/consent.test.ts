@@ -40,6 +40,8 @@ let dir = "";
 let start: (manager: any, sessionStartEvent?: any) => Promise<any>;
 let told: string[] = [];
 let onQuestion: ((open: any, options: any) => unknown) | undefined;
+// Answers the HUD's menus while set: it gets each menu's title and choices.
+let onSelect: ((title: string, options: string[]) => string | undefined) | undefined;
 
 // What the observer says next, and the agent's script, consumed in order.
 let observerReplies: string[] = [];
@@ -54,6 +56,25 @@ const say = (text: string) => (ai: any) => ai.fauxAssistantMessage(text);
 const run = (steps: number) => [...Array.from({ length: steps }, (_, i) => work(i)), say("Done; still working on the migration.")];
 
 const notes = () => entries().filter((e) => e.type === "custom" && e.customType === "binnacle-hud" && e.data?.k === "note").map((e) => e.data.note);
+const hud = (s: any) => s.sessionManager.getEntries().filter((e: any) => e.type === "custom" && e.customType === "binnacle-hud").map((e: any) => e.data);
+/** A note's status as the HUD shows it: its record, then every later change. */
+const howOf = (s: any, key: string) => hud(s).filter((d: any) => d.note?.key === key || (d.k === "how" && d.key === key)).map((d: any) => d.how ?? d.note.how).at(-1);
+const SEND = "Send to the agent now";
+/** Opens /hud on the note that starts with `line` and makes `pick` there. What the menus showed. */
+async function openNote(s: any, line: string, pick?: string) {
+  const seen: { menu?: string[]; body?: string; options?: string[] } = {};
+  onSelect = (title, options) => {
+    if (title.startsWith("Binnacle")) return (seen.menu = options).find((o) => o.endsWith(line));
+    Object.assign(seen, { body: title, options });
+    return pick;
+  };
+  try {
+    await s.prompt("/hud");
+  } finally {
+    onSelect = undefined;
+  }
+  return seen;
+}
 async function until(ok: () => boolean, what: string) {
   for (let i = 0; i < 200 && !ok(); i++) await Bun.sleep(10);
   if (!ok()) throw new Error(`timed out waiting for ${what}`);
@@ -149,7 +170,7 @@ beforeAll(async () => {
       question.handleInput("\r");
     });
     const ui: any = {
-      theme, confirm: async () => false, custom, select: async () => undefined, input: async () => undefined, editor: async () => undefined,
+      theme, confirm: async () => false, custom, select: async (title: string, options: string[]) => onSelect?.(title, options), input: async () => undefined, editor: async () => undefined,
       notify: (text: string) => void told.push(text), onTerminalInput: () => none, setStatus: none, setWorkingMessage: none, setWorkingVisible: none, setWorkingIndicator: none, setHiddenThinkingLabel: none,
       setWidget: none, setFooter: none, setHeader: none, setTitle: none, setEditorText: none, getEditorText: () => "", pasteToEditor: none, setEditorComponent: none,
       getAllThemes: () => [], getTheme: none, setTheme: () => ({ success: false }), getToolsExpanded: () => false, setToolsExpanded: none,
@@ -297,11 +318,15 @@ test.skipIf(!found)("consent holds across Pi's real agent loop", async () => {
   await session.prompt("One more table; keep working on the migration.");
   observerGate = undefined;
   await session.agent.waitForIdle?.();
-  expect(notes()[4].how).toBe("steered into the run");
+  expect(howOf(session, notes()[4].key)).toBe("steered into the run");
   const run7 = agentCalls(mark);
   expect(run7).toHaveLength(steps + 2);
   expect(run7.slice(0, -1).some((c) => c.text.includes("rewriting a table"))).toBe(false);
   expect(run7.at(-1)!.text).toContain("rewriting a table");
+  // A note a request carried is shown as sent, and the menu offers no second Send.
+  const steered = await openNote(session, "The agent is rewriting a table with no backup.");
+  expect(steered.body).toEndWith("steered into the run");
+  expect(steered.options).not.toContain(SEND);
 
   // 8. /tree moves the conversation, not the person's latest Memory decision.
   const leaf = () => session.sessionManager.getLeafId();
@@ -473,4 +498,76 @@ test.skipIf(!found)("at any window size, Enter sends Memory only when every line
   // At every width, the longest lines must wrap and the shortest must not, or the lengths miss the wrap point.
   const fewest = (w: number, l: number) => Math.min(...sent.filter((s) => s.columns === w && s.length === l).map((s) => s.rows));
   expect(widths.map((w) => fewest(w, w) - fewest(w, w - 7))).toEqual(widths.map(() => ids.length));
+}, 30_000);
+
+test.skipIf(!found)("a note that Esc drops from the queue is not shown as sent, and Send is offered again", async () => {
+  const line = "The agent is dropping a column with no backup.";
+  const { first: window } = await opened("dropped");
+  await window.prompt("/hud observer forward");
+  const key = () => hud(window).find((d: any) => d.note?.line === line)?.note.key;
+  // As in step 7, the note is queued while the run's last model call is open. Then the person
+  // presses Esc: Pi's handler clears the queues and aborts the run (restoreQueuedMessagesToEditor).
+  let release = () => {};
+  observerGate = new Promise((r) => (release = r));
+  observerReplies = [note(line, false)];
+  const esc = async (ai: any) => {
+    release();
+    await until(() => !!key(), "the queued note");
+    window.clearQueue();
+    void window.abort();
+    return say("Done; still working on the migration.")(ai);
+  };
+  agentScript = [...run(7).slice(0, -1), esc];
+  let mark = calls.length;
+  await window.prompt("Keep working on the migration.");
+  observerGate = undefined;
+  await window.waitForIdle();
+  agentScript = [say("Ok.")];
+  await window.prompt("Carry on.");
+  expect(agentCalls(mark).some((c) => c.text.includes(line))).toBe(false);
+
+  const dropped = await openNote(window, line);
+  expect(dropped.body).not.toContain("steered into the run");
+  expect(dropped.body).toEndWith("dropped before it reached the agent");
+  expect(dropped.options).toContain(SEND);
+
+  // Send again: the next request carries it once, and the note is then sent and closed.
+  mark = calls.length;
+  agentScript = [say("Ok.")];
+  await openNote(window, line, SEND);
+  await until(() => agentCalls(mark).length > 0, "the run Send starts");
+  await window.waitForIdle();
+  expect(agentCalls(mark).filter((c) => c.text.includes(line))).toHaveLength(1);
+  expect(howOf(window, key())).toBe("you sent it");
+  expect((await openNote(window, line)).menu?.some((o) => o.endsWith(line))).toBe(false);
+  window.dispose();
+}, 30_000);
+
+test.skipIf(!found)("a note Esc stops after Pi saved it is not offered again, and the next request carries it once", async () => {
+  const line = "The agent deleted the staging bucket.";
+  const { first: window } = await opened("stopped");
+  await window.prompt("/hud observer panel");
+  const key = () => hud(window).find((d: any) => d.note?.line === line)?.note.key;
+  observerReplies = [note(line, false)];
+  agentScript = run(3);
+  await window.prompt("Clean up after the migration.");
+  await until(() => !!key(), "the note");
+  // Send on an idle agent makes the note the prompt of a new run. Esc lands as soon as Pi saves it.
+  let mark = calls.length;
+  const stop = window.subscribe((e: any) => {
+    if (e.type === "message_end" && e.message?.customType === "binnacle-hud") void window.abort();
+  });
+  await openNote(window, line, SEND);
+  await until(() => !window.isStreaming, "the stopped run");
+  await window.waitForIdle();
+  stop();
+  // Pi still built that run's request, so the HUD saw the note there; the model was not called.
+  expect(agentCalls(mark)).toHaveLength(0);
+  expect(howOf(window, key())).toBe("you sent it");
+  expect((await openNote(window, line)).menu?.some((o) => o.endsWith(line))).toBe(false);
+  agentScript = [say("Ok.")];
+  mark = calls.length;
+  await window.prompt("Carry on.");
+  expect(agentCalls(mark).map((c) => c.text.split(line).length - 1)).toEqual([1]);
+  window.dispose();
 }, 30_000);

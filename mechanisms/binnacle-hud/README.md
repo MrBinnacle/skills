@@ -121,7 +121,10 @@ and every line wraps inside the panel. Pick a heads-up in the menu to read it: t
 matters, the call it needs from you, the details and the quoted evidence. Then:
 
 - **Send to the agent now.** Queues the note for a running agent's next model call, or starts a
-  turn on an idle one. Sending marks the note `u`, worth receiving. A sent note offers no second send.
+  turn on an idle one. Sending marks the note `u`, worth receiving. The note says "queued for the
+  agent" until a request to the agent holds it, then "you sent it". A queued or sent note offers no
+  second send. If the run ends first, the note says "dropped before it reached the agent", opens
+  again and offers Send.
 - **Copy to the clipboard.** The note's text alone; a terminal's mouse selection copies whole
   screen rows, the session behind the panel included.
 - **Useful, I knew this, Wrong, Dismiss.** The marks `u`, `k`, `w`, `x` below; each closes the
@@ -157,9 +160,14 @@ text in later requests.
 
 In `forward` mode a note goes to the agent unless the observer judged the agent already knows it:
 
-- **Agent busy:** the note is queued for the run's next model call. Pressing Esc or Pi's "restore
-  queued messages" key before that call can drop it. This also applies to a note you send from the menu. The HUD still records it as
-  sent and offers no second send. A note that
+- **Agent busy:** the note is queued for the run's next model call, and says "queued for the
+  agent". It says "steered into the run" only when the HUD sees it in the messages of a request Pi
+  builds; that does not show that the provider received it. Pressing Esc or Pi's "restore queued
+  messages" key before that call drops it, and Pi tells extensions nothing. So when the run ends,
+  or the session starts again, a note still queued says "dropped before it reached the agent" and
+  the menu offers Send again. This also applies to a note you send from the menu. Tested with
+  scripted replies: on Pi's real loop for a forwarded note (`consent.test.ts`), and on a faked Pi
+  for a menu Send (`index.test.ts`). A note that
   arrives while the run's last model call is still open makes Pi run one more model call to read
   it, so that run costs one extra request (`consent.test.ts`, step 7).
 - **Agent idle:** the note goes out with your next message, even after `/tree`. A copied session

@@ -144,6 +144,8 @@ export default function (pi: ExtensionAPI) {
   const COPY = "Copy to the clipboard";
   const NOTE_MARKS: Array<[string, Mark]> = [["Useful: worth receiving", "useful"], ["I knew this", "known"], ["Wrong", "wrong"], ["Dismiss", "dismissed"]];
   const SENT: ReadonlySet<How> = new Set(["steered into the run", "sent with your message", "you sent it"]);
+  // A queued note offers no Send, so it cannot be queued twice.
+  const canSend = (how: How) => !SENT.has(how) && how !== "queued for the agent";
 
   async function menu(c: ExtensionContext) {
     if (!c.hasUI || menuEpoch === branchEpoch) return;
@@ -217,20 +219,20 @@ export default function (pi: ExtensionAPI) {
     const head = [n.line, n.stakes && `Why it matters: ${n.stakes}`, n.decision && `Your call: ${n.decision}`].filter(Boolean);
     const body = [...head, "", n.details, n.evidence ? `\nFrom the record: “${n.evidence}”` : "", `\n${n.how}`].join("\n");
     // Copy comes first: Enter makes the first choice even when the window is too short to show it.
-    const options = [COPY, ...(SENT.has(n.how) ? [] : [SEND]), ...NOTE_MARKS.map(([label]) => label)];
+    const options = [COPY, ...(canSend(n.how) ? [SEND] : []), ...NOTE_MARKS.map(([label]) => label)];
     const pick = await c.ui.select(body, options);
     if (epoch !== branchEpoch) return;
     const latest = current();
     if (!latest || CLOSED.has(latest.mark)) return;
     if (pick === SEND) {
-      if (SENT.has(latest.how)) return c.ui.notify("This note was already sent.", "info");
+      if (!canSend(latest.how)) return c.ui.notify(`This note was already sent or is queued: ${latest.how}.`, "info");
       // Steer a busy agent before its next model call; start a turn on an idle one.
       try {
-        pi.sendMessage({ customType: TYPE, content: quoted(n), display: true, details: { key: n.key } }, { deliverAs: "steer", triggerTurn: true });
+        pi.sendMessage({ customType: TYPE, content: quoted(n), display: true, details: { key: n.key, how: "you sent it" } }, { deliverAs: "steer", triggerTurn: true });
       } catch {
         return c.ui.notify("Could not send the heads-up. It remains in the panel.", "error");
       }
-      add({ k: "how", key: n.key, how: "you sent it" });
+      add({ k: "how", key: n.key, how: "queued for the agent" });
       markNote(n.key, "useful"); // sending it says it was worth receiving
     } else if (pick === COPY) {
       const text = [n.line, "", n.details, n.evidence ? `\nFrom the record: "${n.evidence}"` : ""].join("\n").trim();
@@ -406,14 +408,31 @@ export default function (pi: ExtensionAPI) {
       if (c.isIdle()) how = "waits for your next message";
       else {
         try {
-          pi.sendMessage({ customType: TYPE, content: quoted(note), display: true, details: { key: note.key } }, { deliverAs: "steer" });
-          how = "steered into the run";
+          pi.sendMessage({ customType: TYPE, content: quoted(note), display: true, details: { key: note.key, how: "steered into the run" } }, { deliverAs: "steer" });
+          how = "queued for the agent";
         } catch {
           how = "waits for your next message";
         }
       }
     }
     add({ k: "note", note: { ...note, how } });
+  }
+
+  // A queued note counts as sent only when a request's messages hold it. Pi tells no extension
+  // when Esc or "restore queued messages" clears its queue (1.6.1, 1.7.0).
+  function carried(messages: readonly unknown[]) {
+    for (const m of messages as Array<{ role?: string; customType?: string; details?: { key?: unknown; how?: unknown } }>) {
+      const n = m.role === "custom" && m.customType === TYPE ? state.notes.find((x) => x.key === m.details?.key) : undefined;
+      if (n && !SENT.has(n.how)) add({ k: "how", key: n.key, how: SENT.has(m.details?.how as How) ? (m.details!.how as How) : "steered into the run" });
+    }
+  }
+  // When the run ends, or the session starts again, a note still queued was dropped. A Send
+  // that closed it reopens it, so Send is offered again.
+  function dropQueued() {
+    for (const n of state.notes.filter((x) => x.how === "queued for the agent")) {
+      add({ k: "how", key: n.key, how: "dropped before it reached the agent" });
+      if (n.mark === "useful") add({ k: "mark", key: n.key, mark: "read" });
+    }
   }
 
   // --- events ---------------------------------------------------------------------------------
@@ -437,6 +456,7 @@ export default function (pi: ExtensionAPI) {
     mode = readMode();
     permit = undefined;
     refold();
+    dropQueued();
     void loadKit();
   });
   pi.on("session_tree", async (_e, c) => {
@@ -471,6 +491,11 @@ export default function (pi: ExtensionAPI) {
   // returns messages without Memory. A later handler can change what this one returns.
   pi.on("context_with_system", async (event, c) => {
     type Message = { role?: string; sections?: Record<string, string | null> };
+    try {
+      carried(event.messages);
+    } catch {
+      // No promotion: the note keeps saying it is queued, then dropped.
+    }
     let changed = false;
     const messages = (event.messages as Message[]).map((m) => {
       if (typeof m?.sections !== "object" || !m.sections || !(SECTION in m.sections)) return m;
@@ -509,6 +534,7 @@ export default function (pi: ExtensionAPI) {
     if (watch.turn()) void review(c);
   });
   pi.on("agent_settled", async (e, c) => {
+    dropQueued();
     if (!e.aborted && watch.settled()) void review(c);
   });
 

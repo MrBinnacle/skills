@@ -323,14 +323,57 @@ describe("alt+h menu: the person acts on a heads-up without leaving the prompt",
   };
   const how = (h: any) => h.entries.filter((e: any) => e.data?.k === "how").map((e: any) => e.data.how);
   const marks = (h: any) => h.entries.filter((e: any) => e.data?.k === "mark").map((e: any) => e.data.mark);
+  // A request whose messages hold what was sent, as Pi hands them to context_with_system.
+  const request = (h: any) => h.emit("context_with_system", { messages: h.sent.map((s: any) => ({ role: "custom", ...s.message })) });
 
   test("send reaches the agent now: steers a busy run, starts a turn on an idle one", async () => {
     const h = await raise(["1.", "Send"]);
     expect(h.sent).toHaveLength(1);
     expect(h.sent[0]!.options).toEqual({ deliverAs: "steer", triggerTurn: true });
     expect(h.sent[0]!.message.content).toContain("The agent skipped the migration test.");
-    expect(how(h)).toEqual(["you sent it"]);
+    expect(how(h)).toEqual(["queued for the agent"]);
+    await request(h);
+    await request(h);
+    expect(how(h)).toEqual(["queued for the agent", "you sent it"]);
     expect(marks(h)).toEqual(["read", "useful"]);
+  });
+  test("a sent note dropped from the queue opens again and offers Send", async () => {
+    const h = await raise(["1.", "Send", "1."]);
+    await h.emit("agent_settled", { aborted: true });
+    expect(how(h)).toEqual(["queued for the agent", "dropped before it reached the agent"]);
+    expect(marks(h)).toEqual(["read", "useful", "read"]);
+    await h.run("hud", "");
+    expect(h.asked.at(-1)).toContain("Send to the agent now");
+  });
+  test("a steered note offers no Send while queued, is sent once a request holds it, and offers Send if dropped", async () => {
+    const seen: string[][] = [];
+    const steer = async () => {
+      const h = harness([NOTE()], { idle: false });
+      h.ctx.ui.select = async (_t: string, o: string[]) => o.find((x) => x.startsWith("1.")) ?? void seen.push(o);
+      await h.emit("session_start");
+      await h.run("hud", "observer forward");
+      await h.turns(REVIEW_EVERY);
+      return h;
+    };
+    const kept = await steer();
+    await kept.run("hud", "");
+    expect(seen.at(-1)).not.toContain("Send to the agent now");
+    const key = kept.entries.find((e: any) => e.data?.k === "note").data.note.key;
+    await kept.emit("context_with_system", { messages: [{ role: "custom", customType: TYPE, details: { key } }] });
+    await kept.emit("agent_settled", { aborted: false });
+    expect(how(kept)).toEqual(["steered into the run"]);
+    await kept.run("hud", "");
+    expect(seen.at(-1)).not.toContain("Send to the agent now");
+
+    const dropped = await steer();
+    await dropped.emit("agent_settled", { aborted: false }); // "restore queued messages" clears the queue without an abort
+    expect(how(dropped)).toEqual(["dropped before it reached the agent"]);
+    await dropped.run("hud", "");
+    expect(seen.at(-1)).toContain("Send to the agent now");
+
+    const reopened = await steer();
+    await reopened.emit("session_start"); // no queue survives a reload
+    expect(how(reopened)).toEqual(["dropped before it reached the agent"]);
   });
   test("a sent note offers no second send", async () => {
     const h = await raise(["1.", "Send"]);
