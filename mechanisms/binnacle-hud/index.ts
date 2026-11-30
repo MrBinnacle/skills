@@ -316,21 +316,28 @@ export default function (pi: ExtensionAPI) {
   }
 
   // --- the observer ---------------------------------------------------------------------------
-  type EntryLike = { id: string; type: string; message?: Msg; summary?: string; customType?: string; content?: unknown };
+  type EntryLike = { id: string; type: string; message?: Msg; summary?: string; customType?: string; content?: unknown; targetId?: string; replacement?: { content: unknown } | null };
 
-  const msgs = (es: readonly EntryLike[]): Msg[] =>
-    es.flatMap((e): Msg[] =>
-      e.type === "message" && e.message ? [e.message]
-      : e.type === "custom_message" ? [{ role: "custom", customType: e.customType, content: e.content }]
-      : []);
+  /** Reads entries as Pi's agent does: the branch's latest context_edit hides an entry (null) or replaces its content. */
+  function msgs(es: readonly EntryLike[], branch: readonly EntryLike[]): Msg[] {
+    const edits = new Map(branch.filter((e) => e.type === "context_edit").map((e) => [e.targetId, e.replacement]));
+    return es.flatMap((e): Msg[] => {
+      const m: Msg | undefined = e.type === "message" ? e.message
+        : e.type === "custom_message" ? { role: "custom", customType: e.customType, content: e.content }
+        : undefined;
+      const replacement = edits.get(e.id);
+      if (!m || replacement === null) return [];
+      return [replacement ? { ...m, content: replacement.content } as Msg : m];
+    });
+  }
 
   function lookAt(branch: readonly EntryLike[]) {
     const from = state.reviewedUpTo ? branch.findIndex((e) => e.id === state.reviewedUpTo) + 1 : 0;
     const lastCompaction = branch.findLastIndex((e) => e.type === "compaction");
     const start = Math.max(from, lastCompaction + 1);
-    const fresh = msgs(branch.slice(start));
+    const fresh = msgs(branch.slice(start), branch);
     const hasRequest = fresh.some((m) => m.role === "user");
-    const before = hasRequest ? undefined : msgs(branch.slice(0, start)).findLast((m) => m.role === "user");
+    const before = hasRequest ? undefined : msgs(branch.slice(0, start), branch).findLast((m) => m.role === "user");
     return {
       request: before ? serialize([before], TYPE).replace(/^\[Person\]: /, "") : "",
       summary: lastCompaction >= 0 ? String(branch[lastCompaction]!.summary ?? "") : "",
@@ -378,7 +385,7 @@ export default function (pi: ExtensionAPI) {
   async function stillHolds(c: ExtensionContext, note: { line: string; details: string }, readUpTo: string, signal: AbortSignal): Promise<boolean> {
     for (let pass = 0; pass < RECHECKS_MAX; pass++) {
       const branch = c.sessionManager.getBranch() as unknown as EntryLike[];
-      const turns = serialize(msgs(branch.slice(branch.findIndex((e) => e.id === readUpTo) + 1)), TYPE);
+      const turns = serialize(msgs(branch.slice(branch.findIndex((e) => e.id === readUpTo) + 1), branch), TYPE);
       if (!turns.trim()) return true;
       readUpTo = branch.at(-1)!.id;
       const reply = await c.modelRegistry.complete(

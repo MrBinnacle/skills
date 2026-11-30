@@ -155,6 +155,16 @@ replies on v4.3.4. Neither case was run on v4.3.0 to v4.3.3. Installing v4.3.5 d
 not undo anything already sent, and a note that one of those versions saved can still repeat that
 text in later requests.
 
+Pi can hide an earlier entry from the agent, or replace its content, with a `context_edit` entry.
+Extensions and Pi's own recovery do this. In code after v4.3.5, the observer reads the turns and
+your request as the latest edit on the branch leaves them. v4.3.0 to v4.3.5 ignore these edits, so
+the observer can read the original. An edit does not undo what was already sent. A review that has
+started, a note that has been written and a compaction summary can still repeat the old text. An
+extension that changes a request without a `context_edit` does not change what the observer reads.
+The fix was tested with Pi's real session code, a scripted observer and a faked extension surface,
+not in live Pi. The problem was run the same way on unreleased code that reads entries as v4.3.5
+does. No release was run, and the v4.3.0 to v4.3.4 result comes from reading the code.
+
 In `forward` mode a note goes to the agent unless the observer judged the agent already knows it:
 
 - **Agent busy:** the note is queued for the run's next model call. Pressing Esc or Pi's "restore
