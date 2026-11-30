@@ -416,6 +416,7 @@ describe("alt+h menu: the person acts on a heads-up without leaving the prompt",
       await reply(h);
       await unsent();
     }
+    await prepare(h); // this request gets no reply
     await prepare(h, [{ role: "user", content: "a later request, after /tree" }]);
     await build(h); // only the latest request's notes count
     await reply(h);
@@ -475,6 +476,11 @@ describe("alt+h menu: the person acts on a heads-up without leaving the prompt",
     await h.run("hud", "");
     expect(h.sent).toHaveLength(1);
     expect(how(h)).toEqual(["delivery unconfirmed"]);
+  });
+  test("a note opens with Copy even if its read mark cannot be saved", async () => {
+    const h = await raise(["1."], true, { refuseSave: (d) => d.k === "mark" });
+    expect(h.asked.at(-1)).toContain("Copy to the clipboard");
+    expect(marks(h)).toEqual([]);
   });
   test("a Send that Pi refuses goes back to its old status, or stays unconfirmed if that cannot be saved", async () => {
     for (const stuck of [false, true]) {

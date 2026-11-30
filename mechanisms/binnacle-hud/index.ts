@@ -215,7 +215,11 @@ export default function (pi: ExtensionAPI) {
     const opened = current();
     if (!opened || !isOpen(opened)) return;
     n = opened;
-    if (!n.mark) markNote(n.key, "read");
+    try {
+      if (!n.mark) markNote(n.key, "read");
+    } catch {
+      // The menu still opens, so Copy stays in reach.
+    }
     const head = [n.line, n.stakes && `Why it matters: ${n.stakes}`, n.decision && `Your call: ${n.decision}`].filter(Boolean);
     const body = [...head, "", n.details, n.evidence ? `\nFrom the record: “${n.evidence}”` : "", `\n${n.how}`].join("\n");
     // Copy comes first: Enter makes the first choice even when the window is too short to show it.
