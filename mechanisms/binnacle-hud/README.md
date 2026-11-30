@@ -122,14 +122,15 @@ matters, the call it needs from you, the details and the quoted evidence. Then:
 
 - **Send to the agent now.** Queues the note for a running agent's next model call, or starts a
   turn on an idle one. Sending marks the note `u`, worth receiving. The note says "delivery
-  unconfirmed" and stays listed until the HUD sees it in a request. Then it says "you sent it" and
-  leaves the list. There is no second Send, even if Esc drops the note. Use Copy to paste it
+  unconfirmed" and stays listed until a model replies to a request that holds it. Then it says "you sent it" and
+  leaves the list. Once Pi has the note, there is no second Send, even if Esc drops it.
+  If the HUD cannot save the new status, it gives Pi nothing and says so. Use Copy to paste the note
   yourself, or Dismiss to remove it. Dismiss replaces its `u` mark with `x`.
 - **Copy to the clipboard.** The note's text alone; a terminal's mouse selection copies whole
   screen rows, the session behind the panel included.
 - **Useful, I knew this, Wrong, Dismiss.** The marks `u`, `k`, `w`, `x` below; each closes the
-  note. A note marked Useful while its delivery is unconfirmed stays listed until the HUD sees it
-  in a request or you choose another mark.
+  note. A note marked Useful while its delivery is unconfirmed stays listed until it
+  counts as sent or you choose another mark.
 
 The line above the editor shows the newest open note until you have sent two more prompts.
 
@@ -162,22 +163,24 @@ text in later requests.
 In `forward` mode a note goes to the agent unless the observer judged the agent already knows it:
 
 - **Agent busy:** the note is queued for the run's next model call. It says "steered into the run"
-  once the HUD sees it in a request body. A note that
+  once a model replies to a request that holds it. A note that
   arrives while the run's last model call is still open makes Pi run one more model call to read
   it, so that run costs one extra request (`consent.test.ts`, step 7).
 - **Agent idle:** the note goes out with your next message, even after `/tree`. It says "sent with
-  your message" once the HUD sees it in a request body. A copied session can send it again.
+  your message" once a model replies to a request that holds it. A copied session can send it again.
 
-A note given to Pi says "delivery unconfirmed" until the HUD sees its full text in a request body
-that Pi built. This also applies to a note you send from the menu. "Sent" has the same limits as
-Memory's "Added to a request": it does not mean that a provider received the note, and an extension
-that runs after the HUD can still change the body. A missing login, or an abort before Pi builds
-the body, leaves the note unconfirmed. The same happens if a provider does not give Pi the body, or
-changes the note's text in it. The text was found in the bodies Pi builds for Anthropic Messages,
-OpenAI Responses and OpenAI Completions. Other provider formats were not tried. If Pi's cache
-warming resends a request that holds the note, that body counts too. By reading Pi's code, Pi does
-not resend a request that failed before its body was built, unless an extension overrides its
-choice. This was not run.
+A note given to Pi says "delivery unconfirmed" until two things happen. The HUD sees the note's full
+text in a request body that Pi built, and then the model's reply to that request ends without an
+error or an abort. This also applies to a note you send from the menu. "Sent" does not prove that
+the model read the note: an extension that runs after the HUD can still change the body, and one
+that runs before it can change how the reply ended. A missing login, a failed request, or an abort
+at any point before the reply ends leaves the note unconfirmed. So if you press Esc during a reply,
+the note stays unconfirmed even if the model read it. The next full reply to a request that holds
+the note confirms it. After `/tree` to before the note, no request holds it. The note also stays
+unconfirmed if a provider does not give Pi the body, or if the note's text or details were changed. The text was found in the bodies Pi builds for Anthropic Messages,
+OpenAI Responses and OpenAI Completions. Other provider formats were not tried. Pi's cache
+warming also builds a body, but by reading Pi's code no reply event follows it, so it confirms
+nothing. This was not run.
 
 The HUD cannot tell whether Pi dropped the note. Esc or
 Pi's "restore queued messages" key can drop it. An RPC abort or `/compact` can leave it in Pi's
@@ -189,8 +192,10 @@ newer ones can hide an unconfirmed note until you close some.
 
 This was tested with scripted replies, not in live Pi. `consent.test.ts` runs Pi's real loop on
 1.6.1 and 1.7.0. The scripted provider builds no body, so the tests build an Anthropic one with
-Pi's code and pass it to Pi's hook. They cover stopped and failed runs for steered notes and menu
-Sends. For a note that goes out with your next message, they check only the request and the final
+Pi's code and pass it to Pi's hook. One test instead goes through Pi's own provider loader to its
+OpenAI Responses builder, aborts during the load, and stops before any network use. The tests cover stopped and failed runs for steered notes and menu
+Sends. A failed save is simulated
+by making Pi's save function throw. For a note that goes out with your next message, they check only the request and the final
 status. `index.test.ts` checks its steps on a faked Pi.
 
 A note can repeat text from files, tool output or web pages, including a planted instruction. In

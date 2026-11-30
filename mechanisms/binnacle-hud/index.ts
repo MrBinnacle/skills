@@ -229,13 +229,24 @@ export default function (pi: ExtensionAPI) {
     }
     if (pick === SEND) {
       if (!canSend(latest.how)) return c.ui.notify(`This note was already given to Pi: ${latest.how}.`, "info");
-      // Steer a busy agent before its next model call; start a turn on an idle one.
+      // Steer a busy agent before its next model call; start a turn on an idle one. The status is
+      // saved first: if Pi got the note and the save failed, the menu would offer Send again.
       try {
-        pi.sendMessage({ customType: TYPE, content: quoted(n), display: true, details: { key: n.key, how: "you sent it" } }, { deliverAs: "steer", triggerTurn: true });
+        add({ k: "how", key: n.key, how: "delivery unconfirmed" });
       } catch {
         return c.ui.notify("Could not send the heads-up. It remains in the panel.", "error");
       }
-      add({ k: "how", key: n.key, how: "delivery unconfirmed" });
+      try {
+        pi.sendMessage({ customType: TYPE, content: quoted(n), display: true, details: { key: n.key, how: "you sent it" } }, { deliverAs: "steer", triggerTurn: true });
+      } catch {
+        c.ui.notify("Could not send the heads-up. It remains in the panel.", "error");
+        try {
+          add({ k: "how", key: n.key, how: latest.how });
+        } catch {
+          // It stays unconfirmed, with Copy and no Send.
+        }
+        return;
+      }
       markNote(n.key, "useful"); // sending it says it was worth receiving
     } else if (pick === COPY) {
       const text = [n.line, "", n.details, n.evidence ? `\nFrom the record: "${n.evidence}"` : ""].join("\n").trim();
@@ -406,26 +417,23 @@ export default function (pi: ExtensionAPI) {
   // A note the agent already stated is for the person only. Otherwise a busy agent gets it
   // before its next model call; an idle one gets it with the person's next message.
   function deliver(c: ExtensionContext, note: Note) {
-    let how: How = "for you only";
-    if (!note.agentKnows && mode === "forward") {
-      if (c.isIdle()) how = "waits for your next message";
-      else {
-        try {
-          pi.sendMessage({ customType: TYPE, content: quoted(note), display: true, details: { key: note.key, how: "steered into the run" } }, { deliverAs: "steer" });
-          how = "delivery unconfirmed";
-        } catch {
-          how = "waits for your next message";
-        }
-      }
+    const forward = !note.agentKnows && mode === "forward";
+    const steer = forward && !c.isIdle();
+    // Saved before Pi gets it, so a note Pi holds always has a record.
+    add({ k: "note", note: { ...note, how: steer ? "delivery unconfirmed" : forward ? "waits for your next message" : "for you only" } });
+    if (!steer) return;
+    try {
+      pi.sendMessage({ customType: TYPE, content: quoted(note), display: true, details: { key: note.key, how: "steered into the run" } }, { deliverAs: "steer" });
+    } catch {
+      add({ k: "how", key: note.key, how: "waits for your next message" });
     }
-    add({ k: "note", note: { ...note, how } });
   }
 
-  // A note given to Pi counts as sent only when a request's messages hold it and the provider body
-  // built from them holds its text. Pi resolves the login between the two, so a missing login or
-  // an abort can stop a request that has no body. How a run ends does not show where the note is:
-  // Esc can drop it, and an abort or a failed route can leave it for the next request (Pi 1.6.1, 1.7.0).
-  let preparing: Array<{ key: string; how: How }> = [];
+  // A note given to Pi counts as sent only when a model replied to a request whose messages hold it
+  // and whose body holds its text. An abort can stop a request at each step before the reply, and
+  // Pi still builds some bodies after one. A failed or aborted reply confirms nothing: Esc can drop
+  // a note, and an abort or a failed route can leave it for the next request (Pi 1.6.1, 1.7.0).
+  let preparing: Array<{ key: string; how: How; inBody?: boolean }> = [];
   function prepare(messages: readonly unknown[]) {
     preparing = [];
     for (const m of messages as Array<{ role?: string; customType?: string; details?: { key?: unknown; keys?: unknown; how?: unknown } } | null>) {
@@ -436,11 +444,21 @@ export default function (pi: ExtensionAPI) {
     }
   }
   const bodyHolds = (payload: unknown, text: string) => JSON.stringify(payload).includes(JSON.stringify(text).slice(1, -1));
-  function carried(payload: unknown) {
-    for (const { key, how } of preparing) {
-      const n = state.notes.find((x) => x.key === key);
-      if (n && !SENT.has(n.how) && bodyHolds(payload, quoted(n))) add({ k: "how", key, how });
+  const unsent = (key: string) => state.notes.find((n) => n.key === key && !SENT.has(n.how));
+  function inBody(payload: unknown) {
+    for (const p of preparing) p.inBody = false;
+    for (const p of preparing) {
+      const n = unsent(p.key);
+      p.inBody = !!n && bodyHolds(payload, quoted(n));
     }
+  }
+  // "pending" and "deferred" end a message before the model has answered.
+  const ANSWERED = new Set(["stop", "length", "toolUse"]);
+  function replied(stopReason: string) {
+    const asked = preparing;
+    preparing = []; // the next reply belongs to another request
+    if (!ANSWERED.has(stopReason)) return;
+    for (const { key, how, inBody } of asked) if (inBody && unsent(key)) add({ k: "how", key, how });
   }
 
   // --- events ---------------------------------------------------------------------------------
@@ -487,9 +505,16 @@ export default function (pi: ExtensionAPI) {
     prompts.push(Date.now());
     paint();
     const waiting = mode === "forward" ? state.notes.filter((n) => n.how === "waits for your next message" && !CLOSED.has(n.mark)) : [];
-    if (!waiting.length) return;
-    for (const n of waiting) add({ k: "how", key: n.key, how: "delivery unconfirmed" });
-    return { message: { customType: TYPE, content: waiting.map(quoted).join("\n\n"), display: true, details: { keys: waiting.map((n) => n.key), how: "sent with your message" } } };
+    const given = waiting.filter((n) => {
+      try {
+        add({ k: "how", key: n.key, how: "delivery unconfirmed" });
+        return true;
+      } catch {
+        return false; // it still waits, for the next message
+      }
+    });
+    if (!given.length) return;
+    return { message: { customType: TYPE, content: given.map(quoted).join("\n\n"), display: true, details: { keys: given.map((n) => n.key), how: "sent with your message" } } };
   });
 
   // Pi keeps each earlier value of a section, and models with supportsMidConvoSystemMessages are
@@ -524,15 +549,16 @@ export default function (pi: ExtensionAPI) {
     return changed ? { messages: messages as typeof event.messages } : undefined;
   });
 
-  // The last hook before the provider call sees the body Pi built. The note status and the Memory
-  // receipt record that this body held the text. They do not show that the provider received it.
+  // The last hook before the provider call sees the body Pi built. The Memory receipt records that
+  // this body held the lines. It does not show that the provider received it. A note also needs
+  // the reply to that request.
   // Pi runs this hook for the agent's requests, and when it resends the last one to keep its cache
   // warm. It does not run it for the observer's requests or a /compact summary (Pi 1.6.1, 1.7.0).
   pi.on("before_provider_request", async (event, c) => {
     try {
-      carried(event.payload);
+      inBody(event.payload);
     } catch {
-      // No promotion: the note keeps saying delivery unconfirmed.
+      // This request confirms no note whose text was not checked.
     }
     try {
       if (!permit?.approved.lines.length || permit.delivered || permit.session !== c.sessionManager.getSessionId()) return;
@@ -544,6 +570,9 @@ export default function (pi: ExtensionAPI) {
     }
   });
 
+  pi.on("message_end", async (event) => {
+    if (event.message.role === "assistant") replied(event.message.stopReason);
+  });
   pi.on("turn_end", async (_e, c) => {
     if (watch.turn()) void review(c);
   });
