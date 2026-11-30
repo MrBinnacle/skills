@@ -40,7 +40,11 @@ A solid arrow is a step that can happen. A dashed arrow depends on a rule. The d
 
 In Claude Code, the mod gives heads-ups to Claude automatically and has no setting to stop that. If you would rather read each note before Claude does, do not install this version. In Pi, notes stay with you unless you send one or turn on `forward` mode. Unless you turn it off, Pi's observer makes extra calls to your session's model, which can use your provider's quota or credit. `/hud observer off` stops new reviews.
 
-The Log and Memory belong to one session, but if you copy a Pi session, the copy can keep both without asking again. Going back with `/tree` can also bring back Pi Memory you replaced or withdrew, or drop Memory you approved later, without asking. In Claude Code, whether a Log thought stays out of a later model request has not been verified. Memory's Send question shows your draft lines, and it is not known whether Claude can read that question, even if you do not confirm.
+The Log and the Memory draft belong to one session, and a copy of a Pi session can keep both. In Pi, a Send lasts for one window, until its session starts again, and each window needs its own Send. If you used v4.3.5 or earlier, Pi can send old Memory lines again when the HUD is removed or downgraded, so start a new session first. In Claude Code, a resumed session can keep sending Memory you approved earlier, and the HUD cannot list or withdraw it. To stop using it, start a new session or run `/clear`.
+
+In Claude Code, whether a Log thought stays out of every later model request has not been verified. Memory's Send question shows your draft lines. In a few local runs on Claude Code 2.1.332, the question's text was in no recorded request, and neither were the lines unless Send was chosen. That is not a privacy guarantee.
+
+**If you used Pi with HUD v4.3.0 to v4.3.4,** its saved notes can hold private `!!` output, and they can still be forwarded to the agent. Updating does not remove that text. Pi's `context_edit` is not a verified privacy control either. Read [the limits](mechanisms/binnacle-hud/README.md#when-a-note-reaches-the-agent) before you continue an old session or send its notes.
 
 ## See a guard fire
 

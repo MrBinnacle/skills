@@ -28,9 +28,9 @@ The mod draws a side panel, the Binnacle HUD, next to the chat. The panel has th
 
 The mod adds the lines to Claude Code's own memory section of the system prompt, under the heading "Memory the operator approved at HH:MM:". They go out with every request from Claude's next turn onward. The system prompt is not part of the chat that Claude Code compacts, so the lines stay through a compaction. The mod itself adds no row to the conversation and starts no model turn for a Send. In the test runs, the question's text was in no recorded request. That is not a guarantee (see **Dialogs** below).
 
-**Not in v4.3.5:** press **l** to review the Log. With the HUD field empty, choose **edit copy** beside an older thought. Edit the copy in the field, Tab to the actions, then press **a** to add the edited text to your Memory draft. The original stays in the Log. If the draft differs from the approved snapshot, the Memory view shows both.
+**Since v4.4.0:** press **l** to review the Log. With the HUD field empty, choose **edit copy** beside an older thought. Edit the copy in the field, Tab to the actions, then press **a** to add the edited text to your Memory draft. The original stays in the Log. If the draft differs from the approved snapshot, the Memory view shows both.
 
-**Not in v4.3.5:** press **w** to withdraw approved Memory. The dialog shows the lines being withdrawn. It is not known whether Claude can read the dialog, whatever you choose. Confirm **Withdraw** to clear them from future instructions while retaining the working draft. Earlier messages stay in the conversation. A withdrawal also changes the system prompt, so it has the same one-time cost as a Send (below).
+**Since v4.4.0:** press **w** to withdraw approved Memory. This does not work in a resumed session (see "After you resume a session" below). The dialog shows the lines being withdrawn. Whether Claude can read the Withdraw dialog was not tested. Confirm **Withdraw** to clear them from future instructions while retaining the working draft. Earlier messages stay in the conversation. A withdrawal also changes the system prompt, so it has the same one-time cost as a Send (below).
 
 A Send changes the system prompt, so Claude Code rewrites its prompt cache once. The next request writes the whole conversation to the cache again, which costs more and takes longer than a cached request. Claude also loses its earlier thinking blocks, and Claude Code shows a dim line naming the mod. Requests after that use the cache again.
 
@@ -42,10 +42,10 @@ The line under the Memory heading says where things stand:
 | Sent at HH:MM. Not yet in Claude's instructions. | You sent the lines shown, and the mod has not recorded adding them to the system prompt. It normally adds and records them at Claude's next turn. If this stays after a turn, the lines may not have been added, or the mod may have added them and failed to record it. |
 | In Claude's instructions since HH:MM. | Claude Code put exactly the lines shown into the system prompt at HH:MM, and keeps them on every request. |
 | Changed since Send. The HH:MM version is not yet in Claude's instructions. | You changed the lines after the last Send, and the mod has not recorded adding that Send to the system prompt either. |
-| Changed since Send. Claude has the HH:MM version. | You changed the lines after the last Send. The mod keeps the older lines in Claude's instructions until you send again or, after v4.3.5, withdraw them. |
-| Withdrawal saved. Waiting for the next instructions. (not in v4.3.5) | You withdrew the lines, and the mod has not recorded leaving them out of the system prompt. If it left them out but could not save that record, this can stay. |
-| Withdrawn from Claude's instructions. (not in v4.3.5) | The mod recorded that it left the lines out of its part of the system prompt. |
-| Can't confirm Memory. (not in v4.3.5) | The HUD did not see this session start, so it cannot tell what Claude has. "Send saved at HH:MM." or "Withdrawal saved." before it means only that the HUD saved your choice. See "After you resume a session" below. |
+| Changed since Send. Claude has the HH:MM version. | You changed the lines after the last Send. The mod keeps the older lines in Claude's instructions until you send again or, since v4.4.0, withdraw them. |
+| Withdrawal saved. Waiting for the next instructions. (since v4.4.0) | You withdrew the lines, and the mod has not recorded leaving them out of the system prompt. If it left them out but could not save that record, this can stay. |
+| Withdrawn from Claude's instructions. (since v4.4.0) | The mod recorded that it left the lines out of its part of the system prompt. |
+| Can't confirm Memory. (since v4.4.0) | The HUD did not see this session start, so it cannot tell what Claude has. "Send saved at HH:MM." or "Withdrawal saved." before it means only that the HUD saved your choice. See "After you resume a session" below. |
 
 The mod says the lines are in Claude's instructions only after its hook has added them to the memory section. A Send alone does not make that claim.
 
@@ -53,7 +53,7 @@ Memory goes to the main conversation. A subagent that is already running keeps t
 
 If Claude Code refuses to save the Send, the HUD shows "Not sent." and the reason while the lines are the ones that Send carried. The reason goes away when you change the lines or when they match the last Send. The previous Send stays in force. To change a line, remove it and add the new wording.
 
-**Not in v4.3.5:** if Claude Code refuses to save a withdrawal, the HUD shows "Not withdrawn." and the reason while those lines are still the approved ones. The lines stay approved. If the HUD cannot save the reason for a refused Send or withdrawal, a notice shows the same text. If a line cannot be added to Memory, a notice says "Memory save failed. No line was added."
+**Since v4.4.0:** if Claude Code refuses to save a withdrawal, the HUD shows "Not withdrawn." and the reason while those lines are still the approved ones. The lines stay approved. If the HUD cannot save the reason for a refused Send or withdrawal, a notice shows the same text. If a line cannot be added to Memory, a notice says "Memory save failed. No line was added."
 
 **v4.3.5 cannot withdraw Memory.** In v4.3.5, clearing the draft does not remove the lines you sent. Sending new lines replaces them.
 
@@ -62,9 +62,9 @@ If Claude Code refuses to save the Send, the HUD shows "Not sent." and the reaso
 Claude Code can keep sending the Memory lines that a session already had when you resume it, with `claude --continue` or with `/resume`. The HUD opens with empty Memory, so it cannot list those lines or withdraw them. A Send or withdrawal you make after resuming may not reach Claude.
 
 - **In v4.3.5, the status can be wrong after you resume.** It can say "Not sent." while Claude still has the old lines. If you send Memory before your first prompt, it can say "In Claude's instructions" when the lines are not there. Do not rely on it in a resumed session.
-- **After v4.3.5,** the HUD says "Can't confirm Memory." in a resumed session. It says the same when it first loads partway through a session, or cannot read how many prompts the session has had.
+- **Since v4.4.0,** the HUD says "Can't confirm Memory." in a resumed session. It says the same when it first loads partway through a session, or cannot read how many prompts the session has had.
 
-To stop using the old lines, start a new session or run `/clear`. In the tests below, neither carried the old lines over (`/clear` was tested only on code after v4.3.5). Earlier requests are not recalled, and the old session still has the lines if you resume it.
+To stop using the old lines, start a new session or run `/clear`. In the tests below, neither carried the old lines over (`/clear` was tested only on unreleased code after v4.3.5). Earlier requests are not recalled, and the old session still has the lines if you resume it.
 
 ## Heads-ups reach Claude with no key press
 
@@ -132,7 +132,7 @@ The mod's `tsconfig.json` extends `.claude-plugin/types/tsconfig.json`, which is
 
 The side panel needs fullscreen (`/tui fullscreen`) and a window at least 110 columns wide. A click on the panel also puts the cursor in the field.
 
-**While Claude is replying:** in v4.3.5, Claude Code holds `/hud` until the reply ends. What you type before then goes to the prompt, and Enter sends it to Claude. After v4.3.5, `/hud` opens at once. In either version, type a thought only when the panel says "enter keeps it in Log".
+**While Claude is replying:** in v4.3.5, Claude Code holds `/hud` until the reply ends. What you type before then goes to the prompt, and Enter sends it to Claude. Since v4.4.0, `/hud` opens at once. In either version, type a thought only when the panel says "enter keeps it in Log".
 
 Claude Code adds each command and its reply to the conversation, and Claude can read them. The replies to `/hud` and `/log` do not include your thought.
 
@@ -156,7 +156,7 @@ If you type text after `/log`, the mod keeps nothing and asks you to use the dia
 
 - Keeping a thought starts no model turn, and the mod adds nothing to the conversation or the unfinished Claude prompt.
 - The command line and the mod's reply are part of the conversation, so neither one carries the thought.
-- The Log lasts until you leave the session. A new session starts with an empty Log. In a test after v4.3.5, so did a session resumed in a new Claude Code process. Copy out any thought you need before you exit.
+- The Log lasts until you leave the session. A new session starts with an empty Log. In a test on unreleased code after v4.3.5, so did a session resumed in a new Claude Code process. Copy out any thought you need before you exit.
 - The Log keeps the newest 100 thoughts. When a new thought arrives, the oldest one is dropped. The list of thoughts that failed to save also keeps its newest 100.
 - The mod keeps the first 2000 characters of a thought or a Memory line and drops the rest. When the mod cuts a thought it kept, `/log` says so in its reply, and the HUD says so in a notice. A thought that failed to save is cut the same way, without a notice.
 - In the side panel, a long thought, a Memory line, or the details of an opened heads-up shows at most three lines, so the field stays in view. The strip shows an opened heads-up whole, because it hides the field while the heads-ups are open. This needs Claude Code 2.1.326 or later. An older Claude Code shows the whole text, because it refuses the setting that stops a row at three lines.
@@ -191,7 +191,7 @@ On 2026-11-23 the heads-up path was checked against the Claude Code 2.1.331 bina
 
 On Claude Code 2.1.332 on Windows, on 2026-11-29, in live terminal sessions with made-up text. A local test server gave scripted replies and recorded the main conversation's requests. No real model was used:
 
-- **Code after v4.3.5, in a new session:** an approved line was in the system prompt of the next request. After a withdrawal, the next request did not have it.
+- **Unreleased code after v4.3.5, in a new session:** an approved line was in the system prompt of the next request. After a withdrawal, the next request did not have it.
 - **Code after v4.3.5, after `/clear`:** the next request did not have the old line, and the HUD said "Not sent."
 - **Code after v4.3.5, after `--continue` and after `/resume`:** requests still had the old line. A line sent before the first prompt after `--continue` was not in the next request. The HUD said "Can't confirm Memory." each time. It also said so after `/compact`, an exit and `--continue`, but no prompt followed that resume.
 - **v4.3.5, with `--continue` only:** the same two request results, with the wrong statuses described above. A new session's first request did not have the old line.
