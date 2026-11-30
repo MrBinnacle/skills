@@ -15,8 +15,10 @@ import type { Outcome, Tip } from '../types'
 // builtin tier (a person-installed mod cannot sit there), and on disk only
 // its own store file. Two limits stand: another installed plugin may rewrite
 // the built-in's value on its way through, and any program running as the
-// person can write that store file. So a heads-up goes to Claude only as
+// person can write that store file. So this mod submits a heads-up only as
 // quoted data, never as the person's words, and only after they choose it.
+// The /tips replies that show it are display-only. Claude Code before 2.1.326
+// ignores that flag (per its docs). On 2.1.332 it kept them from Claude (#756).
 const SOURCE_NAME = 'cc-plugin-you-should-know'
 const SOURCE_FILE = `${SOURCE_NAME}_builtin-`
 const STORE_DIR = 'plugins/store'
@@ -443,7 +445,7 @@ export const register: Register = (on, options: PluginOptions) => {
     if (word === 'why') {
       await markShown($, current.line)
 
-      return { text: current.explanation || 'No details came with this one.' }
+      return { text: current.explanation || 'No details came with this one.', isTextDisplayOnly: true }
     }
 
     if (word === 'do') {
@@ -463,7 +465,7 @@ export const register: Register = (on, options: PluginOptions) => {
       void $.clock.sleep(0).then(() => requestAsk($, current, true)).catch(() => undefined)
     }
 
-    return { text: cardText(current) }
+    return { text: cardText(current), isTextDisplayOnly: true }
   })
 
   // The computer's card: the row's own heads-up, with buttons until settled.
