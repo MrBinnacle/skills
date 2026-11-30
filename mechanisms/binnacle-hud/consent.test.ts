@@ -500,7 +500,7 @@ test.skipIf(!found)("at any window size, Enter sends Memory only when every line
   expect(widths.map((w) => fewest(w, w) - fewest(w, w - 7))).toEqual(widths.map(() => ids.length));
 }, 30_000);
 
-test.skipIf(!found)("a note that Esc drops from the queue is not shown as sent, and Send is offered again", async () => {
+test.skipIf(!found)("a note that Esc drops from the queue stays unconfirmed, with Copy and no Send", async () => {
   const line = "The agent is dropping a column with no backup.";
   const { first: window } = await opened("dropped");
   await window.prompt("/hud observer forward");
@@ -518,7 +518,7 @@ test.skipIf(!found)("a note that Esc drops from the queue is not shown as sent, 
     return say("Done; still working on the migration.")(ai);
   };
   agentScript = [...run(7).slice(0, -1), esc];
-  let mark = calls.length;
+  const mark = calls.length;
   await window.prompt("Keep working on the migration.");
   observerGate = undefined;
   await window.waitForIdle();
@@ -526,26 +526,116 @@ test.skipIf(!found)("a note that Esc drops from the queue is not shown as sent, 
   await window.prompt("Carry on.");
   expect(agentCalls(mark).some((c) => c.text.includes(line))).toBe(false);
 
-  const dropped = await openNote(window, line);
-  expect(dropped.body).not.toContain("steered into the run");
-  expect(dropped.body).toEndWith("dropped before it reached the agent");
-  expect(dropped.options).toContain(SEND);
+  const unseen = await openNote(window, line);
+  expect(unseen.options).not.toContain(SEND);
+  expect(unseen.options).toContain("Copy to the clipboard");
+  expect(unseen.body).toEndWith("delivery unconfirmed");
+  window.dispose();
+}, 30_000);
 
-  // Send again: the next request carries it once, and the note is then sent and closed.
+test.skipIf(!found)("a menu Send that Esc drops stays listed and useful, with Copy and no Send, until Dismiss", async () => {
+  const line = "The agent deleted the staging bucket.";
+  const { first: window } = await opened("send-dropped");
+  await window.prompt("/hud observer panel");
+  const key = () => hud(window).find((d: any) => d.note?.line === line)?.note.key;
+  const marks = () => hud(window).filter((d: any) => d.k === "mark" && d.key === key()).map((d: any) => d.mark);
+  observerReplies = [note(line, false)];
+  agentScript = run(3);
+  await window.prompt("Clean up after the migration.");
+  await until(() => !!key(), "the note");
+  await window.waitForIdle();
+  const mark = calls.length;
+  agentScript = [async (ai: any) => {
+    await openNote(window, line, SEND);
+    window.clearQueue();
+    void window.abort();
+    return say("Ok.")(ai);
+  }];
+  await window.prompt("Keep going.");
+  await window.waitForIdle();
+  agentScript = [say("Ok.")];
+  await window.prompt("Carry on.");
+  expect(agentCalls(mark).some((c) => c.text.includes(line))).toBe(false);
+
+  const unseen = await openNote(window, line);
+  expect(unseen.menu?.some((o) => o.endsWith(line))).toBe(true);
+  expect(unseen.options).not.toContain(SEND);
+  expect(unseen.options).toContain("Copy to the clipboard");
+  expect(unseen.body).toEndWith("delivery unconfirmed");
+  expect(marks()).toEqual(["read", "useful"]);
+  await openNote(window, line, "Dismiss");
+  expect((await openNote(window, line)).menu?.some((o) => o.endsWith(line))).toBe(false);
+  window.dispose();
+}, 30_000);
+
+// Pi saves a note to the transcript, then a virtual model's router fails before any request is
+// built. The run ends unstopped, and the next request holds the note, so a Send would add a copy.
+for (const [name, forward] of [["steered note", true], ["menu Send on an idle agent", false]] as const) test.skipIf(!found)(`a ${name} whose route fails stays unconfirmed with no Send, and the next request holds it once`, async () => {
+  const line = `The agent is dropping a column with no backup (${name}).`;
+  const { first: window } = await opened(`route-${forward}`);
+  await window.prompt(`/hud observer ${forward ? "forward" : "panel"}`);
+  const key = () => hud(window).find((d: any) => d.note?.line === line)?.note.key;
+  const physical = window.model;
+  let failed = 0;
+  window.modelRuntime.registerVirtualModel({
+    provider: `router-${forward}`, id: "auto", name: "auto",
+    route: async (req: any) => {
+      if (failed || !JSON.stringify(req.messages).includes(line)) return { model: physical, thinkingLevel: "off" };
+      failed++;
+      if (forward) throw new Error("Router found no candidate for this request");
+      return { model: { provider: "nowhere", id: "none" }, thinkingLevel: "off" };
+    },
+  });
+  // The observer reads the session's model, so the router is chosen only once the note exists.
+  const useRouter = () => window.setModel(window.modelRuntime.getModel(`router-${forward}`, "auto"));
+  let mark = calls.length;
+  observerReplies = [note(line, false)];
+  if (forward) {
+    let release = () => {};
+    observerGate = new Promise((r) => (release = r));
+    agentScript = [...run(7).slice(0, -1), async (ai: any) => {
+      release();
+      await until(() => !!key(), "the steered note");
+      await useRouter();
+      return say("Done; still working on the migration.")(ai);
+    }];
+    await window.prompt("Keep working on the migration.");
+    observerGate = undefined;
+  } else {
+    agentScript = run(3);
+    await window.prompt("Clean up after the migration.");
+    await until(() => !!key(), "the note");
+    await window.waitForIdle();
+    await useRouter();
+    mark = calls.length;
+    await openNote(window, line, SEND);
+    await until(() => failed > 0, "the failed route");
+  }
+  await window.waitForIdle();
+  expect(failed).toBe(1);
+  expect(agentCalls(mark).some((c) => c.text.includes(line))).toBe(false);
+  expect(window.sessionManager.getEntries().filter((e: any) => e.type === "custom_message" && JSON.stringify(e).includes(line))).toHaveLength(1);
+
+  const unseen = await openNote(window, line);
+  expect(unseen.menu?.some((o) => o.endsWith(line))).toBe(true);
+  expect(unseen.options).not.toContain(SEND);
+  expect(unseen.options).toContain("Copy to the clipboard");
+  expect(unseen.body).toEndWith("delivery unconfirmed");
+
   mark = calls.length;
   agentScript = [say("Ok.")];
-  await openNote(window, line, SEND);
-  await until(() => agentCalls(mark).length > 0, "the run Send starts");
+  await window.prompt("Carry on.");
   await window.waitForIdle();
-  expect(agentCalls(mark).filter((c) => c.text.includes(line))).toHaveLength(1);
-  expect(howOf(window, key())).toBe("you sent it");
-  expect((await openNote(window, line)).menu?.some((o) => o.endsWith(line))).toBe(false);
+  expect(agentCalls(mark).map((c) => c.text.split(line).length - 1)).toEqual([1]);
+  const sent = forward ? "steered into the run" : "you sent it";
+  expect(hud(window).filter((d: any) => d.k === "how" && d.key === key() && d.how === sent)).toHaveLength(1);
+  expect(howOf(window, key())).toBe(sent);
   window.dispose();
 }, 30_000);
 
 // An abort that does not clear Pi's queue (RPC "abort", compact) leaves the steered note there, also
 // across a reload, and Pi hands it to the next run. The HUD cannot see that queue, so it says nothing new.
-for (const after of ["prompt", "send", "compact", "reload"] as const) test.skipIf(!found)(`a note an abort leaves in Pi's queue is not called dropped and reaches the agent once (then ${after})`, async () => {
+for (const after of ["prompt", "send", "compact", "reload"] as const) test.skipIf(!found)(`a note an abort leaves in Pi's queue stays unconfirmed and reaches the agent once (then ${after})`, async () => {
   const line = "The agent is dropping a column with no backup.";
   const { first: window } = await opened(`left-${after}`);
   await window.prompt("/hud observer forward");
@@ -579,8 +669,8 @@ for (const after of ["prompt", "send", "compact", "reload"] as const) test.skipI
   } else await window.prompt("Carry on.");
   await window.waitForIdle();
   expect(agentCalls(mark).map((c) => c.text.split(line).length - 1)).toEqual([1]);
-  expect(settled).toBe("queued for the agent");
   expect(offered).not.toContain(SEND);
+  expect(settled).toBe("delivery unconfirmed");
   expect(howOf(window, key())).toBe("steered into the run");
   window.dispose();
 }, 30_000);

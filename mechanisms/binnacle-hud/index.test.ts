@@ -331,23 +331,69 @@ describe("alt+h menu: the person acts on a heads-up without leaving the prompt",
     expect(h.sent).toHaveLength(1);
     expect(h.sent[0]!.options).toEqual({ deliverAs: "steer", triggerTurn: true });
     expect(h.sent[0]!.message.content).toContain("The agent skipped the migration test.");
-    expect(how(h)).toEqual(["queued for the agent"]);
+    expect(how(h)).toEqual(["delivery unconfirmed"]);
+    expect(h.widgets.at(-1)![0]).toContain("1 heads-up");
     await request(h);
     await request(h);
-    expect(how(h)).toEqual(["queued for the agent", "you sent it"]);
+    expect(how(h)).toEqual(["delivery unconfirmed", "you sent it"]);
+    expect(marks(h)).toEqual(["read", "useful"]);
+    expect(h.widgets.at(-1)![0]).not.toContain("heads-up");
+    await h.run("hud", "");
+    expect(h.asked.at(-1)!.some((o: string) => o.startsWith("1."))).toBe(false);
+  });
+  test("a menu Send that no request holds stays listed with Copy and no Send, keeps its mark, and Dismiss removes it", async () => {
+    for (const aborted of [true, false]) {
+      const h = await raise(["1.", "Send"]);
+      await h.emit("agent_settled", { aborted });
+      const menus: Array<{ title: string; options: string[] }> = [];
+      let pick = "";
+      h.ctx.ui.select = async (title: string, options: string[]) => {
+        menus.push({ title, options });
+        return options.find((o) => o.startsWith("1.")) ?? options.find((o) => o === pick);
+      };
+      await h.run("hud", "");
+      expect(menus).toHaveLength(2);
+      expect(menus[1]!.options).not.toContain("Send to the agent now");
+      expect(menus[1]!.options).toContain("Copy to the clipboard");
+      expect(menus[1]!.options).not.toContain("Useful: worth receiving"); // it has that mark already
+      expect(menus[1]!.title).toEndWith("delivery unconfirmed");
+      expect(how(h)).toEqual(["delivery unconfirmed"]);
+      expect(marks(h)).toEqual(["read", "useful"]);
+      expect(h.sent).toHaveLength(1);
+
+      pick = "Dismiss";
+      await h.run("hud", "");
+      expect(marks(h)).toEqual(["read", "useful", "dismissed"]);
+      menus.length = 0;
+      await h.run("hud", "");
+      expect(menus).toHaveLength(1);
+      expect(h.widgets.at(-1)![0]).not.toContain("heads-up");
+    }
+  });
+  test("a forwarded note marked Useful stays listed until a request holds it", async () => {
+    const h = harness([NOTE()], { idle: false, picks: ["1.", "Useful"] });
+    await h.emit("session_start");
+    await h.run("hud", "observer forward");
+    await h.turns(REVIEW_EVERY);
+    await h.run("hud", "");
+    const listed = async () => (await h.run("hud", ""), h.asked.at(-1)!.some((o: string) => o.startsWith("1.")));
+    expect(await listed()).toBe(true);
+    await h.emit("context_with_system", { messages: h.sent.map((s: any) => ({ role: "custom", ...s.message })) });
+    expect(await listed()).toBe(false);
     expect(marks(h)).toEqual(["read", "useful"]);
   });
-  test("a sent note dropped from the queue opens again and offers Send", async () => {
-    const h = await raise(["1.", "Send", "1."]);
-    await h.emit("agent_settled", { aborted: true }); // Pi may still hold it for the next run
-    expect(how(h)).toEqual(["queued for the agent"]);
-    await h.emit("agent_settled", { aborted: false });
-    expect(how(h)).toEqual(["queued for the agent", "dropped before it reached the agent"]);
-    expect(marks(h)).toEqual(["read", "useful", "read"]);
-    await h.run("hud", "");
-    expect(h.asked.at(-1)).toContain("Send to the agent now");
+  test("a note that goes with the next message is sent only once a request holds it, and goes once", async () => {
+    const h = harness([NOTE()]);
+    await h.emit("session_start");
+    await h.run("hud", "observer forward");
+    await h.turns(REVIEW_EVERY);
+    const { result } = await h.start();
+    expect(how(h)).toEqual(["delivery unconfirmed"]);
+    expect((await h.start()).result).toBeUndefined();
+    for (let i = 0; i < 2; i++) await h.emit("context_with_system", { messages: [{ role: "custom", ...result.message }] });
+    expect(how(h)).toEqual(["delivery unconfirmed", "sent with your message"]);
   });
-  test("a steered note offers no Send while queued, is sent once a request holds it, and offers Send if dropped", async () => {
+  test("a steered note offers no Send, before or after a request holds it, and no end of a run or reload changes its status", async () => {
     const seen: string[][] = [];
     const steer = async () => {
       const h = harness([NOTE()], { idle: false });
@@ -367,21 +413,14 @@ describe("alt+h menu: the person acts on a heads-up without leaving the prompt",
     await kept.run("hud", "");
     expect(seen.at(-1)).not.toContain("Send to the agent now");
 
-    const dropped = await steer();
-    await dropped.emit("agent_settled", { aborted: false }); // "restore queued messages" clears the queue without an abort
-    expect(how(dropped)).toEqual(["dropped before it reached the agent"]);
-    await dropped.run("hud", "");
-    expect(seen.at(-1)).toContain("Send to the agent now");
-
-    const reopened = await steer();
-    await reopened.emit("session_start"); // Pi's queue survives a reload
-    expect(how(reopened)).toEqual([]);
-  });
-  test("a sent note offers no second send", async () => {
-    const h = await raise(["1.", "Send"]);
-    // a sent note is closed (marked useful), so the menu no longer lists it
-    await h.run("hud", "");
-    expect(h.asked.at(-1)!.some((o: string) => o.startsWith("1."))).toBe(false);
+    for (const [event, data] of [["agent_settled", { aborted: false }], ["agent_settled", { aborted: true }], ["session_start", {}]] as const) {
+      const unseen = await steer();
+      await unseen.emit(event, data);
+      await unseen.run("hud", "");
+      expect(seen.at(-1)).not.toContain("Send to the agent now");
+      expect(unseen.entries.find((e: any) => e.data?.k === "note").data.note.how).toBe("delivery unconfirmed");
+      expect(how(unseen)).toEqual([]);
+    }
   });
   test("marking from the menu closes the note and sends nothing", async () => {
     const h = await raise(["1.", "Wrong"]);
@@ -556,7 +595,7 @@ test("a heads-up delivered while its menu is open cannot start a second turn", a
     return "Send to the agent now";
   };
   await h.run("hud", "");
-  expect(h.entries.some(e => e.data?.how === "sent with your message")).toBe(true);
+  expect(h.entries.some(e => e.data?.how === "delivery unconfirmed")).toBe(true);
   expect(h.sent).toHaveLength(0);
 });
 

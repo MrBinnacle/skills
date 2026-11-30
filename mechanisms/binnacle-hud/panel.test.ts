@@ -22,6 +22,11 @@ test("a closed heads-up leaves the panel", () => {
   const text = panel({ notes: [{ ...note, mark: "useful" }] }).render(60).join("");
   expect(text).not.toContain("Skipped test");
 });
+test("a useful heads-up stays on the panel as read while its delivery is unconfirmed, and any other closing mark removes it", () => {
+  const rows = (mark: "useful" | "known" | "wrong" | "dismissed") => panel({ notes: [{ ...note, mark, how: "delivery unconfirmed" as any }] }).render(60).join("\n");
+  expect(rows("useful")).toContain("◇ Skipped test");
+  for (const mark of ["known", "wrong", "dismissed"] as const) expect(rows(mark)).not.toContain("Skipped test");
+});
 test("the panel takes no keys: it has no input handler", () => {
   expect("handleInput" in panel({})).toBe(false);
 });
