@@ -162,22 +162,31 @@ text in later requests.
 In `forward` mode a note goes to the agent unless the observer judged the agent already knows it:
 
 - **Agent busy:** the note is queued for the run's next model call. It says "steered into the run"
-  once the HUD sees it in a request. A note that
+  once the HUD sees it in a request body. A note that
   arrives while the run's last model call is still open makes Pi run one more model call to read
   it, so that run costs one extra request (`consent.test.ts`, step 7).
 - **Agent idle:** the note goes out with your next message, even after `/tree`. It says "sent with
-  your message" once the HUD sees it in a request. A copied session can send it again.
+  your message" once the HUD sees it in a request body. A copied session can send it again.
 
-A note given to Pi says "delivery unconfirmed" until the HUD sees it in a request. This also
-applies to a note you send from the menu. "Sent" means the HUD saw the note in a request Pi built.
-It does not mean a provider received it. The HUD cannot tell whether Pi dropped the note. Esc or
+A note given to Pi says "delivery unconfirmed" until the HUD sees its full text in a request body
+that Pi built. This also applies to a note you send from the menu. "Sent" has the same limits as
+Memory's "Added to a request": it does not mean that a provider received the note, and an extension
+that runs after the HUD can still change the body. A missing login, or an abort before Pi builds
+the body, leaves the note unconfirmed. The same happens if a provider does not give Pi the body, or
+changes the note's text in it. The text was found in the bodies Pi builds for Anthropic Messages,
+OpenAI Responses and OpenAI Completions. Other provider formats were not tried. The HUD cannot tell whether Pi dropped the note. Esc or
 Pi's "restore queued messages" key can drop it. An RPC abort or `/compact` can leave it in Pi's
 queue, also across `/reload`. If a virtual model cannot choose a model, the run can fail after Pi
 saved the note, and the next request then holds it. The HUD cannot tell these cases apart, so an
 unconfirmed note offers Copy and no Send. After a real Esc, or if the note never goes out, there
-is no second Send. Copy is the way out. Tested with scripted replies on Pi 1.6.1 and 1.7.0, not in
-live Pi: all three paths on Pi's real loop (`consent.test.ts`), and on a faked Pi
-(`index.test.ts`). The failed-route tests cover steered notes and menu Sends.
+is no second Send. Copy is the way out. The panel and the menu list the four newest open notes, so
+newer ones can hide an unconfirmed note until you close some.
+
+This was tested with scripted replies, not in live Pi. `consent.test.ts` runs Pi's real loop on
+1.6.1 and 1.7.0. The scripted provider builds no body, so the tests build an Anthropic one with
+Pi's code and pass it to Pi's hook. They cover stopped and failed runs for steered notes and menu
+Sends. For a note that goes out with your next message, they check only the request and the final
+status. `index.test.ts` checks its steps on a faked Pi.
 
 A note can repeat text from files, tool output or web pages, including a planted instruction. In
 `forward` mode nothing asks you before it reaches the agent. How often an agent follows one has

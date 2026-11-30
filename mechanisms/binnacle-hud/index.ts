@@ -223,7 +223,10 @@ export default function (pi: ExtensionAPI) {
     const pick = await c.ui.select(body, options);
     if (epoch !== branchEpoch) return;
     const latest = current();
-    if (!latest || !isOpen(latest)) return;
+    if (!latest || !isOpen(latest)) {
+      if (pick !== undefined) c.ui.notify("This note left the list while its menu was open, so your choice was not applied.", "info");
+      return;
+    }
     if (pick === SEND) {
       if (!canSend(latest.how)) return c.ui.notify(`This note was already given to Pi: ${latest.how}.`, "info");
       // Steer a busy agent before its next model call; start a turn on an idle one.
@@ -418,15 +421,25 @@ export default function (pi: ExtensionAPI) {
     add({ k: "note", note: { ...note, how } });
   }
 
-  // A note given to Pi counts as sent only when a request's messages hold it. How a run ends does
-  // not show where the note is: Esc can drop it, and an abort or a failed route can leave it for
-  // the next request (Pi 1.6.1, 1.7.0).
-  function carried(messages: readonly unknown[]) {
+  // A note given to Pi counts as sent only when a request's messages hold it and the provider body
+  // built from them holds its text. Pi resolves the login between the two, so a missing login or
+  // an abort can stop a request that has no body. How a run ends does not show where the note is:
+  // Esc can drop it, and an abort or a failed route can leave it for the next request (Pi 1.6.1, 1.7.0).
+  let preparing: Array<{ key: string; how: How }> = [];
+  function prepare(messages: readonly unknown[]) {
+    preparing = [];
     for (const m of messages as Array<{ role?: string; customType?: string; details?: { key?: unknown; keys?: unknown; how?: unknown } } | null>) {
       if (m?.role !== "custom" || m.customType !== TYPE) continue;
       const { key, keys, how } = m.details ?? {};
       for (const n of state.notes.filter((x) => x.key === key || (Array.isArray(keys) && keys.includes(x.key))))
-        if (!SENT.has(n.how)) add({ k: "how", key: n.key, how: SENT.has(how as How) ? (how as How) : "steered into the run" });
+        preparing.push({ key: n.key, how: SENT.has(how as How) ? (how as How) : "steered into the run" });
+    }
+  }
+  const bodyHolds = (payload: unknown, text: string) => JSON.stringify(payload).includes(JSON.stringify(text).slice(1, -1));
+  function carried(payload: unknown) {
+    for (const { key, how } of preparing) {
+      const n = state.notes.find((x) => x.key === key);
+      if (n && !SENT.has(n.how) && bodyHolds(payload, quoted(n))) add({ k: "how", key, how });
     }
   }
 
@@ -486,9 +499,9 @@ export default function (pi: ExtensionAPI) {
   pi.on("context_with_system", async (event, c) => {
     type Message = { role?: string; sections?: Record<string, string | null> };
     try {
-      carried(event.messages);
+      prepare(event.messages);
     } catch {
-      // No promotion: the note keeps saying delivery unconfirmed.
+      // A note that was not read here keeps saying delivery unconfirmed.
     }
     let changed = false;
     const messages = (event.messages as Message[]).map((m) => {
@@ -511,12 +524,18 @@ export default function (pi: ExtensionAPI) {
     return changed ? { messages: messages as typeof event.messages } : undefined;
   });
 
-  // The last hook before the provider call sees the body Pi built. The receipt records that this
-  // body held the approved lines. It does not show that the provider received it.
+  // The last hook before the provider call sees the body Pi built. The note status and the Memory
+  // receipt record that this body held the text. They do not show that the provider received it.
+  // Pi runs this hook for the agent's requests, not for the observer's or a /compact summary.
   pi.on("before_provider_request", async (event, c) => {
     try {
+      carried(event.payload);
+    } catch {
+      // No promotion: the note keeps saying delivery unconfirmed.
+    }
+    try {
       if (!permit?.approved.lines.length || permit.delivered || permit.session !== c.sessionManager.getSessionId()) return;
-      if (!JSON.stringify(event.payload).includes(JSON.stringify(memoryText(permit.approved)).slice(1, -1))) return;
+      if (!bodyHolds(event.payload, memoryText(permit.approved))) return;
       permit.delivered = { at: permit.approved.at, since: Date.now() };
       refold();
     } catch {
