@@ -41,8 +41,8 @@ function writeMode(mode: Mode, path = settingsPath()) {
 /**
  * Binnacle HUD for Pi: a Log of thoughts kept beside the session, a Memory the person approves
  * into the agent's system prompt, and an observer that reads the session every few turns and
- * raises what the person should know. The Log never reaches a model; Memory reaches it only
- * after Send; a note goes to the agent unless the agent already stated it.
+ * raises what the person should know. The HUD does not insert the Log into requests; it adds
+ * approved Memory and forwards notes only under its own routing rules. Pi's session file is not private.
  */
 export default function (pi: ExtensionAPI) {
   let ctx: ExtensionContext | undefined;
@@ -221,7 +221,7 @@ export default function (pi: ExtensionAPI) {
       // The menu still opens, so Copy stays in reach.
     }
     const head = [n.line, n.stakes && `Why it matters: ${n.stakes}`, n.decision && `Your call: ${n.decision}`].filter(Boolean);
-    const body = [...head, "", n.details, n.evidence ? `\nFrom the record: “${n.evidence}”` : "", `\n${n.how}`].join("\n");
+    const body = [...head, "", n.details, n.evidence ? `\nFrom the record: “${n.evidence}”` : "", `\n${n.how === "for you only" ? "Not forwarded by the HUD; saved in the session" : n.how}`].join("\n");
     // Copy comes first: Enter makes the first choice even when the window is too short to show it.
     const options = [COPY, ...(canSend(n.how) ? [SEND] : []), ...NOTE_MARKS.filter(([, mark]) => mark !== n.mark).map(([label]) => label)];
     const pick = await c.ui.select(body, options);
@@ -269,7 +269,7 @@ export default function (pi: ExtensionAPI) {
 
   async function logPrompt(c: ExtensionContext) {
     const epoch = branchEpoch;
-    const text = await dialog(() => c.ui.input("Keep a thought in the Log", "never reaches the model"));
+    const text = await dialog(() => c.ui.input("Keep a thought in the Log", "Saved in the session; the agent can read the file"));
     if (epoch === branchEpoch && text && keep(text)) c.ui.notify("Kept in the Log.", "info");
   }
 
@@ -314,7 +314,7 @@ export default function (pi: ExtensionAPI) {
       permit = { approved: { lines, at: Date.now() }, delivered: null, session };
       refold();
       c.ui.notify(lines.length
-        ? "Approved for this window. The next request Pi prepares can include these lines. After a reload, or in a reopened or copied session or another window, Memory stays out until you Send again."
+        ? "Approved for this window. The next request Pi prepares can include these lines. After a reload, or in a reopened or copied session or another window, the HUD adds no Memory until you Send again."
         : "Withdrawn. This window adds no Memory to requests. Your draft stays.", "info");
     } finally {
       if (confirming === ticket) confirming = undefined;
@@ -372,8 +372,7 @@ export default function (pi: ExtensionAPI) {
     const look = lookAt(branch);
     if (!look.upTo || !look.turns.trim()) return;
     watch.reviewed();
-    const by = (m?: Mark) => state.notes.filter((n) => n.mark === m).map((n) => n.line);
-    const text = userMessage({ ...look, raised: state.notes.filter((n) => !n.mark || n.mark === "read").map((n) => n.line), known: [...by("known"), ...by("useful")], dismissed: by("dismissed") });
+    const text = userMessage(look);
     const ac = (looking = new AbortController());
     try {
       const reply = await c.modelRegistry.complete(
@@ -560,6 +559,10 @@ export default function (pi: ExtensionAPI) {
     return changed ? { messages: messages as typeof event.messages } : undefined;
   });
 
+  // Pi can replay a saved request after Memory approval changes. The decision event does not
+  // identify the saved request, so stop refreshes while this HUD is loaded. Ordinary cache options are unchanged.
+  pi.on("cache_warming_decision", () => ({ action: "stop" }));
+
   // The last hook before the provider call sees the body Pi built. The Memory receipt records that
   // this body held the lines. It does not show that the provider received it. A note also needs
   // the reply to that request.
@@ -613,7 +616,7 @@ export default function (pi: ExtensionAPI) {
 
   // --- commands and keys ----------------------------------------------------------------------
   pi.registerCommand("log", {
-    description: "Keep a thought in the Binnacle Log. It never reaches the model.",
+    description: "Keep a thought in the Binnacle Log. Saved text can be read from the session file.",
     handler: async (args, c) => {
       ctx = c;
       if (!args.trim()) return logPrompt(c);
@@ -631,7 +634,7 @@ export default function (pi: ExtensionAPI) {
       if (word === "close") return panel?.done();
       if (word === "observer") {
         const want = MODES.find((m) => m === rest[0]);
-        if (!want) return c.ui.notify(`Observer is ${mode}. /hud observer off stops it; panel keeps notes with you; forward also gives them to the agent.`, "info");
+        if (!want) return c.ui.notify(`Observer is ${mode}. /hud observer off stops it; panel does not auto-forward notes; forward can give them to the agent.`, "info");
         try {
           writeMode(want);
         } catch {
@@ -641,7 +644,7 @@ export default function (pi: ExtensionAPI) {
         mode = want;
         // A note still waiting for a message stays with the person once forwarding stops.
         if (want !== "forward") for (const n of state.notes.filter((x) => x.how === "waits for your next message")) add({ k: "how", key: n.key, how: "for you only" });
-        return c.ui.notify(`Observer ${want === "off" ? "off" : want === "panel" ? "on, notes stay with you" : "on, notes also go to the agent"}. This applies to every session.`, "info");
+        return c.ui.notify(`Observer ${want === "off" ? "off" : want === "panel" ? "on, no automatic forwarding" : "on, notes may go to the agent"}. This applies to every session.`, "info");
       }
       if (word === "add") {
         const text = clip(rest.join(" "));

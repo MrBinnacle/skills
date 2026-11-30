@@ -90,13 +90,10 @@ export function lookAt(turns: readonly Turn[], end: number, from: number): strin
   const start = Math.max(from, compact + 1);
   const fresh = turns.slice(start, end + 1).map((t) => t.msg);
   const request = fresh.some((m) => m.role === "user") ? undefined : turns.slice(0, start).findLast((t) => t.human)?.msg;
-  const raised = turns.slice(0, end + 1).filter((t) => t.msg.role === "custom" && t.msg.customType === TYPE)
-    .map((t) => (textOf((t.msg as { content: unknown }).content).match(/·\s*([^\n]+)/)?.[1] ?? "").trim()).filter(Boolean);
   return userMessage({
     request: request ? serialize([request], TYPE).replace(/^\[Person\]: /, "") : "",
     summary: compact >= 0 ? turns[compact]!.compact! : "",
     turns: newest(serialize(fresh, TYPE), TRANSCRIPT_CHARS),
-    raised, known: [], dismissed: [],
   });
 }
 

@@ -5,22 +5,21 @@
 The Binnacle HUD for Pi. It is a rewrite for Pi of the Claude Code mod in
 [`mods/binnacle-hud/`](../../mods/binnacle-hud/README.md), not a port, and it has three parts:
 
-- **Log.** Thoughts you keep beside the session. They never reach a model request. Pi saves the
+- **Log.** Thoughts you keep beside the session. The HUD does not deliberately add them to model requests. Pi saves the
   Log in the session file. Forget removes a thought from the Log, but its earlier record stays in
   that file, and exports and copies can hold it too. A copy made from a point after you kept a
   thought and before you used Forget has that thought in its Log again.
-- **Memory.** Lines you choose to give the agent. They reach its requests only after you send
-  them, and they stay through `/compact`. Since v4.4.0, a Send lasts for one window, until its
+- **Memory.** Lines you choose to give the agent. The HUD adds them to the agent's instructions only after you Send,
+  and the approval stays through `/compact`. Since v4.4.0, a Send lasts for one window, until its
   session starts again.
 - **Observer.** A second model call that reads the new turns at natural pauses. It raises at most
   one note, and only when it can quote the line in the record that supports it.
 
-The consent rules are tested end to end. `consent.test.ts` runs Pi's real agent loop, session
+**Shared storage, not a private vault.** Pi saves the Log, Memory draft and notes in its session file. By default the agent's shell tool has the path to that file. The agent can read saved text into its requests; the observer can then read the resulting tool output. Forget does not erase earlier records.
+
+The HUD's own routing rules are tested end to end. `consent.test.ts` runs Pi's real agent loop, session
 store and extension loader, with only the model's replies scripted. It captures the requests that
-its scripted model receives. It does not cover Pi's cache warming. It checks that the Log and an unsent Memory draft never reach any request; that sent
-Memory reaches the agent, also after `/compact`, and never the observer; that after a reload, a
-reopened file, a copy or a resume, Memory stays out until a new Send; and that a note reaches
-the agent only under the rule below, and not after you leave `forward`. With the unit tests beside
+its scripted model receives. These scripted journeys do not cover an agent reading its session file or Pi's cache warming. In the captured requests they check that the HUD does not insert Log thoughts or unsent drafts; that the approved Memory section reaches agent requests, including after `/compact`, but is not added to observer requests; that the HUD adds no Memory after session start without a new Send; and that note forwarding follows the routing rules below. With the unit tests beside
 it, it goes red on each of eleven faults planted in `index.ts` and `observer.ts` (checked
 2026-11-26, Pi 1.6.1). Both files changed after that run, including the code for sending Memory and
 checking that it arrived, and the run has not been repeated on this release. On 2026-11-29, twelve
@@ -40,7 +39,7 @@ those patches the way a provider reads them.
 | `/hud add <line>`, `/hud send` | Adds a Memory line; sends Memory after you confirm the lines. Sending an empty Memory withdraws it. See "Memory since v4.4.0" below. |
 | **Review Log and draft Memory** in the menu (since v4.4.0) | Select any retained thought and edit a copy. Saving adds it to the draft. The original stays in the Log. |
 | **Withdraw approved Memory** or `/hud withdraw` (since v4.4.0) | Shows the approved lines, or only their number in a short window, and asks you to confirm. Your draft stays. See "Memory since v4.4.0" below. |
-| `/hud observer off\|panel\|forward` | Sets the observer for every session. `off` makes no call. In `panel`, the default, the agent does not get a note unless you send it. `forward` also gives a note to the agent. In both modes, each review sends saved note headlines to the observer's model, except notes marked Wrong. The status "for you only" means that the agent has not been given the note. It does not cover observer reviews. Stored in `binnacle-hud.json` in Pi's agent directory; another running Pi reads it when its next session starts. After you leave `forward`, a note that was still waiting does not go to the agent with your next message. |
+| `/hud observer off\|panel\|forward` | Sets the observer for every session. `off` makes no call. In `panel`, the default, the HUD does not automatically forward notes to the agent. `forward` can do so. The HUD omits saved note headlines from observer input and still checks exact repeats locally. A reworded repeat can still be raised, including in forward mode after the first note was dismissed. The note status "Not forwarded by the HUD; saved in the session" describes HUD routing, not access to saved text. Stored in `binnacle-hud.json` in Pi's agent directory; another running Pi reads it when its next session starts. After you leave `forward`, a note that was still waiting does not go to the agent with your next message. |
 | `/hud close` | Closes the panel. |
 
 **Memory since v4.4.0.** Memory is a draft until you Send it. When you confirm the
@@ -57,15 +56,7 @@ line above the editor says "Memory not sent". `/tree` and `/compact` keep this w
 they keep its Withdraw. A Send or a Withdraw saves nothing, so a failed or half-written save cannot
 change either one.
 
-**Pi can resend approved lines after a Withdraw, a new Send or a reload.** To keep its cache warm, Pi
-can resend the last agent request it built, to the same model. No HUD step rebuilds that copy, so it
-can still hold the lines you approved before. The HUD's "adds no Memory to requests" message does not
-cover it. Agent requests that Pi builds later follow your latest choice. On Pi 1.7.0, after a Withdraw
-and after a reload, Pi sent two warming requests with a test line each time. The next agent request
-did not have it. This used Pi's own warming timer, a scripted provider, a shortened cache lifetime
-and a raised price. The check called the session's `reload()` directly. It does not show how often
-this happens. The new Send case was read in the code and not run. A real provider, a resumed or
-reopened session, and these cases on Pi 1.6.1 were not tested.
+**Cache refreshes.** To keep its cache warm, Pi can resend its last agent request. After a Withdraw, a new Send or a reload, that copy can still hold the lines you approved before. While the v4.4.0 HUD is loaded, it asks Pi to stop automatic cache refreshes. This does not change ordinary request caching or global settings. Another extension can override the decision, and a refresh already in flight cannot be recalled. This can increase the cost or latency of a later request. On Pi 1.6.1 and 1.7.0, Pi sent no refresh after a Send, a Withdraw, a new Send with a different line, or a reload. Without the stop, Pi sent two in each case, each with the line approved first. When an extension that loaded after the HUD chose to warm, Pi still sent them. These checks used Pi's own warming timer, a scripted provider, a shortened cache lifetime and a raised price. They called the session's `reload()` directly. They do not show how often Pi refreshes or what the stop costs. No real provider was used.
 
 **Each window has its own approval.** If the same session is open in two Pi windows, a Send in one
 adds nothing in the other, and a Withdraw in one does not stop the other. Withdraw in each window
@@ -159,7 +150,7 @@ The observer runs on the session's model, at first after every 6 agent turns, or
 hands back with at least 3 turns unread. It runs one look at a time, and never starts an agent
 turn on its own; only your Send does.
 
-Since v4.3.5, the observer is not sent `!!` commands or their output (tested with scripted replies
+Since v4.3.5, the HUD excludes `!!` command entries and their output when serializing observer turns (tested with scripted replies
 on Pi 1.6.1 and 1.7.0, not in live Pi). **v4.3.0 to v4.3.4 can send them.** The leak was reproduced
 with scripted replies on v4.3.3 and v4.3.4; in v4.3.0 to v4.3.2 it was found only by reading the
 code.
@@ -181,23 +172,26 @@ observer off in an old version is not a tested protection:
 text. No update removes, hides or marks such a note, v4.4.0 included, and the HUD cannot tell which
 notes have that text. Its text can still go to a model:
 
-- **In observer reviews, automatically, in `panel` and `forward` mode.** Each review sends the
-  headlines of the session's saved notes to its model, so the observer does not repeat them. It
-  leaves out only notes marked Wrong. You do not have to send the note. This includes notes you
-  dismissed, and a session you resume or copy.
+- **In earlier HUD versions, during observer reviews.** Those versions sent saved note headlines
+  automatically, including dismissed notes. v4.4.0 omits that separate list; an old headline may
+  still be present in a session turn or summary, or in text the agent reads from a file.
 - **In `forward` mode, to the agent, automatically.** A note that waits for your next message goes to the agent
   with that message, and nothing asks you first. This includes a session you resume or copy.
 - **In any mode, to the agent, if you choose Send** for a note that the agent has not been given.
 - **In any mode, if the note was already given to Pi.** It can be in the session's messages. Later
-  agent requests, cache warming and `/compact` can then send it, and a reply or summary can repeat it
-  to the observer. This was read in the code and not run.
+  agent requests and summaries for `/compact`, `/tree` and `/bug` can repeat it, and a reply or summary
+  can repeat it to the observer. Earlier versions can also replay requests through cache warming.
+- **From the session file.** The agent can read saved notes and other HUD text into its requests,
+  and the observer can read the resulting tool output. Scripted checks on Pi 1.7.0 showed the file
+  route and the `/tree` and `/bug` summaries. The summary checks called Pi's session methods
+  directly. No real provider was used.
 
 If you used `!!` for something private with one of those versions, do not continue that session or a
 copy of it, and do not send its notes. Turning the observer off, marking a note Wrong, Forget and a
 new session do not remove saved text or recall what was already sent. None of them is a tested
 protection.
 
-These checks used made-up notes, not old private ones. In a simulated Pi, observer requests held the
+These checks used made-up notes, not old private ones. Before the headline-list change, simulated Pi observer requests held the
 headlines of unread, Useful, I knew this, dismissed and waiting notes, and not the one marked Wrong.
 In live Pi 1.7.0, with a local server in place of the model, an observer request held the headline of
 a new sample note. In a simulated Pi, on unreleased code before v4.4.0, the HUD gave Pi a waiting
@@ -249,14 +243,13 @@ model read the note: an extension that runs after the HUD can still change the b
 runs before it can change how the reply ended. A missing login, a failed request, or an abort at any
 point before the reply ends leaves the note unconfirmed. So if you press Esc during a reply, the
 note stays unconfirmed even if the model read it. The next full reply to a request that holds the
-note confirms it. After `/tree` to before the note, no request holds it. The note also stays
+note confirms it. After `/tree` to before the note, the earlier forwarded message is no longer on the active branch, so later agent requests do not include that message. If you choose a summary, the request that writes it can hold the note, and the saved summary can repeat it. The saved text stays readable in the session file. The note also stays
 unconfirmed if a provider does not give Pi the body, or if the note's text or details were changed.
 With one model in each of ten provider formats, a test note was found in the body and then
 confirmed by a scripted reply: Anthropic Messages, OpenAI Responses, OpenAI Completions, Google, Mistral, Codex,
-pi-messages, Azure, Vertex and Bedrock. Other formats were not tried. Pi's cache warming also builds
-a body, but by reading Pi's code no reply event follows it, so it confirms nothing by itself. If a
-warming body without the note arrives during a request that holds it, the note can stay unconfirmed
-until the next full reply to a request that holds it. Both were run by forcing a warming request, not with its timer.
+pi-messages, Azure, Vertex and Bedrock. Other formats were not tried. Before the cache-refresh control, Pi's warming path also built
+a body without a reply event, so it confirmed nothing by itself. A warming body without the note could delay confirmation.
+Both behaviors were run by forcing a warming request, not with its timer. The current HUD asks Pi to stop refreshes while loaded.
 
 The HUD cannot tell whether Pi dropped the note. Esc or
 Pi's "restore queued messages" key can drop it. An RPC abort or `/compact` can leave it in Pi's
@@ -346,7 +339,9 @@ model/on.cfg --view model/view.mjs --out <new dir>`, and `off.cfg` for the broke
 
 ## What the observer prompt measures
 
-The prompt that ships is `observer-2026-11-28`. It is `observer-2026-11-27` with two more
+The prompt that ships is `observer-2026-11-30`. It is `observer-2026-11-28` without the lists of
+earlier notes. No model replay has measured that change, including how often it repeats a note in
+other words. `observer-2026-11-28` is `observer-2026-11-27` with two more
 fields in each note, `stakes` (who it reaches or what it costs, with the facts that bound it)
 and `decision` (the call only you can make, or none). Both came from marks on two live notes on
 2026-11-27, not from a replay; the numbers below are for `observer-2026-11-27`, and live marks

@@ -101,6 +101,22 @@ describe("Log", () => {
 });
 
 describe("Memory", () => {
+  test("cache refreshes stop even without a current approval", async () => {
+    const h = harness();
+    const warm = () => h.emit("cache_warming_decision", { action: "warm" });
+    await h.emit("session_start");
+    expect(await warm()).toEqual({ action: "stop" });
+    await h.run("hud", "add A");
+    await h.run("hud", "send");
+    expect(await warm()).toEqual({ action: "stop" });
+    await h.run("hud", "withdraw");
+    expect(await warm()).toEqual({ action: "stop" });
+    await h.run("hud", "add B");
+    await h.run("hud", "send");
+    expect(await warm()).toEqual({ action: "stop" });
+    await h.emit("session_start");
+    expect(await warm()).toEqual({ action: "stop" });
+  });
   test("a draft adds nothing to a request; a Send adds the lines, and they are saved nowhere but the draft", async () => {
     const h = harness();
     await h.emit("session_start");
@@ -280,14 +296,36 @@ describe("observer", () => {
     expect(h.entries.some((e) => e.data?.k === "note")).toBe(false);
     expect(h.sent).toHaveLength(0);
   });
-  test("a note cannot ground itself on an earlier note", async () => {
+  test("a quote found only in an earlier note does not ground a new one", async () => {
     const first = "The agent skipped the migration test.";
     const h = harness([NOTE(), NOTE({ note: "Another thing entirely happened here.", evidence: first })]);
     await h.emit("session_start");
     await h.turns(REVIEW_EVERY * 2);
     expect(h.requests).toHaveLength(2);
-    expect(JSON.stringify(h.requests[1])).toContain(first); // it is in <already_raised>, which is not the record
+    expect(JSON.stringify(h.requests[1])).not.toContain(first);
     expect(h.entries.filter((e) => e.data?.k === "note")).toHaveLength(1);
+  });
+  test("saved note headlines are not replayed in either observer mode", async () => {
+    for (const mode of ["panel", "forward"]) {
+      const h = harness();
+      await h.emit("session_start");
+      await h.run("hud", "observer " + mode);
+      const marks = [undefined, "read", "known", "dismissed", "wrong", "useful"];
+      for (const [i, mark] of marks.entries()) {
+        h.entries.push({ type: "custom", customType: TYPE, id: `saved-${i}`, data: {
+          k: "note", note: { key: `saved-${i}`, tag: "heads-up", line: `LEGACY_HEADLINE_${i}`, details: `LEGACY_DETAILS_${i}`,
+            agentKnows: false, at: i, how: "for you only", mark },
+        } });
+      }
+      await h.emit("session_start");
+      await h.turns(REVIEW_EVERY);
+      expect(h.requests).toHaveLength(1);
+      expect(JSON.stringify(h.requests[0])).not.toContain("LEGACY_HEADLINE_");
+      expect(JSON.stringify(h.requests[0])).not.toContain("LEGACY_DETAILS_");
+      expect(h.entries.filter((e) => e.data?.k === "note")).toHaveLength(marks.length);
+      expect(h.sent).toHaveLength(0);
+      await h.run("hud", "observer panel");
+    }
   });
   test("each note carries the prompt version and its evidence", async () => {
     const h = harness([NOTE()]);

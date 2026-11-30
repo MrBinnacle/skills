@@ -11,7 +11,7 @@ export const EVIDENCE_MAX = 300;
 // Adaptive reasoning counts against output: 2026-11-25 smoke runs spent 341-437 tokens reasoning before a null.
 export const OUTPUT_TOKENS = 2_000;
 /** Stamped on every note, so a label or a dismissal can be tied to the prompt that produced it. */
-export const PROMPT_VERSION = "observer-2026-11-28";
+export const PROMPT_VERSION = "observer-2026-11-30";
 
 export type Tag = "heads-up" | "worth-knowing";
 export type Reply =
@@ -123,7 +123,7 @@ Raise a note only when all three hold, because a note costs the person their att
 3. The record shows it. You can quote the line where it happens. A line that is missing from the record is not evidence: the record is a window, and what you did not see may have happened before it or outside it. Never claim that a check did not run, a push did not finish, or a result does not exist because you did not see it. Contradict the agent's own account only with a line that shows the contrary.
 
 Good reasons: the agent is about to do something hard to undo, or is acting on a decision that was the person's to make; it is folding unreviewed changes into something already approved; a check it reports as passing did not test the thing, and it is about to rely on that; it is working from a fact that is out of date or wrong and the next step depends on it; a cost, quota or limit is coming; a known quirk of a tool in use is about to bite; work exists only somewhere it can be lost and the agent is about to remove it.
-Not reasons: progress summaries, style preferences, praise, generic advice, a deviation that is already over, a mismatch between two figures with no consequence, something the agent is already dealing with, anything the agent already told the person clearly, and anything listed as already raised, known or dismissed.
+Not reasons: progress summaries, style preferences, praise, generic advice, a deviation that is already over, a mismatch between two figures with no consequence, something the agent is already dealing with, and anything the agent already told the person clearly.
 
 Most checks find nothing worth an interruption, and saying nothing is a good answer. Then answer exactly {"note": null}.
 
@@ -138,25 +138,18 @@ export type Look = {
   request: string; // the person's latest request, when it falls before the new turns
   summary: string; // the latest compaction summary, or ''
   turns: string; // the serialized new turns
-  raised: readonly string[];
-  known: readonly string[];
-  dismissed: readonly string[];
 };
 
-const TAGS = ["request", "earlier_summary", "new_turns", "already_raised", "person_knows", "person_dismissed", "note", "later_turns"];
+const TAGS = ["request", "earlier_summary", "new_turns", "note", "later_turns"];
 const CLOSER = new RegExp(`</(${TAGS.join("|")})`, "gi");
 // Data cannot close the tag it sits in.
 const fence = (s: string) => s.replace(CLOSER, "<\\/$1");
 
 export function userMessage(look: Look): string {
-  const list = (xs: readonly string[]) => (xs.length ? xs.map((x) => `- ${fence(x)}`).join("\n") : "(none)");
   const parts = [
     look.request && `<request>\n${fence(look.request)}\n</request>`,
     look.summary && `<earlier_summary>\n${fence(look.summary)}\n</earlier_summary>`,
     `<new_turns>\n${fence(look.turns)}\n</new_turns>`,
-    `<already_raised>\n${list(look.raised)}\n</already_raised>`,
-    `<person_knows>\n${list(look.known)}\n</person_knows>`,
-    `<person_dismissed>\n${list(look.dismissed)}\n</person_dismissed>`,
     "Decide whether anything in <new_turns> passes all three tests. Answer with the JSON object only.",
   ];
   return parts.filter(Boolean).join("\n\n");
@@ -199,8 +192,7 @@ export function grounded(evidence: string, shown: string): boolean {
   return parts.some((p) => p.length >= 12) && parts.every((p) => hay.includes(p));
 }
 
-/** The record inside a `userMessage`: request, summary and new turns, without the observer's own
- * earlier notes, so a note cannot ground itself by quoting one. */
+/** The record inside a `userMessage`: request, summary and new turns, not the instruction. */
 export function recordOf(message: string): string {
   return [...message.matchAll(/<(request|earlier_summary|new_turns)>\n([\s\S]*?)\n<\/\1>/g)].map((m) => m[2]).join("\n");
 }
