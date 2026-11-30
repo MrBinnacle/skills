@@ -379,6 +379,14 @@ test('an answer typed under Other is no choice: the heads-up stays waiting', { o
   expect((await tips($)).text).toBe(cardText(TIP))
 })
 
+// The flag is what the host reads; a request capture on Claude Code 2.1.332 showed it is honoured (#756).
+test('replies that hold the heads-up are for the person, not for Claude', async ($, on) => {
+  await engineBeneath($, on, TIP)
+
+  expect(await tips($)).toMatchObject({ text: cardText(TIP), isTextDisplayOnly: true })
+  expect(await tips($, 'why')).toMatchObject({ text: TIP.explanation, isTextDisplayOnly: true })
+})
+
 test('another plugin running /tips do or /tips via changes nothing', async ($, on) => {
   const { prompts } = await engineBeneath($, on, TIP)
   const asPlugin = (args: string) =>
