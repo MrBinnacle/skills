@@ -169,21 +169,13 @@ never has. A recheck from an earlier review can also read it before the edit is 
 starts was run, on Pi 1.6.1 and 1.7.0, with Pi's order copied by hand and not in live Pi. The rest
 comes from Pi 1.7.0's code and this HUD's. An edit alone does not start a new review.
 
-**If an extension uses these edits to keep text private, turn the observer off before you use it.**
-Run `/hud observer off`, then quit and reopen every other Pi window. In each window, run
-`/hud observer` and check that the line starts with `Observer is off`. If it does not, do not use
-that extension for private text there. Keep the observer off in every window while you use it.
-Turning it off does not undo what was already sent, and on v4.3.3 it does not cancel a review that
-is already open.
-
-- **v4.3.0 to v4.3.5 ignore these edits even after Pi saves them.** If you turn the observer back
-  on in that session, or in a resumed or copied one, it can send the original. Keep it off whenever
-  you open any of those sessions with one of these versions.
-- **In code after v4.3.5,** you can turn it back on after you stop using the extension and Pi has
-  saved its edits. A new review then follows them while they are on the current branch. If `/tree`
-  goes back to before an edit, the agent and the observer can both read the original.
-
-This advice comes from reading the code and has not been run.
+**Do not rely on `context_edit` to keep text from the observer.** The HUD has no tested way to do
+that. v4.3.0 to v4.3.5 ignore an edit even after Pi saves it. If the observer runs in a session that
+holds the original, including a resumed or copied one, it can send the original. This is also true
+when the observer was off while the text arrived. Later code follows a saved edit only while it is
+on the current branch. After `/tree` goes back to before the edit, or in a copy made from before
+it, the agent and the observer can both read the original. The cases with the observer off and
+with a resumed or copied session come from reading the code and have not been run.
 
 An extension that changes a request without a `context_edit` does not change what the observer reads.
 The fix was tested with Pi's real session code, a scripted observer and a faked extension surface,
