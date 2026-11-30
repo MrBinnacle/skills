@@ -87,18 +87,30 @@ These limits remain:
   The HUD cannot tell whether a withdrawal is really missing, so it can also withdraw lines you
   still want. This can happen with an empty file that you open with `--session`, also when you run
   `/reload` there before your first message. If the withdrawal cannot be saved, the HUD leaves
-  Memory out and tries again before each run and each request. The old lines can come back if you
-  first reopen the session without this HUD and send a message. They can also come back if every try
-  fails, but Pi saves a message and you then reopen or copy the session.
+  Memory out and tries again before each run and each request. **It remembers to do this only until
+  you run `/reload`, close the session or switch to another one.**
+- **Old lines can come back without asking** when a session has a message from you or the agent, but
+  the saved decisions that the HUD reads leave out a later withdrawal or replacement. For example,
+  every try to save the withdrawal above can fail while Pi saves a message. `/reload`, reopening or
+  copying the session then brings the lines back. So can reopening it first without this HUD and
+  sending a message. Some copies also leave out a later decision, as described below. If it matters
+  that lines stay out, check the status after `/reload`, reopening, copying or importing a session.
+  If Memory is approved, run `/hud withdraw` before your next message.
+- If Pi reports an error and does not save a Send or withdrawal, the HUD says "Not sent." or "Not
+  withdrawn." with the reason. **The earlier decision still applies, so lines you tried to withdraw
+  can still be in requests.** Try again. If this continues, start a new session.
 - If a save stops before the record says that it is a decision, nothing marks it as one. If Pi has
   added anything after it, the earlier decision applies. If you did not see "Saved to the session
   file" after an error, check the status and repeat the Send or withdrawal.
 - If Pi reports an error when the HUD records that a request had your latest decision, that request
   still follows the decision. The status does not count that request, and the HUD tries again on the
   next one.
-- A copied session (`/clone` or `/fork`) has only the decisions on the path it copies. If the copy
-  has approved lines and no message from you or the agent, the HUD withdraws them and tells you,
-  even if you still want them. Your draft on that path stays. If the copy has a message, and its path
+- A copied session has only the decisions on the path it copies. This includes `/clone`, `/fork`,
+  and `/export` to a JSONL file followed by `/import`. If a `/clone` or `/fork` copy has approved
+  lines and no message from you or the agent, the HUD withdraws them and tells you, even if you
+  still want them. Your draft on that path stays. This also happens if you `/fork` at the first
+  message of a session where you sent Memory before it, or copy a session that Pi does not save
+  (`--no-session`) before its first message. If a copy or an import has a message, and its path
   leaves out a later withdrawal or replacement, the old lines can come back without asking. If
   copying a session stops partway, the copy can have a message and an old Send but not the later
   withdrawal. The HUD cannot detect that. This limit comes from reading Pi's code and was not run.

@@ -355,7 +355,15 @@ export default function (pi: ExtensionAPI) {
         : c.ui.confirm(title, tui ? short : question));
       if (!yes || confirming !== ticket) return;
       refold();
-      decide(lines);
+      let refused = "";
+      try {
+        decide(lines);
+      } catch (error) {
+        refused = String(error);
+        refold(); // all or part of the record may be in the file
+      }
+      const applies = JSON.stringify(state.approved?.lines ?? []) === JSON.stringify(lines);
+      if (refused && !applies && state.saved !== "unknown") return c.ui.notify(`${lines.length ? "Not sent" : "Not withdrawn"}. Pi did not save this decision (${refused}). The earlier decision still applies. Try again. If this continues, start a new session.`, "error");
       if (state.saved === "unknown") return c.ui.notify(`Your ${lines.length ? "Send" : "withdrawal"} could not be confirmed in the session file. This window leaves Memory out of requests. Another window, or this session when you reopen it, may use an older decision. Try again. If Pi cannot save messages either, start a new session.`, "error");
       const kept = state.saved === "none" ? " Not saved to a file: none exists for this session." : " Saved to the session file.";
       c.ui.notify(`${lines.length ? "Approved." : "Withdrawn."}${kept} The next request Pi prepares ${lines.length ? "can include these lines" : "leaves the lines out"}.`, "info");
