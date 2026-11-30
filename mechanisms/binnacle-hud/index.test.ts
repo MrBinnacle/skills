@@ -602,20 +602,43 @@ describe("withdrawal feedback", () => {
     expect(strip(h)).toContain("Memory withdrawn");
   });
 
-  test("a Send or withdrawal that Pi refuses to save says so, and the earlier decision still applies", async () => {
+  test("a Send or withdrawal that Pi refuses to save keeps Memory out, and trying again works after the clock moves back", async () => {
+    const clock = Date.now;
+    try {
+      for (const [command, text] of [["withdraw", "Your withdrawal could"], ["send", "Your Send could"]] as const) {
+        const { h } = await sent();
+        expect((await h.start()).sections[SECTION]).toContain("- ");
+        await h.run("hud", "add a newer line");
+        const save = h.entries.push;
+        h.entries.push = () => { throw new Error("the disk is full"); };
+        Date.now = () => clock() + 60_000;
+        await h.run("hud", command).catch(() => {}); // Pi shows only the error itself
+        Date.now = clock;
+        h.entries.push = save;
+        const notice = h.notes.at(-1);
+        await h.emit("session_tree");
+        expect((await h.start()).sections[SECTION]).toBeUndefined();
+        expect(notice).toStartWith(text);
+        expect(notice).toContain("the disk is full");
+        await h.run("hud", command);
+        expect((await h.start()).sections[SECTION]?.includes("a newer line") ?? false).toBe(command === "send");
+        expect(h.notes.at(-1)).toStartWith(command === "send" ? "Approved." : "Withdrawn.");
+        // Another session's decision is not held back by this one's.
+        h.entries.length = 0;
+        h.say("user", "another session");
+        h.entries.push({ type: "custom", customType: TYPE, data: { k: "approve", lines: ["its own line"], at: 1 } });
+        await h.emit("session_start");
+        expect((await h.start()).sections[SECTION]).toContain("its own line");
+      }
+    } finally {
+      Date.now = clock;
+    }
+  });
+
+  test("a decision that Pi saves before it reports an error applies", async () => {
     const { h } = await sent();
-    const before = (await h.start()).sections[SECTION]!;
-    expect(before).toContain("- ");
     await h.run("hud", "add a newer line");
     const save = h.entries.push;
-    for (const [command, text] of [["withdraw", "Not withdrawn."], ["send", "Not sent."]] as const) {
-      h.entries.push = () => { throw new Error("the disk is full"); };
-      await h.run("hud", command).catch(() => {}); // Pi shows only the error itself
-      h.entries.push = save;
-      expect((await h.start()).sections[SECTION]).toBe(before);
-      expect(h.notes.at(-1)).toStartWith(text);
-      expect(h.notes.at(-1)).toContain("the disk is full");
-    }
     // An error can also come after the record is saved, and then the new decision applies.
     for (const [command, text, kept] of [["send", "Approved.", true], ["withdraw", "Withdrawn.", false]] as const) {
       h.entries.push = (e: unknown) => { save.call(h.entries, e); throw new Error("the disk is full"); };

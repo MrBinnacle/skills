@@ -91,6 +91,7 @@ export default function (pi: ExtensionAPI) {
   let confirming: symbol | undefined;
   const dialogs = new Set<symbol>();
   let trustFrom = 0; // until a decision this new is read from the file, finishWithdrawal() keeps trying to save one
+  let decided = 0; // the person's latest decision here. Pi can drop one it fails to save, so Memory stays out until the HUD finds one this new
   let prompts: number[] = []; // when the person sent each prompt this session
 
   const noteWithdrawal = () => {
@@ -101,12 +102,12 @@ export default function (pi: ExtensionAPI) {
     const failed = state.saved === "unknown";
     state = fold(ctx.sessionManager.getEntries(), ctx.sessionManager.getBranch());
     try {
-      const approved = savedApproval(ctx.sessionManager.getSessionFile(), Math.max(trustFrom, state.approved?.at ?? 0));
+      const approved = savedApproval(ctx.sessionManager.getSessionFile(), Math.max(trustFrom, decided, state.approved?.at ?? 0));
       if (approved !== undefined) {
         Object.assign(state, { approved, saved: "read" });
         if (trustFrom && !approved?.lines.length) noteWithdrawal();
         trustFrom = 0;
-      } else if (trustFrom) throw new Error("the session file is missing");
+      } else if (trustFrom || (state.approved?.at ?? 0) < decided) throw new Error("the latest decision is missing");
     } catch {
       state.saved = "unknown";
       state.delivered = null;
@@ -119,8 +120,9 @@ export default function (pi: ExtensionAPI) {
     refold();
   };
   // Pi's appendEntry can return before anything is written. refold() checks the file.
-  const decide = (lines: string[]) => {
-    const rec: Rec = { k: "approve", lines, at: Math.max(Date.now(), (state.approved?.at ?? 0) + 1, (state.delivered?.at ?? 0) + 1) };
+  const nextAt = () => Math.max(Date.now(), (state.approved?.at ?? 0) + 1, (state.delivered?.at ?? 0) + 1);
+  const decide = (lines: string[], at = nextAt()) => {
+    const rec: Rec = { k: "approve", lines, at };
     add(rec);
     if (state.saved === "unknown") add(rec); // the first copy may be joined to a damaged record, which ends that line
   };
@@ -357,14 +359,12 @@ export default function (pi: ExtensionAPI) {
       refold();
       let refused = "";
       try {
-        decide(lines);
+        decide(lines, (decided = nextAt()));
       } catch (error) {
-        refused = String(error);
-        refold(); // all or part of the record may be in the file
+        refused = ` (${error})`;
+        refold(); // Pi can report an error after it saves the record
       }
-      const applies = JSON.stringify(state.approved?.lines ?? []) === JSON.stringify(lines);
-      if (refused && !applies && state.saved !== "unknown") return c.ui.notify(`${lines.length ? "Not sent" : "Not withdrawn"}. Pi did not save this decision (${refused}). The earlier decision still applies. Try again. If this continues, start a new session.`, "error");
-      if (state.saved === "unknown") return c.ui.notify(`Your ${lines.length ? "Send" : "withdrawal"} could not be confirmed in the session file. This window leaves Memory out of requests. Another window, or this session when you reopen it, may use an older decision. Try again. If Pi cannot save messages either, start a new session.`, "error");
+      if (state.saved === "unknown") return c.ui.notify(`Your ${lines.length ? "Send" : "withdrawal"} could not be confirmed in the session file${refused}. This window leaves Memory out of requests until it can confirm a decision at least this new. An older decision may be used after you run /reload, if you reopen, copy or switch sessions, or in another window. Try again. If Pi cannot save messages either, start a new session.`, "error");
       const kept = state.saved === "none" ? " Not saved to a file: none exists for this session." : " Saved to the session file.";
       c.ui.notify(`${lines.length ? "Approved." : "Withdrawn."}${kept} The next request Pi prepares ${lines.length ? "can include these lines" : "leaves the lines out"}.`, "info");
     } finally {
@@ -504,7 +504,7 @@ export default function (pi: ExtensionAPI) {
     ctx = c;
     prompts = [];
     mode = readMode();
-    trustFrom = 0;
+    trustFrom = decided = 0;
     refold();
     if (state.approved?.lines.length && !c.sessionManager.getEntries().some((e) => e.type === "message" && ["user", "assistant"].includes(e.message.role))) {
       if (state.saved !== "none") {

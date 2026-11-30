@@ -414,6 +414,57 @@ test.skipIf(!found).each(["a torn record", "a failed save"])("a withdrawal saved
   expect(saved.at(-1).data.lines).toEqual([]);
 }, 30_000);
 
+const CUTS: [string, (text: string) => number][] = [
+  ["before writing anything", () => 0],
+  ["before the record names a decision", () => 20],
+  ["halfway", (text) => text.length >> 1],
+];
+test.skipIf(!found).each(CUTS.flatMap(([where, cut]) => (["withdraw", "send"] as const).map((command) => [command, where, cut] as const)))("after a %s that stops %s, the earlier lines stay out of every request until it is saved", async (command, where, cut) => {
+  const { SessionManager } = await import(pathToFileURL(join(PI, "dist", "index.js")).href);
+  const [old, next] = [`OLD ${command} ${where}`, `NEXT ${command} ${where}`];
+  const store = SessionManager.create(dir, join(dir, `${command} ${where}`));
+  const file = store.getSessionFile();
+  let window = await start(store);
+  const ask = async (text: string) => {
+    const from = calls.length;
+    agentScript = [say("Ok.")];
+    await window.prompt(text);
+    const call = agentCalls(from)[0]!;
+    return [await copies(call, old), await copies(call, next)];
+  };
+  await window.prompt(`/hud add ${old}`);
+  await window.prompt("/hud send");
+  expect(await ask("Carry the line.")).toEqual([each(1), each(0)]);
+  // The same number of lines, so only their text tells the two decisions apart.
+  store.appendCustomEntry("binnacle-hud", { k: "draft", lines: [next] });
+
+  const save = store._persist;
+  let refused = 0;
+  store._persist = function (entry: any) {
+    if (entry.data?.k !== "approve") return save.call(this, entry);
+    const text = JSON.stringify(entry);
+    appendFileSync(file, text.slice(0, cut(text)));
+    refused++;
+    throw new Error("the disk is full");
+  };
+  told = [];
+  await window.prompt(`/hud ${command}`);
+  store._persist = save;
+  expect(refused).toBe(1);
+  const notice = told.at(-1);
+  // Pi adds to the file after each request, so a later one can read it differently.
+  for (const text of ["First.", "Second.", "Third."]) expect({ text, copies: await ask(text) }).toEqual({ text, copies: [each(0), each(0)] });
+  for (const part of ["could not be confirmed", "the disk is full", "/reload"]) expect(notice).toContain(part);
+
+  await window.prompt(`/hud ${command}`);
+  const now = [each(0), each(command === "send" ? 1 : 0)];
+  expect(await ask("Once saving works.")).toEqual(now);
+  window.dispose();
+  window = await start(SessionManager.open(file));
+  expect(await ask("After reopening.")).toEqual(now);
+  window.dispose();
+}, 30_000);
+
 test.skipIf(!found).each(["between records", "inside the withdrawal", "after a shell command"])("lines withdrawn before the first message stay out after Pi's first save stops %s", async (where) => {
   const { SessionManager } = await import(pathToFileURL(join(PI, "dist", "index.js")).href);
   const line = `FIRST ${where}`;
@@ -613,6 +664,7 @@ test.skipIf(!found).each(["the person", "the agent"])("approved lines stay when 
   for (const [manager, event] of [
     [copy, { type: "session_start", reason: "fork", previousSessionFile: file }],
     [SessionManager.open(file), undefined],
+    [SessionManager.open(file), { type: "session_start", reason: "resume", previousSessionFile: file }], // Pi's resume and import
   ]) {
     told = [];
     window = await start(manager, event);
