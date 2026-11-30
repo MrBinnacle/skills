@@ -1,5 +1,0 @@
----
-"mrbinnacle-skills": patch
----
-
-Binnacle HUD: the READMEs and the HUD page now describe v4.4.0, and state three limits on Pi. First, a note saved by v4.3.0 to v4.3.4 can repeat private `!!` output and can still be forwarded. No update removes, hides or marks such a note. In `forward` mode, one that waits for your next message goes to the agent with that message, and nothing asks you first. A note kept for you goes if you choose Send. If you used `!!` for something private with one of those versions, do not continue that session or a copy of it, and do not send its notes. Second, the observer follows only `context_edit` entries saved before it reads the session. Third, `context_edit` is not a verified privacy control, so do not rely on it to keep text from the observer. The HUD pages no longer suggest turning the observer off when you cannot update every copy. That was not a tested protection. Until you update every copy, do not use `!!` for something private. The HUD README and page also say that a session copied before Forget can still have the thought (#750).
