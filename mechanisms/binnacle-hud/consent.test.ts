@@ -592,6 +592,39 @@ test.skipIf(!found)("a copy made while the withdrawal cannot be saved keeps the 
   window.dispose();
 }, 30_000);
 
+test.skipIf(!found).each(["the person", "the agent"])("approved lines stay when a session started by %s is copied or opened again", async (who) => {
+  const { SessionManager } = await import(pathToFileURL(join(PI, "dist", "index.js")).href);
+  const line = `KEPT ${who}`;
+  const store = SessionManager.create(dir, join(dir, who));
+  const file = store.getSessionFile();
+  let window = await start(store);
+  await window.prompt(`/hud add ${line}`);
+  await window.prompt("/hud send");
+  agentScript = [say("Ok.")];
+  if (who === "the person") await window.prompt("First message.");
+  else await window.sendCustomMessage({ customType: "note", content: "Look at this.", display: true }, { triggerTurn: true });
+  await window.agent.waitForIdle?.();
+  window.dispose();
+  const roles = SessionManager.open(file).getEntries().map((e: any) => e.message?.role);
+  expect([roles.includes("user"), roles.includes("assistant")]).toEqual([who === "the person", true]);
+
+  const copy = SessionManager.open(file);
+  expect(existsSync(copy.createBranchedSession(copy.getLeafId()))).toBe(true);
+  for (const [manager, event] of [
+    [copy, { type: "session_start", reason: "fork", previousSessionFile: file }],
+    [SessionManager.open(file), undefined],
+  ]) {
+    told = [];
+    window = await start(manager, event);
+    const from = calls.length;
+    agentScript = [say("Ok.")];
+    await window.prompt("Carry on.");
+    expect(await copies(agentCalls(from)[0]!, line)).toEqual(each(1));
+    expect(told).toEqual([]);
+    window.dispose();
+  }
+}, 30_000);
+
 test.skipIf(!found)("a Send saved right after a torn record replaces the old lines, also when Pi opens the file again", async () => {
   const store = session.sessionManager;
   const next = async (text: string) => {
@@ -624,9 +657,9 @@ test.skipIf(!found)("at any window size, Enter sends Memory only when every line
   const ids = Array.from({ length: 20 }, (_, i) => String(i).padStart(2, "0"));
   const marks = ids.flatMap((id) => [`LINE${id}x`, `END${id}`]);
   const widths = [60, 94, 97, 100, 160];
-  let columns = 0;
+  let columns = 0, length = 0;
   const overlays: unknown[] = [];
-  const sent: { columns: number; rows: number; whole: boolean }[] = [];
+  const sent: { columns: number; length: number; rows: number; whole: boolean }[] = [];
   onQuestion = (open, options) => {
     overlays.push(options.overlay);
     for (let rows = 20; rows <= 70; rows++) {
@@ -636,14 +669,14 @@ test.skipIf(!found)("at any window size, Enter sends Memory only when every line
       host.showOverlay(open(host, undefined, undefined, (v: boolean) => (yes = v)), options.overlayOptions);
       const frame = host.compositeOverlays(Array(rows).fill(""), columns, rows).slice(-rows).map((l: string) => kit.stripTerminalSequences(l)).join("\n");
       host.focusedComponent.handleInput("\r");
-      if (yes) sent.push({ columns, rows, whole: marks.every((m) => frame.includes(m)) && frame.includes("\u2192 Yes") && /^\s+No\s*$/m.test(frame) });
+      if (yes) sent.push({ columns, length, rows, whole: marks.every((m) => frame.includes(m)) && frame.includes("\u2192 Yes") && /^\s+No\s*$/m.test(frame) });
     }
     return false;
   };
   try {
     // All 20 lines of a draft have one length. At the length that just fits, a question drawn one column
     // narrower than it was measured gains 20 rows, more than the border and key hint can give up.
-    for (columns of widths) for (let length = columns - 7; length <= columns; length++) {
+    for (columns of widths) for (length = columns - 7; length <= columns; length++) {
       const lines = ids.map((id) => `LINE${id}${"x".repeat(length - 12)} END${id}`);
       session.sessionManager.appendCustomEntry("binnacle-hud", { k: "draft", lines });
       await session.prompt("/log refresh");
@@ -653,6 +686,8 @@ test.skipIf(!found)("at any window size, Enter sends Memory only when every line
     onQuestion = undefined;
   }
   expect(overlays).toEqual(Array(widths.length * 8).fill(true));
-  expect(new Set(sent.map((s) => s.columns)).size).toBe(widths.length);
   expect(sent.filter((s) => !s.whole)).toEqual([]);
+  // At every width, the longest lines must wrap and the shortest must not, or the lengths miss the wrap point.
+  const fewest = (w: number, l: number) => Math.min(...sent.filter((s) => s.columns === w && s.length === l).map((s) => s.rows));
+  expect(widths.map((w) => fewest(w, w) - fewest(w, w - 7))).toEqual(widths.map(() => ids.length));
 }, 30_000);
