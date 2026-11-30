@@ -48,7 +48,16 @@ agent request, with the approved text. After a withdrawal, the next request that
 that section out, even during a run. The withdrawal shows as pending until then. If the run started
 without Memory, a Send waits for the next run. In that case, messages that you queue during the run
 are part of it, so they go out without the new lines. To include the lines, wait for the run to end
-before you send your message. These limits remain:
+before you send your message.
+
+The panel and the line above the editor use the same status. "Approved" means that you confirmed the
+lines. "Added to a request" means that the HUD put them in a request it prepared at that time. It
+does not mean that a provider received them, or that a later request has them. "Saved to the session
+file" means that the HUD read your decision back from the file. It does not mean that the decision
+survives a crash, or another window saving at the same moment. Pi creates the file with the first
+message, so until then the status says "Not saved to a file."
+
+These limits remain:
 
 - An extension that runs later can still change the request, and earlier chat messages that repeat
   a line stay as they are.
@@ -59,20 +68,35 @@ before you send your message. These limits remain:
   then, its panel and the line above the editor can show the older decision. A request already being
   sent does not change. If a decision is saved while the other window is asking you to confirm, your
   answer there replaces it. The draft and the Log are not shared, so use one window for each session.
-- If the HUD cannot read your latest decision in the session file, it leaves Memory out of requests
-  and tells you. This happens when the file cannot be read, or when a damaged record after the last
-  readable decision could hold a newer one. A stopped save can leave part of a record, and Pi adds
-  the next record to the same line. If Memory is still left out, run `/hud withdraw`, or `/hud send`
-  to approve new lines. You can withdraw even if this window has no approved lines, and the lines it
-  shows can be older than the latest decision. After a Send or withdrawal, if the latest decision
-  still cannot be read, the HUD saves yours a second time, on its own line.
+- If the HUD cannot confirm your latest decision in the session file, it leaves Memory out of
+  requests and tells you. This happens when the file cannot be read, when its latest decision is
+  older than one in this window, or when a damaged record after the last readable decision could
+  hold a newer one. A record that another window is still saving can look damaged for a moment. If
+  two windows' times are out of order, a newer decision can look older. A stopped save can leave
+  part of a record, and Pi adds the next record to the same line. If Memory is still left out, run
+  `/hud withdraw`, or `/hud send` to approve new lines. You can withdraw even if this window has no
+  approved lines, and the lines it shows can be older than the latest decision. After a Send or
+  withdrawal, if the latest decision still cannot be confirmed, the HUD saves yours a second time,
+  on its own line. If another window saves a decision between the two, yours can replace it. If
+  yours still cannot be confirmed, the HUD says so. Another window, or this session when you reopen
+  it, may then use an older decision.
+- Pi's first save can stop after a Send and before a later withdrawal. Pi then refuses new messages
+  in that window. When you reopen a session that has approved lines and no message from you or the
+  agent, the HUD withdraws them and tells you. Your saved draft stays, and you can send it again. The
+  HUD cannot tell whether a withdrawal is really missing, so it can also withdraw lines you still
+  want. This can happen with an empty file that you open with `--session`. If the withdrawal cannot
+  be saved, the HUD leaves Memory out and tries again before each run and each request. The old lines
+  can come back if you first reopen the session without this HUD and send a message. They can also
+  come back if every try fails, but Pi saves a message and you then reopen the session again.
 - If a save stops before the record says that it is a decision, nothing marks it as one. If Pi has
-  added anything after it, the earlier decision applies. Check the status after any error, and repeat
-  the Send or withdrawal if you did not see "Sent" or "Withdrawal saved".
+  added anything after it, the earlier decision applies. If you did not see "Saved to the session
+  file" after an error, check the status and repeat the Send or withdrawal.
 - If Pi reports an error when the HUD records that a request had your latest decision, that request
   still follows the decision. The status stays pending, and the HUD tries again on the next request.
 - A copied session (`/clone` or `/fork`) has only the decisions on the path it copies. If that path
-  leaves out a later withdrawal or replacement, the old lines can come back without asking.
+  leaves out a later withdrawal or replacement, the old lines can come back without asking. If
+  copying a session stops partway, the copy can have a message and an old Send but not the later
+  withdrawal. The HUD cannot detect that. This limit comes from reading Pi's code and was not run.
 
 In v4.3.5 the panel can cover the HUD's own dialogs. At 80 columns by 24 rows it covered the
 question in the Send dialog, and it can cover the lines you are about to approve. Run `/hud close`

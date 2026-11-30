@@ -32,11 +32,18 @@ export type Rec =
   /** A drafted note the later turns had already settled: kept for the record, never shown. */
   | { k: "stale"; line: string; why: string; version: string };
 
+/**
+ * none: no session file exists, so decisions are only in this window. read: the latest decision was
+ * read from the file, which does not prove that it survives a crash. unknown: neither is certain.
+ */
+export type Saved = "none" | "read" | "unknown";
+
 export type State = {
   log: Thought[];
   draft: string[];
   approved: Approved | null;
-  /** The Send a model request last carried (its `at`), and when one first did. */
+  saved: Saved;
+  /** The decision that a prepared request last applied (its `at`), and when one first did. */
   delivered: { at: number; since: number } | null;
   notes: Note[];
   reviewedUpTo: string | null;
@@ -69,7 +76,7 @@ export function records(entries: readonly EntryLike[]): Rec[] {
 }
 
 export function fold(all: readonly EntryLike[], branch: readonly EntryLike[]): State {
-  const s: State = { log: [], draft: [], approved: null, delivered: null, notes: [], reviewedUpTo: null };
+  const s: State = { log: [], draft: [], approved: null, saved: "none", delivered: null, notes: [], reviewedUpTo: null };
   for (const r of records(all)) {
     if (r.k === "thought") s.log = [...s.log, { text: r.text, at: r.at }].slice(-LOG_MAX);
     else if (r.k === "forget") s.log = s.log.filter((t) => t.at !== r.at);
@@ -99,20 +106,26 @@ export const memoryText = (snap: Approved) =>
 export const requestText = (snap: Approved) => `<${SECTION}>\n${memoryText(snap)}\n</${SECTION}>`;
 
 export type Tone = "accent" | "success" | "warning" | null;
-/** The Memory status line. Only a model request carrying the snapshot says the agent has it; a Send alone is pending. */
-export function statusOf(s: Pick<State, "draft" | "approved" | "delivered">): { text: string; tone: Tone; send: boolean } {
+/**
+ * The Memory status, for the panel (`text`) and the line above the editor (`strip`). A receipt shows
+ * that the HUD prepared a request. It does not show that a provider received it.
+ */
+export function statusOf(s: Pick<State, "draft" | "approved" | "delivered" | "saved">): { text: string; strip: string; tone: Tone; send: boolean } {
   const snap = s.approved;
-  if (!snap) return { text: s.draft.length ? "Not sent." : "Empty.", tone: null, send: s.draft.length > 0 };
-  const arrived = s.delivered?.at === snap.at;
+  const send = s.draft.length > 0;
+  if (s.saved === "unknown") return { text: "Left out of requests. The latest decision could not be confirmed.", strip: "Memory left out", tone: "warning", send };
+  if (!snap) return { text: send ? "Not sent." : "Empty.", strip: send ? "Memory not sent" : "", tone: null, send };
+  const added = s.delivered?.at === snap.at ? hhmm(s.delivered.since) : "";
+  const unsaved = s.saved === "none" ? " Not saved to a file." : "";
   if (!snap.lines.length) {
-    return { text: arrived ? "Withdrawn from the agent's instructions." : "Withdrawal saved. Waiting for a request without the lines.", tone: null, send: s.draft.length > 0 };
+    return added
+      ? { text: `Withdrawn. Left out of a request prepared at ${added}.${unsaved}`, strip: send ? "Memory not sent" : "", tone: null, send }
+      : { text: `Withdrawn. No request prepared without the lines yet.${unsaved}`, strip: "Memory withdrawal pending", tone: null, send };
   }
   if (!same(s.draft, snap.lines)) {
-    return arrived
-      ? { text: `Changed since Send. The agent has the ${hhmm(snap.at)} version.`, tone: "accent", send: true }
-      : { text: `Changed since Send. The ${hhmm(snap.at)} version has not reached the agent yet.`, tone: "accent", send: true };
+    return { text: `Changed since Send. The ${hhmm(snap.at)} version was ${added ? `added to a request at ${added}` : "not added to a request yet"}.${unsaved}`, strip: "Memory draft changed", tone: "accent", send: true };
   }
-  return arrived
-    ? { text: `In the agent's instructions since ${hhmm(s.delivered!.since)}.`, tone: "success", send: false }
-    : { text: `Sent at ${hhmm(snap.at)}. Waiting for a request carrying these lines.`, tone: null, send: false };
+  return added
+    ? { text: `Added to a request prepared at ${added}.${unsaved}`, strip: "Memory added to a request", tone: "success", send: false }
+    : { text: `Approved at ${hhmm(snap.at)}. Not added to a request yet.${unsaved}`, strip: "Memory approved", tone: null, send: false };
 }

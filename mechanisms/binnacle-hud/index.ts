@@ -30,11 +30,11 @@ export function readMode(path = settingsPath()): Mode {
 /**
  * The latest Memory decision saved in the session file, or undefined before Pi creates it. Pi loads a
  * session once, so a window cannot see what another one saved unless it reads the file. Throws when
- * a damaged record after the last decision could hold a newer one: an unfinished write, or a
- * decision that Pi appended to one.
+ * the file's latest decision is older than `newest`, or when a damaged record after it could hold a
+ * newer one: an unfinished write, or a decision that Pi appended to one.
  * shortcut: reads the whole file each time; read only the new bytes if that delays requests.
  */
-function savedApprovals(file: string | undefined) {
+function savedApproval(file: string | undefined, newest: number) {
   if (!file) return undefined;
   let text: string;
   try {
@@ -57,7 +57,9 @@ function savedApprovals(file: string | undefined) {
     }
   });
   if (damaged) throw damaged;
-  return latest;
+  const approved = fold(latest, []).approved;
+  if ((approved?.at ?? 0) < newest) throw new Error("a newer decision is missing from the session file");
+  return approved;
 }
 function writeMode(mode: Mode, path = settingsPath()) {
   mkdirSync(dirname(path), { recursive: true });
@@ -88,27 +90,48 @@ export default function (pi: ExtensionAPI) {
   let menuEpoch: number | undefined;
   let confirming: symbol | undefined;
   const dialogs = new Set<symbol>();
-  let unread = false; // the session file exists, but its latest decision could not be read
+  let trustFrom = 0; // until a decision this new is read from the file, finishWithdrawal() keeps trying to save one
   let prompts: number[] = []; // when the person sent each prompt this session
 
   const refold = () => {
     if (!ctx) return;
+    const failed = state.saved === "unknown";
     state = fold(ctx.sessionManager.getEntries(), ctx.sessionManager.getBranch());
-    const failed = unread;
     try {
-      const saved = savedApprovals(ctx.sessionManager.getSessionFile());
-      if (saved) state.approved = fold(saved, []).approved;
-      unread = false;
+      const approved = savedApproval(ctx.sessionManager.getSessionFile(), Math.max(trustFrom, state.approved?.at ?? 0));
+      if (approved !== undefined) {
+        Object.assign(state, { approved, saved: "read" });
+        trustFrom = 0;
+      } else if (trustFrom) throw new Error("the session file is missing");
     } catch {
-      unread = true;
+      state.saved = "unknown";
       state.delivered = null;
-      if (!failed && ctx.hasUI) ctx.ui.notify("Memory is left out of requests: its latest decision could not be read. If this continues, run /hud withdraw, or /hud send to approve new lines.", "warning");
+      if (!failed && ctx.hasUI) ctx.ui.notify("Memory is left out of requests: its latest decision could not be confirmed. If this continues, run /hud withdraw, or /hud send to approve new lines.", "warning");
     }
     paint();
   };
   const add = (rec: Rec) => {
     pi.appendEntry(TYPE, rec);
     refold();
+  };
+  // Pi's appendEntry can return before anything is written. refold() checks the file.
+  const decide = (lines: string[]) => {
+    const rec: Rec = { k: "approve", lines, at: Math.max(Date.now(), (state.approved?.at ?? 0) + 1, (state.delivered?.at ?? 0) + 1) };
+    add(rec);
+    if (state.saved === "unknown") add(rec); // the first copy may be joined to a damaged record, which ends that line
+  };
+
+  // Pi creates the file with the first message written last. If a reopened file has no message, that
+  // save may have stopped after a Send and before its withdrawal. Later messages would hide this, so
+  // the HUD tries to save a withdrawal on opening, then before each request.
+  const finishWithdrawal = () => {
+    if (!trustFrom) return;
+    try {
+      decide([]);
+    } catch {
+      refold(); // Memory stays out of requests, and the next call tries again
+    }
+    if (!trustFrom && ctx?.hasUI) ctx.ui.notify("Memory was withdrawn, because an earlier withdrawal may be missing from the session file. Run /hud send to approve the draft again.", "warning");
   };
 
   // --- surfaces -------------------------------------------------------------------------------
@@ -117,11 +140,8 @@ export default function (pi: ExtensionAPI) {
     const t = ctx.ui.theme;
     const fresh = state.notes.filter((n) => !n.mark && prompts.filter((p) => p > n.at).length < STRIP_PROMPTS).at(-1);
     const parts: string[] = [];
-    const snap = state.approved;
-    const arrived = !!snap && state.delivered?.at === snap.at;
-    if (snap?.lines.length) parts.push(!same(state.draft, snap.lines) ? "Memory draft changed" : arrived ? "Memory in instructions" : "Memory sent");
-    else if (snap && !arrived) parts.push("Memory withdrawal pending");
-    else if (state.draft.length) parts.push("Memory not sent");
+    const memory = statusOf(state).strip;
+    if (memory) parts.push(memory);
     const open = state.notes.filter((n) => !CLOSED.has(n.mark)).length;
     if (open) parts.push(`${open} heads-up${open === 1 ? "" : "s"}`);
     if (state.log.length) parts.push(`${state.log.length} kept`);
@@ -218,7 +238,7 @@ export default function (pi: ExtensionAPI) {
       add({ k: "draft", lines: [...state.draft, text] });
       c.ui.notify("Added to the Memory draft. Send to approve.", "info");
     });
-    if (state.approved?.lines.length) rows.set("Withdraw approved Memory", () => sendMemory(c, true));
+    if (state.saved === "unknown" || state.approved?.lines.length) rows.set("Withdraw approved Memory", () => sendMemory(c, true));
     rows.set("Add a Memory line", async () => {
       if (state.draft.length >= MEMORY_MAX) return c.ui.notify(`Memory keeps at most ${MEMORY_MAX} lines.`, "warning");
       const text = clip((await c.ui.input("Add a Memory line", "a fact the agent should keep")) ?? "");
@@ -306,8 +326,8 @@ export default function (pi: ExtensionAPI) {
 
   async function sendMemory(c: ExtensionContext, withdraw = false) {
     refold();
-    if (withdraw && !unread && !state.approved?.lines.length) return c.ui.notify("No approved Memory to withdraw.", "info");
-    if (!unread && !state.draft.length && !state.approved?.lines.length) return c.ui.notify("Memory is empty.", "info");
+    if (withdraw && state.saved !== "unknown" && !state.approved?.lines.length) return c.ui.notify("No approved Memory to withdraw.", "info");
+    if (state.saved !== "unknown" && !state.draft.length && !state.approved?.lines.length) return c.ui.notify("Memory is empty.", "info");
     if (!c.hasUI || confirming) return;
     const lines = withdraw ? [] : [...state.draft];
     const ticket = (confirming = Symbol());
@@ -332,10 +352,10 @@ export default function (pi: ExtensionAPI) {
         : c.ui.confirm(title, tui ? short : question));
       if (!yes || confirming !== ticket) return;
       refold();
-      const at = Math.max(Date.now(), (state.approved?.at ?? 0) + 1, (state.delivered?.at ?? 0) + 1);
-      add({ k: "approve", lines, at });
-      if (unread) add({ k: "approve", lines, at }); // the first copy may be joined to a damaged record, which ends that line
-      c.ui.notify(lines.length ? "Sent. Waiting for a request carrying these lines." : "Withdrawal saved. Waiting for a request without the lines.", "info");
+      decide(lines);
+      if (state.saved === "unknown") return c.ui.notify(`Your ${lines.length ? "Send" : "withdrawal"} could not be confirmed in the session file. This window leaves Memory out of requests. Another window, or this session when you reopen it, may use an older decision. Try again. If Pi cannot save messages either, start a new session.`, "error");
+      const kept = state.saved === "none" ? " Not saved to a file: none exists for this session." : " Saved to the session file.";
+      c.ui.notify(`${lines.length ? "Approved." : "Withdrawn."}${kept} The next request Pi prepares ${lines.length ? "can include these lines" : "leaves the lines out"}.`, "info");
     } finally {
       if (confirming === ticket) confirming = undefined;
     }
@@ -473,7 +493,12 @@ export default function (pi: ExtensionAPI) {
     ctx = c;
     prompts = [];
     mode = readMode();
+    trustFrom = 0;
     refold();
+    if (state.saved !== "none" && state.approved?.lines.length && !c.sessionManager.getEntries().some((e) => e.type === "message" && ["user", "assistant"].includes(e.message.role))) {
+      trustFrom = state.approved.at + 1;
+      finishWithdrawal();
+    }
     void loadKit();
   });
   pi.on("session_tree", async (_e, c) => {
@@ -491,7 +516,8 @@ export default function (pi: ExtensionAPI) {
     ctx = c;
     const sections = event.systemPromptOptions.sections ?? (event.systemPromptOptions.sections = {});
     refold();
-    if (!unread && state.approved?.lines.length) sections[SECTION] = memoryText(state.approved);
+    finishWithdrawal();
+    if (state.saved !== "unknown" && state.approved?.lines.length) sections[SECTION] = memoryText(state.approved);
     else delete sections[SECTION];
     if (event.messageType !== "user") return;
     prompts.push(Date.now());
@@ -506,11 +532,12 @@ export default function (pi: ExtensionAPI) {
   // sent them all (1.7.0). A later handler can still change what this one returns and records.
   pi.on("context_with_system", async (event) => {
     refold();
+    finishWithdrawal();
     const snap = state.approved;
     const all = event.messages as Array<{ sections?: Record<string, string | null> }>;
     const has = (m: (typeof all)[number]) => SECTION in (m.sections ?? {});
     const last = all.findLastIndex(has);
-    const text = !unread && snap?.lines.length && all[last]?.sections?.[SECTION] ? requestText(snap) : "";
+    const text = state.saved !== "unknown" && snap?.lines.length && all[last]?.sections?.[SECTION] ? requestText(snap) : "";
     const messages = all.map((m, i) => {
       if (!has(m)) return m;
       const sections = { ...m.sections };
@@ -518,7 +545,7 @@ export default function (pi: ExtensionAPI) {
       else delete sections[SECTION];
       return { ...m, sections };
     });
-    if (!unread && snap && state.delivered?.at !== snap.at && (text || !snap.lines.length)) {
+    if (state.saved !== "unknown" && snap && state.delivered?.at !== snap.at && (text || !snap.lines.length)) {
       try {
         add({ k: "delivered", at: snap.at, since: Date.now() });
       } catch {

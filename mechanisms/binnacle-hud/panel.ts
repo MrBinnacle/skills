@@ -52,7 +52,7 @@ export class Panel {
     put(status.tone ? t.fg(status.tone, status.text) : t.fg("dim", status.text));
     s.draft.forEach((text, n) => put(`${t.fg("dim", `${n + 1}`)} ${text}`, "  "));
     // Last, so it cannot push the draft past the point where Pi cuts a tall overlay (1.7.0).
-    if (s.approved?.lines.length && !same(s.approved.lines, s.draft)) {
+    if (s.saved !== "unknown" && s.approved?.lines.length && !same(s.approved.lines, s.draft)) {
       put("Approved snapshot");
       s.approved.lines.forEach(line => put(line, "  "));
     }
