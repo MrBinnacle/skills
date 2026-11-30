@@ -339,7 +339,9 @@ describe("alt+h menu: the person acts on a heads-up without leaving the prompt",
   });
   test("a sent note dropped from the queue opens again and offers Send", async () => {
     const h = await raise(["1.", "Send", "1."]);
-    await h.emit("agent_settled", { aborted: true });
+    await h.emit("agent_settled", { aborted: true }); // Pi may still hold it for the next run
+    expect(how(h)).toEqual(["queued for the agent"]);
+    await h.emit("agent_settled", { aborted: false });
     expect(how(h)).toEqual(["queued for the agent", "dropped before it reached the agent"]);
     expect(marks(h)).toEqual(["read", "useful", "read"]);
     await h.run("hud", "");
@@ -372,8 +374,8 @@ describe("alt+h menu: the person acts on a heads-up without leaving the prompt",
     expect(seen.at(-1)).toContain("Send to the agent now");
 
     const reopened = await steer();
-    await reopened.emit("session_start"); // no queue survives a reload
-    expect(how(reopened)).toEqual(["dropped before it reached the agent"]);
+    await reopened.emit("session_start"); // Pi's queue survives a reload
+    expect(how(reopened)).toEqual([]);
   });
   test("a sent note offers no second send", async () => {
     const h = await raise(["1.", "Send"]);

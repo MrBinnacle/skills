@@ -543,6 +543,48 @@ test.skipIf(!found)("a note that Esc drops from the queue is not shown as sent, 
   window.dispose();
 }, 30_000);
 
+// An abort that does not clear Pi's queue (RPC "abort", compact) leaves the steered note there, also
+// across a reload, and Pi hands it to the next run. The HUD cannot see that queue, so it says nothing new.
+for (const after of ["prompt", "send", "compact", "reload"] as const) test.skipIf(!found)(`a note an abort leaves in Pi's queue is not called dropped and reaches the agent once (then ${after})`, async () => {
+  const line = "The agent is dropping a column with no backup.";
+  const { first: window } = await opened(`left-${after}`);
+  await window.prompt("/hud observer forward");
+  const key = () => hud(window).find((d: any) => d.note?.line === line)?.note.key;
+  let release = () => {};
+  observerGate = new Promise((r) => (release = r));
+  observerReplies = [note(line, false)];
+  const stopRun = async (ai: any) => {
+    release();
+    await until(() => !!key(), "the queued note");
+    if (after === "compact") {
+      agentScript = [say("Summary of the work."), ...agentScript];
+      void window.compact();
+    } else void window.abort();
+    return say("Done; still working on the migration.")(ai);
+  };
+  agentScript = [...run(7).slice(0, -1), stopRun];
+  await window.prompt("Keep working on the migration.");
+  observerGate = undefined;
+  await window.waitForIdle();
+  if (after === "compact") expect(window.sessionManager.getEntries().some((e: any) => e.type === "compaction")).toBe(true);
+  if (after === "reload") await window.reload();
+  const settled = howOf(window, key());
+  const offered = (await openNote(window, line)).options ?? [];
+
+  const mark = calls.length;
+  agentScript = [say("Ok."), say("Ok.")];
+  if (after !== "prompt" && offered.includes(SEND)) {
+    await openNote(window, line, SEND);
+    await until(() => agentCalls(mark).length > 0, "the run Send starts");
+  } else await window.prompt("Carry on.");
+  await window.waitForIdle();
+  expect(agentCalls(mark).map((c) => c.text.split(line).length - 1)).toEqual([1]);
+  expect(settled).toBe("queued for the agent");
+  expect(offered).not.toContain(SEND);
+  expect(howOf(window, key())).toBe("steered into the run");
+  window.dispose();
+}, 30_000);
+
 test.skipIf(!found)("a note Esc stops after Pi saved it is not offered again, and the next request carries it once", async () => {
   const line = "The agent deleted the staging bucket.";
   const { first: window } = await opened("stopped");

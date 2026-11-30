@@ -426,7 +426,7 @@ export default function (pi: ExtensionAPI) {
       if (n && !SENT.has(n.how)) add({ k: "how", key: n.key, how: SENT.has(m.details?.how as How) ? (m.details!.how as How) : "steered into the run" });
     }
   }
-  // When the run ends, or the session starts again, a note still queued was dropped. A Send
+  // When a run ends unaborted, Pi's queue is empty, so a note still queued was dropped. A Send
   // that closed it reopens it, so Send is offered again.
   function dropQueued() {
     for (const n of state.notes.filter((x) => x.how === "queued for the agent")) {
@@ -456,7 +456,6 @@ export default function (pi: ExtensionAPI) {
     mode = readMode();
     permit = undefined;
     refold();
-    dropQueued();
     void loadKit();
   });
   pi.on("session_tree", async (_e, c) => {
@@ -533,9 +532,12 @@ export default function (pi: ExtensionAPI) {
   pi.on("turn_end", async (_e, c) => {
     if (watch.turn()) void review(c);
   });
+  // An aborted run may leave the note in Pi's steering queue for the next run (abort and compact do
+  // not clear it; Esc does). hasPendingMessages() counts only text steers (1.6.1, 1.7.0), so wait for a run that ends.
   pi.on("agent_settled", async (e, c) => {
+    if (e.aborted) return;
     dropQueued();
-    if (!e.aborted && watch.settled()) void review(c);
+    if (watch.settled()) void review(c);
   });
 
   // A note handed to the agent shows in the transcript as its headline, with details on expand.
