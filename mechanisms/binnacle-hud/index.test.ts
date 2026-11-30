@@ -323,8 +323,11 @@ describe("alt+h menu: the person acts on a heads-up without leaving the prompt",
   };
   const how = (h: any) => h.entries.filter((e: any) => e.data?.k === "how").map((e: any) => e.data.how);
   const marks = (h: any) => h.entries.filter((e: any) => e.data?.k === "mark").map((e: any) => e.data.mark);
-  // A request whose messages hold what was sent, as Pi hands them to context_with_system.
-  const request = (h: any) => h.emit("context_with_system", { messages: h.sent.map((s: any) => ({ role: "custom", ...s.message })) });
+  const given = (h: any) => h.sent.map((s: any) => ({ role: "custom", ...s.message }));
+  // One agent request: Pi hands its messages to context_with_system, then shows the body it built.
+  const prepare = (h: any, messages: any[] = given(h)) => h.emit("context_with_system", { messages });
+  const build = (h: any, messages: any[] = given(h)) => h.emit("before_provider_request", { payload: { messages: messages.map((m) => ({ role: "user", content: m.content })) } });
+  const request = async (h: any, messages?: any[]) => (await prepare(h, messages), build(h, messages));
 
   test("send reaches the agent now: steers a busy run, starts a turn on an idle one", async () => {
     const h = await raise(["1.", "Send"]);
@@ -378,7 +381,7 @@ describe("alt+h menu: the person acts on a heads-up without leaving the prompt",
     await h.run("hud", "");
     const listed = async () => (await h.run("hud", ""), h.asked.at(-1)!.some((o: string) => o.startsWith("1.")));
     expect(await listed()).toBe(true);
-    await h.emit("context_with_system", { messages: h.sent.map((s: any) => ({ role: "custom", ...s.message })) });
+    await request(h);
     expect(await listed()).toBe(false);
     expect(marks(h)).toEqual(["read", "useful"]);
   });
@@ -390,8 +393,65 @@ describe("alt+h menu: the person acts on a heads-up without leaving the prompt",
     const { result } = await h.start();
     expect(how(h)).toEqual(["delivery unconfirmed"]);
     expect((await h.start()).result).toBeUndefined();
-    for (let i = 0; i < 2; i++) await h.emit("context_with_system", { messages: [{ role: "custom", ...result.message }] });
+    for (let i = 0; i < 2; i++) await request(h, [{ role: "custom", ...result.message }]);
     expect(how(h)).toEqual(["delivery unconfirmed", "sent with your message"]);
+  });
+  test("a note counts as sent only when the body built for a request that holds it also holds its text", async () => {
+    const h = await raise(["1.", "Send"]);
+    const unsent = async () => {
+      expect(how(h)).toEqual(["delivery unconfirmed"]);
+      await h.run("hud", "");
+      expect(h.asked.at(-1)!.some((o: string) => o.startsWith("1."))).toBe(true);
+    };
+    await prepare(h); // a missing login or an abort stops the run before a body is built
+    await unsent();
+    await build(h, [{ content: "another extension rewrote this body" }]);
+    await unsent();
+    await build(h, [{ content: "The agent skipped the migration test." }]); // the line alone is not the note
+    await unsent();
+    await prepare(h, [{ role: "user", content: "a later request, after /tree" }]);
+    await build(h); // only the latest request's notes count
+    await unsent();
+    await prepare(h, [null, { role: "custom", customType: TYPE }, { role: "user", customType: TYPE, details: h.sent[0]!.message.details }, { role: "custom", customType: "other", details: h.sent[0]!.message.details }] as any[]);
+    await build(h);
+    await unsent();
+    await prepare(h);
+    await h.emit("before_provider_request", { payload: undefined });
+    await unsent();
+    await request(h);
+    expect(how(h)).toEqual(["delivery unconfirmed", "you sent it"]);
+  });
+  test("a choice on a note that left the list while its menu was open does nothing and says so", async () => {
+    for (const pick of ["Dismiss", "Copy to the clipboard", undefined]) {
+      const h = await raise(["1.", "Send"]);
+      h.notes.length = 0;
+      h.ctx.ui.select = async (_t: string, o: string[]) => {
+        const row = o.find((x) => x.startsWith("1."));
+        if (row) return row;
+        await request(h);
+        return pick;
+      };
+      await h.run("hud", "");
+      expect(how(h)).toEqual(["delivery unconfirmed", "you sent it"]);
+      expect(marks(h)).toEqual(["read", "useful"]);
+      expect(h.notes).toEqual(pick ? [expect.stringContaining("your choice was not applied")] : []);
+    }
+  });
+  test("each note in one message is confirmed on its own", async () => {
+    const h = harness([NOTE(), NOTE({ note: "The agent left a lock file behind." })]);
+    await h.emit("session_start");
+    await h.run("hud", "observer forward");
+    await h.turns(REVIEW_EVERY);
+    await h.turns(REVIEW_EVERY);
+    const { result } = await h.start();
+    expect(result.message.details.keys).toHaveLength(2);
+    const message = { role: "custom", ...result.message };
+    await prepare(h, [message]);
+    await build(h, [{ content: message.content.slice(message.content.lastIndexOf("A side agent")) }]);
+    const sent = () => h.entries.filter((e: any) => e.data?.how === "sent with your message").map((e: any) => e.data.key);
+    expect(sent()).toEqual([message.details.keys[1]]);
+    await request(h, [message]);
+    expect(sent()).toEqual([message.details.keys[1], message.details.keys[0]]);
   });
   test("a steered note offers no Send, before or after a request holds it, and no end of a run or reload changes its status", async () => {
     const seen: string[][] = [];
@@ -406,8 +466,7 @@ describe("alt+h menu: the person acts on a heads-up without leaving the prompt",
     const kept = await steer();
     await kept.run("hud", "");
     expect(seen.at(-1)).not.toContain("Send to the agent now");
-    const key = kept.entries.find((e: any) => e.data?.k === "note").data.note.key;
-    await kept.emit("context_with_system", { messages: [{ role: "custom", customType: TYPE, details: { key } }] });
+    await request(kept);
     await kept.emit("agent_settled", { aborted: false });
     expect(how(kept)).toEqual(["steered into the run"]);
     await kept.run("hud", "");

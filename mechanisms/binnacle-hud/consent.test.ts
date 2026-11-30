@@ -32,7 +32,7 @@ const DRAFT = "DRAFT-91c2 unsent memory line";
 const MEMORY = "MEMORY-4be0 the person approved this line";
 const OBSERVER_MARKS = [SYSTEM, RECHECK].map((p) => JSON.stringify(p.slice(0, 80)).slice(1, -1));
 
-type Call = { observer: boolean; text: string };
+type Call = { observer: boolean; text: string; hooked?: boolean }; // hooked: Pi passed its provider-body hook
 const calls: Call[] = [];
 let session: any;
 let entries: () => any[];
@@ -126,10 +126,13 @@ beforeAll(async () => {
   process.env.PI_CODING_AGENT_DIR = join(dir, "agent"); // the observer setting file lands here, not in the real ~/.pi
 
   const faux = ai.fauxProvider();
-  const respond = async (context: unknown) => {
+  const respond = async (context: unknown, options: any) => {
     const text = JSON.stringify(context);
     const observer = OBSERVER_MARKS.some((m) => text.includes(m));
-    calls.push({ observer, text });
+    const call: Call = { observer, text, hooked: !!options?.onPayload };
+    calls.push(call);
+    // The scripted provider builds no body. Build a real one and give it to Pi's own hook, as a real provider does.
+    if (call.hooked) await options.onPayload(JSON.parse(await payload(call, BUILDERS[0]!, true)));
     if (observer) {
       await observerGate;
       return ai.fauxAssistantMessage(observerReplies.shift() ?? '{"note": null}');
@@ -694,13 +697,80 @@ test.skipIf(!found)("a note Esc stops after Pi saved it is not offered again, an
   await until(() => !window.isStreaming, "the stopped run");
   await window.waitForIdle();
   stop();
-  // Pi still built that run's request, so the HUD saw the note there; the model was not called.
+  // Pi prepared that run's messages, but no provider body was built and the model was not called.
   expect(agentCalls(mark)).toHaveLength(0);
-  expect(howOf(window, key())).toBe("you sent it");
-  expect((await openNote(window, line)).menu?.some((o) => o.endsWith(line))).toBe(false);
+  const unseen = await openNote(window, line);
+  expect(unseen.options).not.toContain(SEND);
+  expect(unseen.options).toContain("Copy to the clipboard");
+  expect(unseen.body).toEndWith("delivery unconfirmed");
   agentScript = [say("Ok.")];
   mark = calls.length;
   await window.prompt("Carry on.");
   expect(agentCalls(mark).map((c) => c.text.split(line).length - 1)).toEqual([1]);
+  expect(howOf(window, key())).toBe("you sent it");
+  expect((await openNote(window, line)).menu?.some((o) => o.endsWith(line))).toBe(false);
+  window.dispose();
+}, 30_000);
+
+// Pi runs context_with_system before it resolves the login, so a missing login or an early abort
+// stops the run after that hook and before a provider body. No model call then holds the note.
+for (const [stopped, then] of [["login", "tree"], ["abort", "tree"], ["abort", "compact"], ["login", "prompt"]] as const) test.skipIf(!found)(`a menu Send that ${stopped === "login" ? "a missing login" : "an early abort"} stops before a body is built stays unconfirmed (then ${then})`, async () => {
+  const line = `The agent deleted the staging bucket (${stopped}, ${then}).`;
+  const { first: window } = await opened(`no-body-${stopped}-${then}`);
+  await window.prompt("/hud observer panel");
+  const key = () => hud(window).find((d: any) => d.note?.line === line)?.note.key;
+  observerReplies = [note(line, false)];
+  agentScript = run(3);
+  await window.prompt("Clean up after the migration.");
+  await until(() => !!key(), "the note");
+  await window.waitForIdle();
+  const before = window.sessionManager.getLeafId();
+  const runtime = window.modelRuntime;
+  const getAuth = runtime.getAuth;
+  let hit = 0;
+  let stop = () => {};
+  if (stopped === "login") runtime.getAuth = async () => void hit++;
+  else stop = window.subscribe((e: any) => { if (e.type === "agent_start") { hit++; void window.abort(); } });
+  let mark = calls.length;
+  try {
+    await openNote(window, line, SEND);
+    await until(() => hit > 0, "the stopped run");
+    await window.waitForIdle();
+    // /compact keeps the newest message, so one more stopped message puts the note in its summary request.
+    if (then === "compact") await window.prompt("Also stopped.");
+    await window.waitForIdle();
+  } finally {
+    runtime.getAuth = getAuth;
+    stop();
+  }
+  expect(agentCalls(mark)).toHaveLength(0);
+  const unconfirmed = async () => {
+    const seen = await openNote(window, line);
+    expect(seen.menu?.some((o) => o.endsWith(line))).toBe(true);
+    expect(seen.options).not.toContain(SEND);
+    expect(seen.options).toContain("Copy to the clipboard");
+    expect(seen.body).toEndWith("delivery unconfirmed");
+  };
+  await unconfirmed();
+
+  mark = calls.length;
+  if (then === "compact") {
+    agentScript = [];
+    await window.compact();
+    // The summary request read the note, but it is not an agent request, so it confirms nothing.
+    expect(agentCalls(mark).some((c) => c.text.includes(line))).toBe(true);
+    expect(agentCalls(mark).some((c) => c.hooked)).toBe(false);
+    await unconfirmed();
+  } else {
+    if (then === "tree") expect((await window.navigateTree(before, { summarize: false })).cancelled).toBe(false);
+    agentScript = [say("Ok.")];
+    await window.prompt("Carry on.");
+    await window.waitForIdle();
+    const held = then === "tree" ? 0 : 1;
+    expect(agentCalls(mark).map((c) => [c.hooked, c.text.split(line).length - 1])).toEqual([[true, held]]);
+    if (held) expect(howOf(window, key())).toBe("you sent it");
+    else await unconfirmed();
+  }
+  expect(observerCalls().some((c) => c.hooked)).toBe(false);
   window.dispose();
 }, 30_000);
