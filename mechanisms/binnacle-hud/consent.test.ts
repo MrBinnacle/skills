@@ -207,6 +207,7 @@ test.skipIf(!found)("consent holds across Pi's real agent loop", async () => {
   agentScript = [say("Noted.")];
   await session.prompt("Carry on.");
   expect(agentCalls(mark)[0]!.text).toContain("The agent is mid-migration with no backup taken.");
+  expect(howOf(session, notes()[0].key)).toBe("sent with your message");
 
   // 3. A note the agent already stated stays with the person.
   observerReplies = [note("The agent said it skipped the dry run.", true)];

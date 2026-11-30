@@ -121,14 +121,15 @@ and every line wraps inside the panel. Pick a heads-up in the menu to read it: t
 matters, the call it needs from you, the details and the quoted evidence. Then:
 
 - **Send to the agent now.** Queues the note for a running agent's next model call, or starts a
-  turn on an idle one. Sending marks the note `u`, worth receiving. The note says "queued for the
-  agent" until a request to the agent holds it, then "you sent it". A queued or sent note offers no
-  second send. If a run ends without being stopped and no request held the note, it says "dropped
-  before it reached the agent", opens again and offers Send.
+  turn on an idle one. Sending marks the note `u`, worth receiving. The note says "delivery
+  unconfirmed" and stays listed until the HUD sees it in a request. Then it says "you sent it" and
+  leaves the list. There is no second Send, even if Esc drops the note. Use Copy to paste it
+  yourself, or Dismiss to remove it. Dismiss replaces its `u` mark with `x`.
 - **Copy to the clipboard.** The note's text alone; a terminal's mouse selection copies whole
   screen rows, the session behind the panel included.
 - **Useful, I knew this, Wrong, Dismiss.** The marks `u`, `k`, `w`, `x` below; each closes the
-  note.
+  note. A note marked Useful while its delivery is unconfirmed stays listed until the HUD sees it
+  in a request or you choose another mark.
 
 The line above the editor shows the newest open note until you have sent two more prompts.
 
@@ -160,21 +161,23 @@ text in later requests.
 
 In `forward` mode a note goes to the agent unless the observer judged the agent already knows it:
 
-- **Agent busy:** the note is queued for the run's next model call, and says "queued for the
-  agent". It says "steered into the run" only when the HUD sees it in the messages of a request Pi
-  builds; that does not show that the provider received it. Pressing Esc or Pi's "restore queued
-  messages" key before that call drops it, and Pi tells extensions nothing. A stop that does not
-  clear the queue (an RPC abort, `/compact`) leaves the note there, also across `/reload`, and Pi
-  hands it to the next run. So a stopped run changes nothing: the note keeps saying it is queued,
-  with no Send, even after Esc. When a later run ends without being stopped, Pi's queue is empty,
-  and a note still queued says "dropped before it reached the agent" and the menu offers Send
-  again. This also applies to a note you send from the menu. Tested with
-  scripted replies: on Pi's real loop for a forwarded note (`consent.test.ts`), and on a faked Pi
-  for a menu Send (`index.test.ts`). A note that
+- **Agent busy:** the note is queued for the run's next model call. It says "steered into the run"
+  once the HUD sees it in a request. A note that
   arrives while the run's last model call is still open makes Pi run one more model call to read
   it, so that run costs one extra request (`consent.test.ts`, step 7).
-- **Agent idle:** the note goes out with your next message, even after `/tree`. A copied session
-  can send it again.
+- **Agent idle:** the note goes out with your next message, even after `/tree`. It says "sent with
+  your message" once the HUD sees it in a request. A copied session can send it again.
+
+A note given to Pi says "delivery unconfirmed" until the HUD sees it in a request. This also
+applies to a note you send from the menu. "Sent" means the HUD saw the note in a request Pi built.
+It does not mean a provider received it. The HUD cannot tell whether Pi dropped the note. Esc or
+Pi's "restore queued messages" key can drop it. An RPC abort or `/compact` can leave it in Pi's
+queue, also across `/reload`. If a virtual model cannot choose a model, the run can fail after Pi
+saved the note, and the next request then holds it. The HUD cannot tell these cases apart, so an
+unconfirmed note offers Copy and no Send. After a real Esc, or if the note never goes out, there
+is no second Send. Copy is the way out. Tested with scripted replies on Pi 1.6.1 and 1.7.0, not in
+live Pi: all three paths on Pi's real loop (`consent.test.ts`), and on a faked Pi
+(`index.test.ts`). The failed-route tests cover steered notes and menu Sends.
 
 A note can repeat text from files, tool output or web pages, including a planted instruction. In
 `forward` mode nothing asks you before it reaches the agent. How often an agent follows one has
