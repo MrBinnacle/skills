@@ -108,7 +108,8 @@ export const requestText = (snap: Approved) => `<${SECTION}>\n${memoryText(snap)
 export type Tone = "accent" | "success" | "warning" | null;
 /**
  * The Memory status, for the panel (`text`) and the line above the editor (`strip`). A receipt shows
- * that the HUD prepared a request. It does not show that a provider received it.
+ * that the HUD prepared a request. It does not show that a provider received it. No receipt here
+ * does not show that there was no request: it can be on another branch, in another window or unsaved.
  */
 export function statusOf(s: Pick<State, "draft" | "approved" | "delivered" | "saved">): { text: string; strip: string; tone: Tone; send: boolean } {
   const snap = s.approved;
@@ -119,13 +120,14 @@ export function statusOf(s: Pick<State, "draft" | "approved" | "delivered" | "sa
   const unsaved = s.saved === "none" ? " Not saved to a file." : "";
   if (!snap.lines.length) {
     return added
-      ? { text: `Withdrawn. Left out of a request prepared at ${added}.${unsaved}`, strip: send ? "Memory not sent" : "", tone: null, send }
-      : { text: `Withdrawn. No request prepared without the lines yet.${unsaved}`, strip: "Memory withdrawal pending", tone: null, send };
+      ? { text: `Withdrawn. Left out of a request prepared at ${added}.${unsaved}`, strip: send ? "Memory withdrawn" : "", tone: null, send }
+      : { text: `Withdrawn. No request without the lines is recorded here.${unsaved}`, strip: "Memory withdrawn", tone: null, send };
   }
   if (!same(s.draft, snap.lines)) {
-    return { text: `Changed since Send. The ${hhmm(snap.at)} version was ${added ? `added to a request at ${added}` : "not added to a request yet"}.${unsaved}`, strip: "Memory draft changed", tone: "accent", send: true };
+    const version = `${hhmm(snap.at)} version`;
+    return { text: `Changed since Send. ${added ? `The ${version} was added to a request at ${added}` : `No request with the ${version} is recorded here`}.${unsaved}`, strip: "Memory draft changed", tone: "accent", send: true };
   }
   return added
     ? { text: `Added to a request prepared at ${added}.${unsaved}`, strip: "Memory added to a request", tone: "success", send: false }
-    : { text: `Approved at ${hhmm(snap.at)}. Not added to a request yet.${unsaved}`, strip: "Memory approved", tone: null, send: false };
+    : { text: `Approved at ${hhmm(snap.at)}. No request with these lines is recorded here.${unsaved}`, strip: "Memory approved", tone: null, send: false };
 }

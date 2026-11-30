@@ -93,6 +93,9 @@ export default function (pi: ExtensionAPI) {
   let trustFrom = 0; // until a decision this new is read from the file, finishWithdrawal() keeps trying to save one
   let prompts: number[] = []; // when the person sent each prompt this session
 
+  const noteWithdrawal = () => {
+    if (ctx?.hasUI) ctx.ui.notify("Memory is withdrawn. When this session opened, it may have been missing a withdrawal. Run /hud send to approve the draft again.", "warning");
+  };
   const refold = () => {
     if (!ctx) return;
     const failed = state.saved === "unknown";
@@ -101,6 +104,7 @@ export default function (pi: ExtensionAPI) {
       const approved = savedApproval(ctx.sessionManager.getSessionFile(), Math.max(trustFrom, state.approved?.at ?? 0));
       if (approved !== undefined) {
         Object.assign(state, { approved, saved: "read" });
+        if (trustFrom && !approved?.lines.length) noteWithdrawal();
         trustFrom = 0;
       } else if (trustFrom) throw new Error("the session file is missing");
     } catch {
@@ -131,7 +135,6 @@ export default function (pi: ExtensionAPI) {
     } catch {
       refold(); // Memory stays out of requests, and the next call tries again
     }
-    if (!trustFrom && ctx?.hasUI) ctx.ui.notify("Memory was withdrawn, because an earlier withdrawal may be missing from the session file. Run /hud send to approve the draft again.", "warning");
   };
 
   // --- surfaces -------------------------------------------------------------------------------
@@ -488,16 +491,22 @@ export default function (pi: ExtensionAPI) {
     cancelReview();
     watch = new Watch();
   }
-  pi.on("session_start", async (_e, c) => {
+  pi.on("session_start", async (event, c) => {
     leaveBranch();
     ctx = c;
     prompts = [];
     mode = readMode();
     trustFrom = 0;
     refold();
-    if (state.saved !== "none" && state.approved?.lines.length && !c.sessionManager.getEntries().some((e) => e.type === "message" && ["user", "assistant"].includes(e.message.role))) {
-      trustFrom = state.approved.at + 1;
-      finishWithdrawal();
+    if (state.approved?.lines.length && !c.sessionManager.getEntries().some((e) => e.type === "message" && ["user", "assistant"].includes(e.message.role))) {
+      if (state.saved !== "none") {
+        trustFrom = state.approved.at + 1;
+        finishWithdrawal();
+      } else if (event.reason === "fork") {
+        // Pi writes no file for a copy until its first message, so there is nothing to read back.
+        decide([]);
+        noteWithdrawal();
+      }
     }
     void loadKit();
   });
@@ -549,7 +558,7 @@ export default function (pi: ExtensionAPI) {
       try {
         add({ k: "delivered", at: snap.at, since: Date.now() });
       } catch {
-        // Status stays pending. Throwing here would make Pi send the messages this hook was given.
+        // The next request tries again. Throwing here would make Pi send the messages this hook was given.
       }
     }
     return last < 0 ? undefined : { messages: messages as typeof event.messages };
