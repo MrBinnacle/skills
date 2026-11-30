@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { fold, LOG_MAX, records, statusOf, TYPE } from "./state";
+import { fold, LOG_MAX, records, type State, statusOf, TYPE } from "./state";
 
 const e = (data: unknown, customType = TYPE) => ({ type: "custom", customType, data });
 
@@ -33,7 +33,7 @@ describe("fold", () => {
     const back = fold(all, sent);
     expect(back.approved).toEqual({ lines: [], at: 2 });
     expect(back.delivered).toEqual({ at: 1, since: 1 });
-    expect(statusOf(back).text).toBe("Withdrawal saved. Waiting for a request without the lines.");
+    expect(statusOf({ ...back, saved: "read" }).text).toBe("Withdrawn. No request prepared without the lines yet.");
     expect(fold(sent, []).approved).toEqual({ lines: ["a"], at: 1 });
   });
   test("records skip other types and malformed data", () => {
@@ -42,28 +42,42 @@ describe("fold", () => {
 });
 
 describe("statusOf", () => {
+  const status = (s: Partial<State>) => statusOf({ ...fold([], []), saved: "read", ...s });
   test("no Send", () => {
-    expect(statusOf({ draft: [], approved: null, delivered: null })).toMatchObject({ text: "Empty.", send: false });
-    expect(statusOf({ draft: ["a"], approved: null, delivered: null })).toMatchObject({ text: "Not sent.", send: true });
+    expect(status({})).toMatchObject({ text: "Empty.", strip: "", send: false });
+    expect(status({ draft: ["a"] })).toMatchObject({ text: "Not sent.", strip: "Memory not sent", send: true });
   });
-  test("sent but no request has carried it yet", () => {
-    expect(statusOf({ draft: ["a"], approved: { lines: ["a"], at: 1 }, delivered: null })).toMatchObject({ tone: null, send: false });
+  test("approved, and no prepared request has the lines yet", () => {
+    const s = status({ draft: ["a"], approved: { lines: ["a"], at: 1 } });
+    expect(s).toMatchObject({ strip: "Memory approved", tone: null, send: false });
+    expect(s.text).toEndWith("Not added to a request yet.");
   });
-  test("a request carried it", () => {
-    const s = statusOf({ draft: ["a"], approved: { lines: ["a"], at: 1 }, delivered: { at: 1, since: 2 } });
-    expect(s).toMatchObject({ tone: "success", send: false });
-    expect(s.text).toStartWith("In the agent's instructions");
+  test("a prepared request has the lines", () => {
+    const s = status({ draft: ["a"], approved: { lines: ["a"], at: 1 }, delivered: { at: 1, since: 2 } });
+    expect(s).toMatchObject({ strip: "Memory added to a request", tone: "success", send: false });
+    expect(s.text).toStartWith("Added to a request prepared at ");
   });
-  test("a carried delivery of an older Send does not count", () => {
-    expect(statusOf({ draft: ["a"], approved: { lines: ["a"], at: 5 }, delivered: { at: 1, since: 2 } }).tone).toBeNull();
+  test("a receipt for an older Send does not count", () => {
+    expect(status({ draft: ["a"], approved: { lines: ["a"], at: 5 }, delivered: { at: 1, since: 2 } }).tone).toBeNull();
   });
-  test("a withdrawal is pending until a request goes out without the lines", () => {
+  test("a withdrawal is pending until a request is prepared without the lines", () => {
     const approved = { lines: [], at: 2 };
-    expect(statusOf({ draft: [], approved, delivered: { at: 1, since: 1 } })).toMatchObject({ text: "Withdrawal saved. Waiting for a request without the lines.", send: false });
-    expect(statusOf({ draft: ["a"], approved, delivered: { at: 2, since: 3 } })).toMatchObject({ text: "Withdrawn from the agent's instructions.", send: true });
+    expect(status({ approved, delivered: { at: 1, since: 1 } })).toMatchObject({ text: "Withdrawn. No request prepared without the lines yet.", strip: "Memory withdrawal pending", send: false });
+    const done = status({ draft: ["a"], approved, delivered: { at: 2, since: 3 } });
+    expect(done).toMatchObject({ strip: "Memory not sent", send: true });
+    expect(done.text).toStartWith("Withdrawn. Left out of a request prepared at ");
   });
   test("edited after Send", () => {
-    expect(statusOf({ draft: ["b"], approved: { lines: ["a"], at: 1 }, delivered: { at: 1, since: 2 } }).text).toStartWith("Changed since Send. The agent has");
-    expect(statusOf({ draft: ["b"], approved: { lines: ["a"], at: 1 }, delivered: null }).text).toContain("has not reached the agent");
+    const changed = { draft: ["b"], approved: { lines: ["a"], at: 1 } };
+    expect(status({ ...changed, delivered: { at: 1, since: 2 } }).text).toContain("version was added to a request at ");
+    expect(status(changed)).toMatchObject({ text: expect.stringContaining("not added to a request yet"), strip: "Memory draft changed" });
+  });
+  test("a decision in no file says so, and an unconfirmed one claims neither a save nor a request", () => {
+    for (const lines of [["a"], ["b"], []]) {
+      const s = { draft: ["a"], approved: { lines, at: 1 }, delivered: { at: 1, since: 2 } };
+      expect(status({ ...s, saved: "none" }).text).toEndWith(" Not saved to a file.");
+      expect(status(s).text).not.toContain("Not saved");
+      expect(status({ ...s, saved: "unknown" })).toEqual({ text: "Left out of requests. The latest decision could not be confirmed.", strip: "Memory left out", tone: "warning", send: true });
+    }
   });
 });

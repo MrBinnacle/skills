@@ -7,7 +7,7 @@
 //   - a note reaches the agent only when it is new to the agent and the observer is set to forward.
 // Skipped when no Pi install is found (set PI_CODING_AGENT_PACKAGE to point at one).
 import { afterAll, beforeAll, expect, mock, test } from "bun:test";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -36,6 +36,8 @@ const calls: Call[] = [];
 let session: any;
 let entries: () => any[];
 let dir = "";
+let start: (manager: any) => Promise<any>;
+let told: string[] = [];
 let onQuestion: ((open: any, options: any) => unknown) | undefined;
 
 // What the observer says next, and the agent's script, consumed in order.
@@ -120,39 +122,44 @@ beforeAll(async () => {
   modelRuntime.registerNativeProvider(faux.provider);
   await modelRuntime.setRuntimeApiKey(faux.provider.id ?? faux.getModel().provider, "faux");
 
-  const resourceLoader = new pi.DefaultResourceLoader({
-    cwd: dir, agentDir: join(dir, "agent"), noExtensions: true, additionalExtensionPaths: [HUD_DIR],
-    noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-  });
-  await resourceLoader.reload();
-  const { errors } = resourceLoader.getExtensions();
-  if (errors.length) throw new Error(`extension load failed: ${JSON.stringify(errors)}`);
+  // Each session gets its own loader, so the HUD starts with none of another window's state.
+  start = async (sessionManager) => {
+    const resourceLoader = new pi.DefaultResourceLoader({
+      cwd: dir, agentDir: join(dir, "agent"), noExtensions: true, additionalExtensionPaths: [HUD_DIR],
+      noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+    });
+    await resourceLoader.reload();
+    const { errors } = resourceLoader.getExtensions();
+    if (errors.length) throw new Error(`extension load failed: ${JSON.stringify(errors)}`);
 
+    const { session } = await pi.createAgentSession({
+      cwd: dir, agentDir: join(dir, "agent"), model: faux.getModel(), modelRuntime, resourceLoader, tools: ["bash"],
+      sessionManager, settingsManager: pi.SettingsManager.inMemory({ compaction: { enabled: false, keepRecentTokens: 1 } } as any),
+    });
+    // A terminal is present as far as the HUD can tell. The panel never opens, so `custom` gets only
+    // the Memory question, and Enter answers it once it is drawn. The inline dialog always says no.
+    // Pi spreads this object, so every member must be an own property, not a Proxy trap.
+    const plain = (s: string) => s;
+    const theme = { fg: (_c: string, s: string) => s, bg: (_c: string, s: string) => s, bold: plain, italic: plain, underline: plain, dim: plain, strikethrough: plain, inverse: plain };
+    const none = () => undefined;
+    const custom = async (open: any, options: any) => onQuestion ? onQuestion(open, options) : new Promise((done) => {
+      const question = open({ terminal: { rows: 60, columns: 100 } }, theme, undefined, done);
+      question.focused = true;
+      question.render(100);
+      question.handleInput("\r");
+    });
+    const ui: any = {
+      theme, confirm: async () => false, custom, select: async () => undefined, input: async () => undefined, editor: async () => undefined,
+      notify: (text: string) => void told.push(text), onTerminalInput: () => none, setStatus: none, setWorkingMessage: none, setWorkingVisible: none, setWorkingIndicator: none, setHiddenThinkingLabel: none,
+      setWidget: none, setFooter: none, setHeader: none, setTitle: none, setEditorText: none, getEditorText: () => "", pasteToEditor: none, setEditorComponent: none,
+      getAllThemes: () => [], getTheme: none, setTheme: () => ({ success: false }), getToolsExpanded: () => false, setToolsExpanded: none,
+    };
+    await session.bindExtensions({ uiContext: ui, mode: "tui" });
+    return session;
+  };
   const sessionManager = pi.SessionManager.create(dir, join(dir, "sessions"));
   entries = () => sessionManager.getEntries();
-  ({ session } = await pi.createAgentSession({
-    cwd: dir, agentDir: join(dir, "agent"), model: faux.getModel(), modelRuntime, resourceLoader, tools: ["bash"],
-    sessionManager, settingsManager: pi.SettingsManager.inMemory({ compaction: { enabled: false, keepRecentTokens: 1 } } as any),
-  }));
-  // A terminal is present as far as the HUD can tell. The panel never opens, so `custom` gets only
-  // the Memory question, and Enter answers it once it is drawn. The inline dialog always says no.
-  // Pi spreads this object, so every member must be an own property, not a Proxy trap.
-  const plain = (s: string) => s;
-  const theme = { fg: (_c: string, s: string) => s, bg: (_c: string, s: string) => s, bold: plain, italic: plain, underline: plain, dim: plain, strikethrough: plain, inverse: plain };
-  const none = () => undefined;
-  const custom = async (open: any, options: any) => onQuestion ? onQuestion(open, options) : new Promise((done) => {
-    const question = open({ terminal: { rows: 60, columns: 100 } }, theme, undefined, done);
-    question.focused = true;
-    question.render(100);
-    question.handleInput("\r");
-  });
-  const ui: any = {
-    theme, confirm: async () => false, custom, select: async () => undefined, input: async () => undefined, editor: async () => undefined,
-    notify: none, onTerminalInput: () => none, setStatus: none, setWorkingMessage: none, setWorkingVisible: none, setWorkingIndicator: none, setHiddenThinkingLabel: none,
-    setWidget: none, setFooter: none, setHeader: none, setTitle: none, setEditorText: none, getEditorText: () => "", pasteToEditor: none, setEditorComponent: none,
-    getAllThemes: () => [], getTheme: none, setTheme: () => ({ success: false }), getToolsExpanded: () => false, setToolsExpanded: none,
-  };
-  await session.bindExtensions({ uiContext: ui, mode: "tui" });
+  session = await start(sessionManager);
 }, 60_000);
 
 afterAll(() => {
@@ -407,24 +414,183 @@ test.skipIf(!found).each(["a torn record", "a failed save"])("a withdrawal saved
   expect(saved.at(-1).data.lines).toEqual([]);
 }, 30_000);
 
-test.skipIf(!found)("at any window height, Enter sends Memory only when every line and both choices are on screen", async () => {
+test.skipIf(!found).each(["between records", "inside the withdrawal"])("lines withdrawn before the first message stay out after Pi's first save stops %s", async (where) => {
+  const { SessionManager } = await import(pathToFileURL(join(PI, "dist", "index.js")).href);
+  const line = `FIRST ${where}`;
+  const store = SessionManager.create(dir, join(dir, where));
+  const file = store.getSessionFile();
+  const saved = () => SessionManager.open(file).getEntries().filter((e: any) => e.data?.k === "approve").map((e: any) => e.data.lines);
+  const ask = async (window: any, text: string) => {
+    const from = calls.length;
+    agentScript = [say("Ok.")];
+    const error = await window.prompt(text).then(() => "", (e: Error) => e.message);
+    return { error, copies: await Promise.all(agentCalls(from).map((c) => copies(c, line))) };
+  };
+
+  let window = await start(store);
+  await window.prompt(`/hud add ${line}`);
+  await window.prompt("/hud send");
+  told = [];
+  await window.prompt("/hud withdraw");
+  expect(existsSync(file)).toBe(false);
+  expect(told).toHaveLength(1);
+  expect(told[0]).toContain("Not saved to a file");
+
+  // Pi's own loop writes the first save. It stops when it reaches this record.
+  const withdrawal = store.getEntries().findLast((e: any) => e.data?.k === "approve");
+  const head = JSON.stringify(withdrawal).slice(0, 60);
+  expect(head).not.toContain("approve");
+  withdrawal.toJSON = () => { throw new Error("the disk is full"); };
+  expect((await ask(window, "First message.")).copies).toEqual([]);
+  delete withdrawal.toJSON;
+  if (where === "inside the withdrawal") appendFileSync(file, head);
+  const text = readFileSync(file, "utf-8");
+  expect(text.split(line).length - 1).toBe(2); // the draft and the Send
+  expect(text).not.toContain('"role":"user"');
+
+  // Pi cannot save in this window again, and refuses each message.
+  told = [];
+  await window.prompt("/hud withdraw");
+  expect(told.at(-1)).toContain("Your withdrawal could not be confirmed");
+  expect(told.join()).not.toContain("Saved to");
+  const refused = await ask(window, "Second message.");
+  expect(refused.error).toContain("EEXIST");
+  expect(refused.copies).toEqual([]);
+  expect(readFileSync(file, "utf-8")).toBe(text);
+  window.dispose();
+
+  told = [];
+  window = await start(SessionManager.open(file));
+  expect((await ask(window, "After reopening.")).copies).toEqual([each(0)]);
+  expect((await ask(window, "And again.")).copies).toEqual([each(0)]);
+  const warned = told;
+  window.dispose();
+
+  // By now the file looks like any other, so only the saved withdrawal keeps the lines out.
+  told = [];
+  window = await start(SessionManager.open(file));
+  expect((await ask(window, "Reopened again.")).copies).toEqual([each(0)]);
+  expect([warned.length, told.length]).toEqual([1, 0]);
+  expect(warned[0]).toContain("Memory was withdrawn");
+  await window.prompt("/hud send");
+  expect((await ask(window, "Sent again.")).copies).toEqual([each(1)]);
+  expect(saved()).toEqual([[line], [], [line]]);
+  window.dispose();
+}, 30_000);
+
+test.skipIf(!found)("a reopened first save stays withdrawn when the withdrawal cannot be saved until the next message", async () => {
+  const { SessionManager } = await import(pathToFileURL(join(PI, "dist", "index.js")).href);
+  const line = "LATE-h1 withdrawn line";
+  const store = SessionManager.create(dir, join(dir, "late"));
+  const file = store.getSessionFile();
+  const saved = () => SessionManager.open(file).getEntries().filter((e: any) => e.data?.k === "approve").map((e: any) => e.data.lines);
+  let window = await start(store);
+  await window.prompt(`/hud add ${line}`);
+  await window.prompt("/hud send");
+  window.dispose();
+  // What Pi's first save leaves when it stops after the Send.
+  writeFileSync(file, [store.getHeader(), ...store.getEntries()].map((e) => `${JSON.stringify(e)}\n`).join(""));
+
+  // Pi also saves a record of its own here, so the file is read-only only while the HUD saves.
+  const again = SessionManager.open(file);
+  let refused = 0;
+  again.appendCustomEntry = (...args: any[]) => {
+    chmodSync(file, 0o444);
+    try {
+      return SessionManager.prototype.appendCustomEntry.apply(again, args);
+    } catch (error) {
+      refused++;
+      throw error;
+    } finally {
+      chmodSync(file, 0o666);
+    }
+  };
+  window = await start(again);
+  delete again.appendCustomEntry;
+  expect(refused).toBe(1);
+  expect(saved()).toEqual([[line]]);
+
+  for (const text of ["After reopening.", "Reopened again."]) {
+    const from = calls.length;
+    agentScript = [say("Ok.")];
+    await window.prompt(text);
+    expect({ text, copies: await copies(agentCalls(from)[0]!, line) }).toEqual({ text, copies: each(0) });
+    window.dispose();
+    window = await start(SessionManager.open(file));
+  }
+  expect(saved()).toEqual([[line], []]);
+  // Saved ahead of the message, so closing Pi between them cannot bring the line back.
+  const order = SessionManager.open(file).getEntries().map((e: any) => e.message?.role ?? e.data?.k);
+  expect(order.lastIndexOf("approve")).toBeLessThan(order.indexOf("user"));
+  window.dispose();
+}, 30_000);
+
+test.skipIf(!found)("a Send before the first message is saved with it, and holds when Pi opens the file again", async () => {
+  const { SessionManager } = await import(pathToFileURL(join(PI, "dist", "index.js")).href);
+  const line = "EARLY-f1 sent before the first message";
+  const store = SessionManager.create(dir, join(dir, "early"));
+  let window = await start(store);
+  await window.prompt(`/hud add ${line}`);
+  await window.prompt("/hud send");
+  for (const text of ["First message.", "After reopening."]) {
+    const from = calls.length;
+    told = [];
+    agentScript = [say("Ok.")];
+    await window.prompt(text);
+    expect(await copies(agentCalls(from)[0]!, line)).toEqual(each(1));
+    expect(told).toEqual([]);
+    window.dispose();
+    window = await start(SessionManager.open(store.getSessionFile()));
+    expect(told).toEqual([]);
+  }
+  window.dispose();
+}, 30_000);
+
+test.skipIf(!found)("a Send saved right after a torn record replaces the old lines, also when Pi opens the file again", async () => {
+  const store = session.sessionManager;
+  const next = async (text: string) => {
+    const from = calls.length;
+    agentScript = [say("Ok.")];
+    await session.prompt(text);
+    return agentCalls(from)[0]!;
+  };
+  const draft = (line: string) => store.appendCustomEntry("binnacle-hud", { k: "draft", lines: [line] });
+  draft("OLD-g1 line");
+  await session.prompt("/log refresh");
+  await session.prompt("/hud send");
+  expect(await copies(await next("Carry the old line."), "OLD-g1")).toEqual(each(1));
+  draft("NEW-g2 line");
+  await session.prompt("/log refresh");
+  appendFileSync(store.getSessionFile(), '{"type":"custom","data":{"k":"delivered","at":17');
+  await session.prompt("/hud send");
+  for (const text of ["After the Send.", "And again."]) {
+    const call = await next(text);
+    expect(await copies(call, "NEW-g2")).toEqual(each(1));
+    expect(await copies(call, "OLD-g1")).toEqual(each(0));
+  }
+  const { SessionManager } = await import(pathToFileURL(join(PI, "dist", "index.js")).href);
+  const saved = SessionManager.open(store.getSessionFile()).getEntries().filter((e: any) => e.data?.k === "approve");
+  expect(saved.at(-1).data.lines).toEqual(["NEW-g2 line"]);
+}, 30_000);
+
+test.skipIf(!found)("at any window size, Enter sends Memory only when every line and both choices are on screen", async () => {
   const kit = await import(pathToFileURL(join(PI, "..", "pi-tui", "dist", "index.js")).href);
   const ids = Array.from({ length: 20 }, (_, i) => String(i).padStart(2, "0"));
   const marks = ids.flatMap((id) => [`LINE${id}x`, `END${id}`]);
-  session.sessionManager.appendCustomEntry("binnacle-hud", { k: "draft", lines: ids.map((id) => `LINE${id}x ${"word ".repeat(14)}ENDS END${id}`) });
+  session.sessionManager.appendCustomEntry("binnacle-hud", { k: "draft", lines: ids.map((id) => `LINE${id}x ${"word ".repeat(15)}END${id}`) });
   await session.prompt("/log refresh");
   const overlays: unknown[] = [];
-  const sent: { rows: number; whole: boolean }[] = [];
+  const sent: { columns: number; rows: number; whole: boolean }[] = [];
   onQuestion = (open, options) => {
     overlays.push(options.overlay);
-    for (let rows = 20; rows <= 70; rows++) {
-      const host = new kit.TuiAltScreen({ rows, columns: 100, write() {}, hideCursor() {}, showCursor() {}, kittyProtocolActive: false });
+    for (const columns of [60, 94, 97, 100, 160]) for (let rows = 20; rows <= 70; rows++) {
+      const host = new kit.TuiAltScreen({ rows, columns, write() {}, hideCursor() {}, showCursor() {}, kittyProtocolActive: false });
       host.requestRender = host.requestImmediateRender = () => {};
       let yes = false;
       host.showOverlay(open(host, undefined, undefined, (v: boolean) => (yes = v)), options.overlayOptions);
-      const frame = host.compositeOverlays(Array(rows).fill(""), 100, rows).slice(-rows).map((l: string) => kit.stripTerminalSequences(l)).join("\n");
+      const frame = host.compositeOverlays(Array(rows).fill(""), columns, rows).slice(-rows).map((l: string) => kit.stripTerminalSequences(l)).join("\n");
       host.focusedComponent.handleInput("\r");
-      if (yes) sent.push({ rows, whole: marks.every((m) => frame.includes(m)) && frame.includes("\u2192 Yes") && /^\s+No\s*$/m.test(frame) });
+      if (yes) sent.push({ columns, rows, whole: marks.every((m) => frame.includes(m)) && frame.includes("\u2192 Yes") && /^\s+No\s*$/m.test(frame) });
     }
     return false;
   };
@@ -434,6 +600,6 @@ test.skipIf(!found)("at any window height, Enter sends Memory only when every li
     onQuestion = undefined;
   }
   expect(overlays).toEqual([true]);
-  expect(sent.length).toBeGreaterThan(0);
+  expect(new Set(sent.map((s) => s.columns)).size).toBe(5);
   expect(sent.filter((s) => !s.whole)).toEqual([]);
 }, 30_000);

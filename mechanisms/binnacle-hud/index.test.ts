@@ -1,5 +1,5 @@
 import { mock, afterAll, describe, expect, test } from "bun:test";
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import extension, { readMode, settingsPath, STRIP_PROMPTS } from "./index";
@@ -573,9 +573,9 @@ describe("withdrawal feedback", () => {
 
   test("a withdrawal is pending until the next request, which goes out without the lines", async () => {
     const { h, carrying } = await sent();
-    expect(strip(h)).toContain("Memory in instructions");
+    expect(strip(h)).toContain("Memory added to a request");
     await h.run("hud", "withdraw");
-    expect(h.notes.at(-1)).toBe("Withdrawal saved. Waiting for a request without the lines.");
+    expect(h.notes.at(-1)).toBe("Withdrawn. Not saved to a file: none exists for this session. The next request Pi prepares leaves the lines out.");
     expect(strip(h)).toContain("Memory withdrawal pending");
     expect(delivered(h)).toBe(1);
     const out = await h.emit("context_with_system", carrying);
@@ -836,6 +836,23 @@ test("a window too short to show every line cannot approve Memory, and never blo
   expect(approvals()).toEqual([20, 0]);
 });
 
+test("the short Withdraw question gives no line count when this window has no approved lines", async () => {
+  mock.module(PI, () => ({ ExtensionSelectorComponent: Dialog }));
+  const dir = mkdtempSync(join(tmpdir(), "hud-short-"));
+  try {
+    const h = harness();
+    const drawn: string[] = [];
+    Object.assign(h.ctx, { mode: "tui" });
+    Object.assign(h.ctx.sessionManager, { getSessionFile: () => dir }); // reading a directory fails
+    Object.assign(h.ctx.ui, { custom: (open: any) => answer(open, 5, drawn) });
+    await h.emit("session_start");
+    await h.run("hud", "withdraw");
+    expect(drawn).toEqual(["Withdraw Memory\nRemove all approved Memory for this session from future prompts? Your draft stays.\nYes\nNo"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 describe("one session open in two windows", () => {
   const dir = mkdtempSync(join(tmpdir(), "hud-two-"));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -848,6 +865,7 @@ describe("one session open in two windows", () => {
     const h = harness();
     const file = join(dir, name);
     h.entries.push(approve(["old line"], 1));
+    h.say("user", "hello");
     Object.assign(h.ctx.sessionManager, { getSessionFile: () => file });
     return { h, file };
   };
@@ -860,7 +878,7 @@ describe("one session open in two windows", () => {
     appendFileSync(file, line(approve([], 2)));
     expect(await request(h)).toBeUndefined();
     expect((await h.start()).sections[SECTION]).toBeUndefined();
-    expect(h.widgets.at(-1)?.join(" ") ?? "").not.toContain("Memory in instructions");
+    expect(h.widgets.at(-1)?.join(" ") ?? "").not.toContain("Memory added");
   });
 
   test("a Withdraw here shows and withdraws the lines the other window approved", async () => {
@@ -895,7 +913,7 @@ describe("one session open in two windows", () => {
     await h.emit("session_start");
     expect(await request(h)).toBeUndefined();
     expect((await h.start()).sections[SECTION]).toBeUndefined();
-    expect(h.notes.filter((n) => n.includes("could not be read"))).toHaveLength(1);
+    expect(h.notes.filter((n) => n.includes("could not be confirmed"))).toHaveLength(1);
     appendFileSync(file, (tail.endsWith("\n") ? "" : "\n") + line(approve(["newer line"], 4)));
     expect(await request(h)).toContain("newer line");
   });
@@ -920,8 +938,8 @@ describe("one session open in two windows", () => {
     Object.assign(h.ctx.sessionManager, { getSessionFile: () => dir }); // reading a directory fails
     expect(await request(h)).toBeUndefined();
     expect((await h.start()).sections[SECTION]).toBeUndefined();
-    expect(h.notes.filter((n) => n.includes("could not be read"))).toHaveLength(1);
-    expect(h.widgets.at(-1)?.join(" ")).not.toContain("Memory in instructions");
+    expect(h.notes.filter((n) => n.includes("could not be confirmed"))).toHaveLength(1);
+    expect(h.widgets.at(-1)?.join(" ")).toContain("Memory left out");
     let asked = 0;
     Object.assign(h.ctx.ui, { confirm: async () => (asked++, true) });
     await h.run("hud", "withdraw");
@@ -945,13 +963,88 @@ describe("one session open in two windows", () => {
       appendFileSync(file, line(h.entries.at(-1)));
 
       const second = harness();
+      second.say("user", "hello");
       second.entries.push(other, { type: "custom", customType: TYPE, data: { k: "delivered", at: 1000, since: 1000 } }, draft);
       Object.assign(second.ctx.sessionManager, { getSessionFile: () => file });
       await second.emit("session_start");
-      expect(second.widgets.at(-1)?.join(" ")).toContain("Memory sent");
+      expect(second.widgets.at(-1)?.join(" ")).toContain("Memory approved");
     } finally {
       Date.now = now;
     }
+  });
+
+  test("the notice and status say whether the decision is in no file, was read from it, or could not be confirmed", async () => {
+    const { h, file } = await open("notices.jsonl");
+    await h.emit("session_start");
+    await h.run("hud", "add old line");
+    const said = async (command: string) => {
+      await h.run("hud", command);
+      return [h.notes.at(-1), h.widgets.at(-1)!.join(" ")];
+    };
+    const status = (text: string) => expect.stringContaining(text);
+    expect(await said("withdraw")).toEqual(["Withdrawn. Not saved to a file: none exists for this session. The next request Pi prepares leaves the lines out.", status("Memory withdrawal pending")]);
+    expect(await said("send")).toEqual(["Approved. Not saved to a file: none exists for this session. The next request Pi prepares can include these lines.", status("Memory approved")]);
+
+    const push = h.entries.push;
+    h.entries.push = (e: unknown) => (appendFileSync(file, line(e)), push.call(h.entries, e));
+    writeFileSync(file, line(h.entries.at(-1)));
+    expect(await said("withdraw")).toEqual(["Withdrawn. Saved to the session file. The next request Pi prepares leaves the lines out.", status("Memory withdrawal pending")]);
+    expect(await said("send")).toEqual(["Approved. Saved to the session file. The next request Pi prepares can include these lines.", status("Memory approved")]);
+
+    h.entries.push = push; // Pi returns, and nothing reaches the file
+    expect(await said("withdraw")).toEqual([status("Your withdrawal could not be confirmed in the session file."), status("Memory left out")]);
+    expect(await said("send")).toEqual([status("Your Send could not be confirmed in the session file."), status("Memory left out")]);
+    expect(await request(h)).toBeUndefined();
+    await h.run("hud", "");
+    expect(h.asked.at(-1)).toContain("Withdraw approved Memory");
+    expect(h.asked.at(-1)).toContain("Send Memory to the agent");
+  });
+
+  test("an older decision in the file does not replace this window's newer one", async () => {
+    const { h, file } = await open("older.jsonl");
+    writeFileSync(file, line(approve(["old line"], 1)));
+    await h.emit("session_start");
+    expect(await request(h)).toContain("old line");
+    h.entries.push(approve([], 3)); // Pi accepted it, and the file does not have it
+    expect(await request(h)).toBeUndefined();
+    expect((await h.start()).sections[SECTION]).toBeUndefined();
+    appendFileSync(file, line(approve(["newer line"], 4)));
+    expect(await request(h)).toContain("newer line");
+  });
+
+  test("a reopened first save that stopped early keeps Memory out, even when its withdrawal cannot be saved", async () => {
+    const { h, file } = await open("stopped.jsonl");
+    h.entries.length = 1; // the Send, and no message
+    writeFileSync(file, line(approve(["old line"], 1)));
+    const save = h.entries.push;
+    const saved = () => readFileSync(file, "utf-8").trim().split("\n").map((l) => JSON.parse(l).data).filter((d) => d.k === "approve").map((d) => d.lines);
+    const full = () => { throw new Error("the disk is full"); };
+    h.entries.push = full;
+    await h.emit("session_start");
+    h.entries.push = save;
+    h.say("user", "after reopening");
+    h.entries.push = full;
+    expect((await h.start()).sections[SECTION]).toBeUndefined();
+    expect(await request(h)).toBeUndefined();
+    expect(saved()).toEqual([["old line"]]);
+    rmSync(file); // a missing file must not look like a session that Pi has not saved yet
+    expect(await request(h)).toBeUndefined();
+    writeFileSync(file, line(approve(["old line"], 1)));
+    h.entries.push = (e: unknown) => (appendFileSync(file, line(e)), save.call(h.entries, e));
+    for (let n = 0; n < 2; n++) expect(await request(h)).toBeUndefined();
+    expect(saved()).toEqual([["old line"], []]);
+  });
+
+  test("a newer decision saved by another window ends the wait for that withdrawal", async () => {
+    const { h, file } = await open("stopped-other.jsonl");
+    h.entries.length = 1;
+    writeFileSync(file, line(approve(["old line"], 1)));
+    const save = h.entries.push;
+    h.entries.push = () => { throw new Error("the disk is full"); };
+    await h.emit("session_start");
+    h.entries.push = save;
+    appendFileSync(file, line(approve(["newer line"], 4)));
+    expect(await request(h)).toContain("newer line");
   });
 
   test("no receipt is saved while the file cannot be read, and one is saved once it can", async () => {
