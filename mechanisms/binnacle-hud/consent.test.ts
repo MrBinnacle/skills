@@ -48,6 +48,9 @@ let observerReplies: string[] = [];
 let agentScript: Array<(ai: any) => any> = [];
 // While set, the observer answers only once this settles, so a test can time its note.
 let observerGate: Promise<void> | undefined;
+// Runs once, after the login step, while Pi loads the provider's code for the next agent request.
+let whileLoading: (() => void) | undefined;
+const lazyBodies: Array<{ text: string; aborted: boolean }> = [];
 
 const note = (line: string, agentKnows: boolean) =>
   JSON.stringify({ tag: "heads-up", note: line, details: "**What happened:** see the record.", evidence: "working on the migration", agentKnows });
@@ -143,7 +146,27 @@ beforeAll(async () => {
   };
   faux.setResponses(Array.from({ length: 400 }, () => respond));
   const modelRuntime = await pi.ModelRuntime.create({ authPath: join(dir, "auth.json"), modelsPath: null, refreshOnCreate: false });
-  modelRuntime.registerNativeProvider(faux.provider);
+  // While whileLoading is set, the next agent request goes through Pi's own lazy loader to a real
+  // builder, as Pi's OpenAI provider does. It stops after Pi's hook, before any network use.
+  const { lazyApi } = await import(pathToFileURL(join(PI, "..", "pi-ai", "dist", "api", "lazy.js")).href);
+  const [vendor, api] = BUILDERS[1]!;
+  const builder = await import(pathToFileURL(join(PI, "..", "pi-ai", "dist", "api", `${api}.js`)).href);
+  const built: any = Object.values(JSON.parse(readFileSync(join(PI, "..", "pi-ai", "dist", "providers", "data", `${vendor}.json`), "utf-8"))[api!])[0];
+  const provider = { ...faux.provider };
+  provider.streamSimple = (model: any, context: any, options: any) => {
+    const loading = whileLoading;
+    if (!loading || !options?.onPayload) return faux.provider.streamSimple(model, context, options);
+    whileLoading = undefined;
+    return lazyApi(async () => (loading(), builder)).streamSimple(built, context, {
+      ...options, apiKey: "unused", maxRetries: 0, fetch: async () => { throw new Error("no network in this test"); },
+      onPayload: async (p: unknown, m: unknown) => {
+        lazyBodies.push({ text: JSON.stringify(p), aborted: !!options.signal?.aborted });
+        await options.onPayload(p, m);
+        throw new Error("stop before the network");
+      },
+    });
+  };
+  modelRuntime.registerNativeProvider(provider);
   await modelRuntime.setRuntimeApiKey(faux.provider.id ?? faux.getModel().provider, "faux");
 
   // Each session gets its own loader, so the HUD starts with none of another window's state.
@@ -709,6 +732,89 @@ test.skipIf(!found)("a note Esc stops after Pi saved it is not offered again, an
   expect(agentCalls(mark).map((c) => c.text.split(line).length - 1)).toEqual([1]);
   expect(howOf(window, key())).toBe("you sent it");
   expect((await openNote(window, line)).menu?.some((o) => o.endsWith(line))).toBe(false);
+  window.dispose();
+}, 30_000);
+
+// A body is not a delivery. After the login, Pi's loader and some builders go on after an abort, and
+// an abort can also land between the body and the reply. Only a reply shows that a model read the note.
+for (const when of ["while Pi loads the provider", "after the body is built"] as const) test.skipIf(!found)(`a menu Send aborted ${when} stays unconfirmed with Copy and no Send, also after /tree`, async () => {
+  const line = `The agent deleted the staging bucket (${when}).`;
+  const { first: window } = await opened(`no-reply-${when.length}`);
+  await window.prompt("/hud observer panel");
+  const key = () => hud(window).find((d: any) => d.note?.line === line)?.note.key;
+  observerReplies = [note(line, false)];
+  agentScript = run(3);
+  await window.prompt("Clean up after the migration.");
+  await until(() => !!key(), "the note");
+  await window.waitForIdle();
+  const before = window.sessionManager.getLeafId();
+  let mark = calls.length;
+  let stopped = 0;
+  const abort = () => { stopped++; void window.abort(); };
+  lazyBodies.length = 0;
+  if (when === "after the body is built") agentScript = [async (ai: any) => (abort(), say("Ok.")(ai))];
+  else whileLoading = abort;
+  await openNote(window, line, SEND);
+  await until(() => stopped > 0, "the abort");
+  await window.waitForIdle();
+  // Each case reached the body hook, and no model replied.
+  if (when === "after the body is built") expect(agentCalls(mark).map((c) => [c.hooked, c.text.includes(line)])).toEqual([[true, true]]);
+  else expect(lazyBodies.map((b) => [b.aborted, b.text.includes(line)])).toEqual([[true, true]]);
+  const last = window.sessionManager.getBranch().filter((e: any) => e.type === "message").at(-1).message;
+  expect([last.role, last.stopReason]).toEqual(["assistant", "aborted"]);
+  const unconfirmed = async () => {
+    const seen = await openNote(window, line);
+    expect(seen.menu?.some((o) => o.endsWith(line))).toBe(true);
+    expect(seen.options).not.toContain(SEND);
+    expect(seen.options).toContain("Copy to the clipboard");
+    expect(seen.body).toEndWith("delivery unconfirmed");
+  };
+  await unconfirmed();
+
+  expect((await window.navigateTree(before, { summarize: false })).cancelled).toBe(false);
+  mark = calls.length;
+  agentScript = [say("Ok.")];
+  await window.prompt("Carry on.");
+  await window.waitForIdle();
+  expect(agentCalls(mark).map((c) => c.text.includes(line))).toEqual([false]);
+  await unconfirmed(); // this reply is to a request without the note
+  window.dispose();
+}, 30_000);
+
+test.skipIf(!found)("a menu Send whose status cannot be saved gives Pi nothing, so a second Send puts one copy in the next request", async () => {
+  const line = "The agent deleted the staging bucket (failed save).";
+  const { first: window } = await opened("failed-save");
+  await window.prompt("/hud observer panel");
+  const key = () => hud(window).find((d: any) => d.note?.line === line)?.note.key;
+  observerReplies = [note(line, false)];
+  agentScript = run(3);
+  await window.prompt("Clean up after the migration.");
+  await until(() => !!key(), "the note");
+  await window.waitForIdle();
+  await openNote(window, line); // marks it read, so the next write is Send's own
+  const manager = window.sessionManager;
+  const offered: boolean[] = [];
+  let refused = 0;
+  told = [];
+  agentScript = [async (ai: any) => {
+    manager.appendCustomEntry = () => { refused++; throw new Error("EPERM: the session file cannot be written"); };
+    try {
+      offered.push(!!(await openNote(window, line, SEND)).options?.includes(SEND));
+    } finally {
+      delete manager.appendCustomEntry;
+    }
+    offered.push(!!(await openNote(window, line, SEND)).options?.includes(SEND));
+    offered.push(!!(await openNote(window, line)).options?.includes(SEND));
+    return say("Ok.")(ai);
+  }];
+  const mark = calls.length;
+  await window.prompt("Keep going.");
+  await window.waitForIdle();
+  expect(refused).toBe(1);
+  expect(agentCalls(mark).map((c) => c.text.split(line).length - 1)).toEqual([0, 1]);
+  expect(told).toContain("Could not send the heads-up. It remains in the panel.");
+  expect(offered).toEqual([true, true, false]);
+  expect(howOf(window, key())).toBe("you sent it");
   window.dispose();
 }, 30_000);
 
