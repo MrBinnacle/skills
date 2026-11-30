@@ -159,8 +159,17 @@ Pi can hide an earlier entry from the agent, or replace its content, with a `con
 Extensions and Pi's own recovery do this. In code after v4.3.5, the observer reads the turns and
 your request as the latest edit on the branch leaves them. v4.3.0 to v4.3.5 ignore these edits, so
 the observer can read the original. An edit does not undo what was already sent. A review that has
-started, a note that has been written and a compaction summary can still repeat the old text. An
-extension that changes a request without a `context_edit` does not change what the observer reads.
+started, a note that has been written and a compaction summary can still repeat the old text.
+
+**An edit made as a turn ends can be too late.** Pi saves an edit that an extension returns from
+`turn_end` only after every `turn_end` handler has run. The HUD can start a review in its own
+handler, so that review can read the original, such as tool output that the agent's next request
+never has. Pi's own recovery also edits after `turn_end`, but that case was not run. If an
+extension edits this way to keep text private, leave the observer off (`/hud observer off`) while you
+use that extension. An edit alone does not start a new review. Pi's order was read in its 1.7.0
+code. The result was run with that order copied by hand on Pi 1.6.1 and 1.7.0, not in live Pi.
+
+An extension that changes a request without a `context_edit` does not change what the observer reads.
 The fix was tested with Pi's real session code, a scripted observer and a faked extension surface,
 not in live Pi. The problem was run the same way on unreleased code that reads entries as v4.3.5
 does. No release was run, and the v4.3.0 to v4.3.4 result comes from reading the code.
