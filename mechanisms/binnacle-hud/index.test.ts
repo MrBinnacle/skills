@@ -694,6 +694,19 @@ describe("withdrawal feedback", () => {
     expect(out.messages[1]).toBe(messages[1]);
   });
 
+  test("an empty slot in the message list does not stop the removal, and approved lines are not merged into damaged sections", async () => {
+    const h = harness();
+    await h.emit("session_start");
+    const out = await h.emit("context_with_system", { messages: [null, { role: "system", content: "", sections: { [SECTION]: "old line" } }] });
+    expect(JSON.stringify(out.messages)).not.toContain("old line");
+    await h.run("hud", "add keep this");
+    await h.run("hud", "send");
+    const damaged = [{ role: "system", content: "base", sections: "abc" }, { role: "system", content: "", sections: { [SECTION]: "old line" } }];
+    const next = await h.emit("context_with_system", { messages: damaged });
+    expect(next.messages[0]).toBe(damaged[0]);
+    expect(JSON.stringify(next.messages)).not.toContain("old line");
+  });
+
   test("with no UI, nothing approves Memory", async () => {
     const h = harness([], { hasUI: false });
     await h.emit("session_start");

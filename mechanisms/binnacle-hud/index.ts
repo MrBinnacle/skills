@@ -473,7 +473,7 @@ export default function (pi: ExtensionAPI) {
     type Message = { role?: string; sections?: Record<string, string | null> };
     let changed = false;
     const messages = (event.messages as Message[]).map((m) => {
-      if (typeof m.sections !== "object" || !m.sections || !(SECTION in m.sections)) return m;
+      if (typeof m?.sections !== "object" || !m.sections || !(SECTION in m.sections)) return m;
       changed = true;
       const sections = { ...m.sections };
       delete sections[SECTION];
@@ -482,7 +482,7 @@ export default function (pi: ExtensionAPI) {
     try {
       const snap = permit?.session === c.sessionManager.getSessionId() ? permit.approved : undefined;
       const head = messages[0];
-      if (snap?.lines.length && head?.role === "system" && head.sections) {
+      if (snap?.lines.length && head?.role === "system" && head.sections && typeof head.sections === "object") {
         messages[0] = { ...head, sections: { ...head.sections, [SECTION]: requestText(snap) } };
         changed = true;
       }
