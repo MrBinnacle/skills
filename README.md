@@ -44,7 +44,7 @@ The Log and the Memory draft belong to one session, and a copy of a Pi session c
 
 In Claude Code, whether a Log thought stays out of every later model request has not been verified. Memory's Send question shows your draft lines. In a few local runs on Claude Code 2.1.332, the question's text was in no recorded request, and neither were the lines unless Send was chosen. That is not a privacy guarantee.
 
-**If you used Pi with HUD v4.3.0 to v4.3.4,** its saved notes can hold private `!!` output, and they can still be forwarded to the agent. Updating does not remove that text. Pi's `context_edit` is not a verified privacy control either. Read [the limits](mechanisms/binnacle-hud/README.md#when-a-note-reaches-the-agent) before you continue an old session or send its notes.
+**If you used Pi with HUD v4.3.0 to v4.3.4,** its saved notes can hold private `!!` output. That text can still go to the agent, and the observer can send a note's headline to its model even if you never send the note. Updating does not remove that text. Pi's `context_edit` is not a verified privacy control either. Read [the limits](mechanisms/binnacle-hud/README.md#when-a-note-reaches-the-agent) before you continue an old session or send its notes.
 
 ## See a guard fire
 

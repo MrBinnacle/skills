@@ -169,17 +169,27 @@ observer off in an old version is not a tested protection:
 
 **Updating does not clean old notes.** A note that v4.3.0 to v4.3.4 saved can repeat private `!!`
 text. No update removes, hides or marks such a note, v4.4.0 included, and the HUD cannot tell which
-notes have that text. The note can still be forwarded:
+notes have that text. Its text can still go to a model:
 
-- **In `forward` mode, automatically.** A note that waits for your next message goes to the agent
+- **In observer reviews, automatically, in `panel` and `forward` mode.** Each review sends the
+  headlines of the session's saved notes to its model, so the observer does not repeat them. It
+  leaves out only notes marked Wrong. You do not have to send the note. This includes notes you
+  dismissed, and a session you resume or copy.
+- **In `forward` mode, to the agent, automatically.** A note that waits for your next message goes to the agent
   with that message, and nothing asks you first. This includes a session you resume or copy.
-- **In any mode, if you choose Send** for a note kept for you.
+- **In any mode, to the agent, if you choose Send** for a note kept for you.
 
 If you used `!!` for something private with one of those versions, do not continue that session or a
-copy of it, and do not send its notes. Turning the observer off, Forget and a new session do not remove saved text or recall what
-was already sent. This was checked in a simulated Pi with made-up notes, on unreleased code before
-v4.4.0. The HUD gave Pi both kinds of note. No agent request was made, so the check does not show
-that a model read them.
+copy of it, and do not send its notes. Turning the observer off, marking a note Wrong, Forget and a
+new session do not remove saved text or recall what was already sent. None of them is a tested
+protection.
+
+These checks used made-up notes, not old private ones. In a simulated Pi, observer requests held the
+headlines of unread, Useful, I knew this, dismissed and waiting notes, and not the one marked Wrong.
+In live Pi 1.7.0, with a local server in place of the model, an observer request held the headline of
+a new sample note. In a simulated Pi, on unreleased code before v4.4.0, the HUD gave Pi a waiting
+note and one sent from the menu. No agent request was made in that check, so it does not show that a
+model read them. No check used a real provider.
 
 Pi can hide an earlier entry from the agent, or replace its content, with a `context_edit` entry.
 Extensions and Pi's own recovery do this. Since v4.4.0, the observer reads the turns and
