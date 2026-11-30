@@ -6,7 +6,7 @@ digraph Observer {
   grounded [label="Grounded note"];
   stale [label="Stale, never shown"];
   dropped [label="Dropped, read again"];
-  mine [label="For you only"];
+  mine [label="Not given to the agent"];
   waits [label="Waits for your next message"];
   given [label="Delivery unconfirmed\n(Copy, no second Send;\na late note adds one model call)"];
   sent [label="Counted as sent"];

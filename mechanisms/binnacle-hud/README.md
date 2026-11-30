@@ -16,8 +16,8 @@ The Binnacle HUD for Pi. It is a rewrite for Pi of the Claude Code mod in
   one note, and only when it can quote the line in the record that supports it.
 
 The consent rules are tested end to end. `consent.test.ts` runs Pi's real agent loop, session
-store and extension loader, with only the model's replies scripted. It captures every request the
-model receives. It checks that the Log and an unsent Memory draft never reach any request; that sent
+store and extension loader, with only the model's replies scripted. It captures the requests that
+its scripted model receives. It does not cover Pi's cache warming. It checks that the Log and an unsent Memory draft never reach any request; that sent
 Memory reaches the agent, also after `/compact`, and never the observer; that after a reload, a
 reopened file, a copy or a resume, Memory stays out until a new Send; and that a note reaches
 the agent only under the rule below, and not after you leave `forward`. With the unit tests beside
@@ -40,7 +40,7 @@ those patches the way a provider reads them.
 | `/hud add <line>`, `/hud send` | Adds a Memory line; sends Memory after you confirm the lines. Sending an empty Memory withdraws it. See "Memory since v4.4.0" below. |
 | **Review Log and draft Memory** in the menu (since v4.4.0) | Select any retained thought and edit a copy. Saving adds it to the draft. The original stays in the Log. |
 | **Withdraw approved Memory** or `/hud withdraw` (since v4.4.0) | Shows the approved lines, or only their number in a short window, and asks you to confirm. Your draft stays. See "Memory since v4.4.0" below. |
-| `/hud observer off\|panel\|forward` | Sets the observer for every session. `off` makes no call. `panel`, the default, keeps notes with you. `forward` also gives a note to the agent. Stored in `binnacle-hud.json` in Pi's agent directory; another running Pi reads it when its next session starts. Leaving `forward` keeps any note still waiting for your next message with you. |
+| `/hud observer off\|panel\|forward` | Sets the observer for every session. `off` makes no call. In `panel`, the default, the agent does not get a note unless you send it. `forward` also gives a note to the agent. In both modes, each review sends saved note headlines to the observer's model, except notes marked Wrong. The status "for you only" means that the agent has not been given the note. It does not cover observer reviews. Stored in `binnacle-hud.json` in Pi's agent directory; another running Pi reads it when its next session starts. After you leave `forward`, a note that was still waiting does not go to the agent with your next message. |
 | `/hud close` | Closes the panel. |
 
 **Memory since v4.4.0.** Memory is a draft until you Send it. When you confirm the
@@ -52,10 +52,20 @@ Pi builds, even during a run. A request already being sent does not change.
 **The approval is held only in this window, and no file holds it.** It ends each time the session
 starts again: after `/reload`, a new session, `/resume`, `/fork`, `/clone` or `/import`, and when
 you close Pi and open the session again. Your saved draft comes back. The approval does not, so
-Memory stays out of requests until you Send again. The HUD shows no notice when this happens. The
+the HUD adds no Memory to new requests until you Send again. The HUD shows no notice when this happens. The
 line above the editor says "Memory not sent". `/tree` and `/compact` keep this window's Send, and
 they keep its Withdraw. A Send or a Withdraw saves nothing, so a failed or half-written save cannot
 change either one.
+
+**Pi can resend approved lines after a Withdraw, a new Send or a reload.** To keep its cache warm, Pi
+can resend the last agent request it built, to the same model. No HUD step rebuilds that copy, so it
+can still hold the lines you approved before. The HUD's "adds no Memory to requests" message does not
+cover it. Agent requests that Pi builds later follow your latest choice. On Pi 1.7.0, after a Withdraw
+and after a reload, Pi sent two warming requests with a test line each time. The next agent request
+did not have it. This used Pi's own warming timer, a scripted provider, a shortened cache lifetime
+and a raised price. The check called the session's `reload()` directly. It does not show how often
+this happens. The new Send case was read in the code and not run. A real provider, a resumed or
+reopened session, and these cases on Pi 1.6.1 were not tested.
 
 **Each window has its own approval.** If the same session is open in two Pi windows, a Send in one
 adds nothing in the other, and a Withdraw in one does not stop the other. Withdraw in each window
@@ -177,7 +187,10 @@ notes have that text. Its text can still go to a model:
   dismissed, and a session you resume or copy.
 - **In `forward` mode, to the agent, automatically.** A note that waits for your next message goes to the agent
   with that message, and nothing asks you first. This includes a session you resume or copy.
-- **In any mode, to the agent, if you choose Send** for a note kept for you.
+- **In any mode, to the agent, if you choose Send** for a note that the agent has not been given.
+- **In any mode, if the note was already given to Pi.** It can be in the session's messages. Later
+  agent requests, cache warming and `/compact` can then send it, and a reply or summary can repeat it
+  to the observer. This was read in the code and not run.
 
 If you used `!!` for something private with one of those versions, do not continue that session or a
 copy of it, and do not send its notes. Turning the observer off, marking a note Wrong, Forget and a

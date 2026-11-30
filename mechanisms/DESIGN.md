@@ -12,7 +12,7 @@ loaded as extensions; tests (`*.test.ts`) live inside subdirectories so Pi never
 | Line-ending guard | `eol-guard/` | `session_start` (repo root via `pi.exec git`), `before_agent_start`, `tool_result` (appends to the result `content`) |
 | In-process reviewer | `reviewer/` | `/review` command, `review_diff` tool, `createAgentSession()` |
 | Session-boundary packet | `session-packet/` | `/packet-close`, `/packet-open` commands, `agent_before_settle` (fill validation) |
-| Binnacle HUD | `binnacle-hud/` | `before_agent_start` (system prompt section), `context_with_system`, `turn_end`, `agent_settled`, `ctx.ui.custom` overlay, `ctx.modelRegistry.complete` (observer), `sendMessage` `deliverAs: "steer"` |
+| Binnacle HUD | `binnacle-hud/` | `before_agent_start` (waiting note), `context_with_system` (Memory), `before_provider_request`, `message_end`, `turn_end`, `agent_settled`, `ctx.ui.custom` overlay, `ctx.modelRegistry.complete` (observer), `sendMessage` `deliverAs: "steer"` |
 
 ## Layout rule: pure core, thin adapter
 
