@@ -1,7 +1,7 @@
 // The panel: a Pi overlay that only displays. It never takes the keys, so the prompt is the one
 // place to type; alt+h opens a menu to act on a heads-up (index.ts). The TUI kit is passed in,
 // so this file has no Pi runtime import and bun tests drive it.
-import { CLOSED, MEMORY_MAX, type Note, type State, same, statusOf } from "./state";
+import { isOpen, MEMORY_MAX, type Note, type State, same, statusOf } from "./state";
 
 export type Kit = {
   truncateToWidth(text: string, width: number, ellipsis?: string, pad?: boolean): string;
@@ -14,7 +14,7 @@ const SHOWN_NOTES = 4;
 const hhmm = (at: number) => new Date(at).toTimeString().slice(0, 5);
 
 /** Open heads-ups, newest first: the ones the panel shows and the alt+h menu offers. */
-export const openNotes = (s: Pick<State, "notes">): Note[] => s.notes.filter((n) => !CLOSED.has(n.mark)).slice(-SHOWN_NOTES).reverse();
+export const openNotes = (s: Pick<State, "notes">): Note[] => s.notes.filter(isOpen).slice(-SHOWN_NOTES).reverse();
 
 export class Panel {
   constructor(
@@ -42,7 +42,7 @@ export class Panel {
     out.push(`${t.fg("accent", "◆")} ${t.bold("Binnacle")}${t.fg("dim", notes.length ? "  alt+h act on a heads-up" : "  alt+h menu")}`);
 
     head("Heads-ups", this.observerStatus());
-    for (const n of notes) put(`${n.mark === "read" ? t.fg("dim", "◇") : t.fg("warning", "◆")} ${n.line}`);
+    for (const n of notes) put(`${n.mark ? t.fg("dim", "◇") : t.fg("warning", "◆")} ${n.line}`);
     head("Log", s.log.length ? `${s.log.length} kept` : "empty");
     if (!s.log.length) put(t.fg("dim", "/log keeps a thought beside this session."));
     for (const th of s.log.slice(-SHOWN_THOUGHTS).reverse()) put(`${t.fg("dim", hhmm(th.at))} ${th.text}`, "  ");

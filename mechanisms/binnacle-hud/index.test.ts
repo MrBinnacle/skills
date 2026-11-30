@@ -14,7 +14,7 @@ import { SECTION, TYPE } from "./state";
 type Handler = (...args: any[]) => any;
 
 /** Pi's extension surface, faked: entries land in one branch, and the model answers from `replies`. */
-function harness(replies: string[] = [], opts: { idle?: boolean; refuseSteer?: boolean; hasUI?: boolean; picks?: string[]; duringCall?: (call: number) => void } = {}) {
+function harness(replies: string[] = [], opts: { idle?: boolean; refuseSteer?: boolean; refuseSave?: (data: any) => boolean; hasUI?: boolean; picks?: string[]; duringCall?: (call: number) => void } = {}) {
   const picks = opts.picks ?? [];
   const asked: string[][] = [];
   const on = new Map<string, Handler[]>();
@@ -35,7 +35,10 @@ function harness(replies: string[] = [], opts: { idle?: boolean; refuseSteer?: b
     },
     registerShortcut: () => {},
     registerMessageRenderer: () => {},
-    appendEntry: (customType: string, data: unknown) => entries.push({ type: "custom", customType, data, id: `c${++n}` }),
+    appendEntry: (customType: string, data: unknown) => {
+      if (opts.refuseSave?.(data)) throw new Error("the session file cannot be written");
+      entries.push({ type: "custom", customType, data, id: `c${++n}` });
+    },
     sendMessage: (message: any, options: any) => {
       if (opts.refuseSteer) throw new Error("steer unavailable");
       sent.push({ message, options });
@@ -312,8 +315,8 @@ describe("observer setting", () => {
 });
 
 describe("alt+h menu: the person acts on a heads-up without leaving the prompt", () => {
-  const raise = async (picks: string[], idle = true) => {
-    const h = harness([NOTE()], { picks, idle });
+  const raise = async (picks: string[], idle = true, opts: Parameters<typeof harness>[1] = {}) => {
+    const h = harness([NOTE()], { ...opts, picks, idle });
     await h.emit("session_start");
     await h.run("hud", "observer panel");
     await h.turns(REVIEW_EVERY);
@@ -323,20 +326,255 @@ describe("alt+h menu: the person acts on a heads-up without leaving the prompt",
   };
   const how = (h: any) => h.entries.filter((e: any) => e.data?.k === "how").map((e: any) => e.data.how);
   const marks = (h: any) => h.entries.filter((e: any) => e.data?.k === "mark").map((e: any) => e.data.mark);
+  const given = (h: any) => h.sent.map((s: any) => ({ role: "custom", ...s.message }));
+  // One agent request: Pi hands its messages to context_with_system, shows the body it built, then ends the reply.
+  const prepare = (h: any, messages: any[] = given(h)) => h.emit("context_with_system", { messages });
+  const build = (h: any, messages: any[] = given(h)) => h.emit("before_provider_request", { payload: { messages: messages.map((m) => ({ role: "user", content: m.content })) } });
+  const reply = (h: any, stopReason = "stop", role = "assistant") => h.emit("message_end", { message: { role, stopReason } });
+  const request = async (h: any, messages?: any[], stopReason?: string) => (await prepare(h, messages), await build(h, messages), reply(h, stopReason));
 
   test("send reaches the agent now: steers a busy run, starts a turn on an idle one", async () => {
     const h = await raise(["1.", "Send"]);
     expect(h.sent).toHaveLength(1);
     expect(h.sent[0]!.options).toEqual({ deliverAs: "steer", triggerTurn: true });
     expect(h.sent[0]!.message.content).toContain("The agent skipped the migration test.");
-    expect(how(h)).toEqual(["you sent it"]);
+    expect(how(h)).toEqual(["delivery unconfirmed"]);
+    expect(h.widgets.at(-1)![0]).toContain("1 heads-up");
+    await request(h);
+    await request(h);
+    expect(how(h)).toEqual(["delivery unconfirmed", "you sent it"]);
     expect(marks(h)).toEqual(["read", "useful"]);
-  });
-  test("a sent note offers no second send", async () => {
-    const h = await raise(["1.", "Send"]);
-    // a sent note is closed (marked useful), so the menu no longer lists it
+    expect(h.widgets.at(-1)![0]).not.toContain("heads-up");
     await h.run("hud", "");
     expect(h.asked.at(-1)!.some((o: string) => o.startsWith("1."))).toBe(false);
+  });
+  test("a menu Send that no request holds stays listed with Copy and no Send, keeps its mark, and Dismiss removes it", async () => {
+    for (const aborted of [true, false]) {
+      const h = await raise(["1.", "Send"]);
+      await h.emit("agent_settled", { aborted });
+      const menus: Array<{ title: string; options: string[] }> = [];
+      let pick = "";
+      h.ctx.ui.select = async (title: string, options: string[]) => {
+        menus.push({ title, options });
+        return options.find((o) => o.startsWith("1.")) ?? options.find((o) => o === pick);
+      };
+      await h.run("hud", "");
+      expect(menus).toHaveLength(2);
+      expect(menus[1]!.options).not.toContain("Send to the agent now");
+      expect(menus[1]!.options).toContain("Copy to the clipboard");
+      expect(menus[1]!.options).not.toContain("Useful: worth receiving"); // it has that mark already
+      expect(menus[1]!.title).toEndWith("delivery unconfirmed");
+      expect(how(h)).toEqual(["delivery unconfirmed"]);
+      expect(marks(h)).toEqual(["read", "useful"]);
+      expect(h.sent).toHaveLength(1);
+
+      pick = "Dismiss";
+      await h.run("hud", "");
+      expect(marks(h)).toEqual(["read", "useful", "dismissed"]);
+      menus.length = 0;
+      await h.run("hud", "");
+      expect(menus).toHaveLength(1);
+      expect(h.widgets.at(-1)![0]).not.toContain("heads-up");
+    }
+  });
+  test("a forwarded note marked Useful stays listed until a request holds it", async () => {
+    const h = harness([NOTE()], { idle: false, picks: ["1.", "Useful"] });
+    await h.emit("session_start");
+    await h.run("hud", "observer forward");
+    await h.turns(REVIEW_EVERY);
+    await h.run("hud", "");
+    const listed = async () => (await h.run("hud", ""), h.asked.at(-1)!.some((o: string) => o.startsWith("1.")));
+    expect(await listed()).toBe(true);
+    await request(h);
+    expect(await listed()).toBe(false);
+    expect(marks(h)).toEqual(["read", "useful"]);
+  });
+  test("a note that goes with the next message is sent only once a request holds it, and goes once", async () => {
+    const h = harness([NOTE()]);
+    await h.emit("session_start");
+    await h.run("hud", "observer forward");
+    await h.turns(REVIEW_EVERY);
+    const { result } = await h.start();
+    expect(how(h)).toEqual(["delivery unconfirmed"]);
+    expect((await h.start()).result).toBeUndefined();
+    for (let i = 0; i < 2; i++) await request(h, [{ role: "custom", ...result.message }]);
+    expect(how(h)).toEqual(["delivery unconfirmed", "sent with your message"]);
+  });
+  test("only the reply to a request whose messages and body hold the note shows it as sent", async () => {
+    const h = await raise(["1.", "Send"]);
+    const unsent = async () => {
+      expect(how(h)).toEqual(["delivery unconfirmed"]);
+      await h.run("hud", "");
+      expect(h.asked.at(-1)!.some((o: string) => o.startsWith("1."))).toBe(true);
+    };
+    await prepare(h);
+    await reply(h); // no body was seen
+    await unsent();
+    for (const body of ["another extension rewrote this body", "The agent skipped the migration test."]) {
+      await prepare(h);
+      await build(h, [{ content: body }]); // the line alone is not the note
+      await reply(h);
+      await unsent();
+    }
+    await prepare(h); // this request gets no reply
+    await prepare(h, [{ role: "user", content: "a later request, after /tree" }]);
+    await build(h); // only the latest request's notes count
+    await reply(h);
+    await unsent();
+    await prepare(h, [null, { role: "custom", customType: TYPE }, { role: "user", customType: TYPE, details: h.sent[0]!.message.details }, { role: "custom", customType: "other", details: h.sent[0]!.message.details }] as any[]);
+    await build(h);
+    await reply(h);
+    await unsent();
+    await prepare(h);
+    await h.emit("before_provider_request", { payload: undefined });
+    await reply(h);
+    await unsent();
+    await prepare(h);
+    await build(h);
+    await build(h, [{ content: "a retry whose body lost the note" }]);
+    await reply(h);
+    await unsent();
+    for (const end of ["error", "aborted", "pending", "deferred"]) {
+      await request(h, undefined, end); // no model answered
+      await unsent();
+      await reply(h); // a later reply is not this request's
+      await unsent();
+    }
+    await prepare(h);
+    await build(h);
+    await unsent();
+    await reply(h, "stop", "user");
+    await unsent();
+    await build(h); // a cache-warming body, after which the reply still confirms its own request
+    await reply(h, "toolUse");
+    expect(how(h)).toEqual(["delivery unconfirmed", "you sent it"]);
+  });
+  test("a choice on a note that left the list while its menu was open does nothing and says so", async () => {
+    for (const pick of ["Dismiss", "Copy to the clipboard", undefined]) {
+      const h = await raise(["1.", "Send"]);
+      h.notes.length = 0;
+      h.ctx.ui.select = async (_t: string, o: string[]) => {
+        const row = o.find((x) => x.startsWith("1."));
+        if (row) return row;
+        await request(h);
+        return pick;
+      };
+      await h.run("hud", "");
+      expect(how(h)).toEqual(["delivery unconfirmed", "you sent it"]);
+      expect(marks(h)).toEqual(["read", "useful"]);
+      expect(h.notes).toEqual(pick ? [expect.stringContaining("your choice was not applied")] : []);
+    }
+  });
+  test("a Send whose status cannot be saved gives Pi nothing, and can be tried again", async () => {
+    let full = true;
+    const h = await raise(["1.", "Send", "1.", "Send"], false, { refuseSave: (d) => full && d.how === "delivery unconfirmed" });
+    expect(h.sent).toHaveLength(0);
+    expect(how(h)).toEqual([]);
+    expect(marks(h)).toEqual(["read"]);
+    expect(h.notes.join(" ")).toContain("Could not send the heads-up");
+    full = false;
+    await h.run("hud", "");
+    expect(h.sent).toHaveLength(1);
+    expect(how(h)).toEqual(["delivery unconfirmed"]);
+  });
+  test("a note opens with Copy even if its read mark cannot be saved", async () => {
+    const h = await raise(["1."], true, { refuseSave: (d) => d.k === "mark" });
+    expect(h.asked.at(-1)).toContain("Copy to the clipboard");
+    expect(marks(h)).toEqual([]);
+  });
+  test("a Send that Pi refuses goes back to its old status, or stays unconfirmed if that cannot be saved", async () => {
+    for (const stuck of [false, true]) {
+      const h = await raise(["1.", "Send", "1."], false, { refuseSteer: true, refuseSave: (d) => stuck && d.how === "for you only" && d.k === "how" });
+      expect(h.sent).toHaveLength(0);
+      expect(how(h)).toEqual(stuck ? ["delivery unconfirmed"] : ["delivery unconfirmed", "for you only"]);
+      expect(marks(h)).toEqual(["read"]);
+      expect(h.notes.join(" ")).toContain("Could not send the heads-up");
+      await h.run("hud", "");
+      expect(h.asked.at(-1)!.includes("Send to the agent now")).toBe(!stuck);
+      expect(h.asked.at(-1)).toContain("Copy to the clipboard");
+    }
+  });
+  test("a forwarded note whose status cannot be saved is not given to Pi", async () => {
+    const h = harness([NOTE()], { idle: false, refuseSave: (d) => d.k === "note" });
+    await h.emit("session_start");
+    await h.run("hud", "observer forward");
+    await h.turns(REVIEW_EVERY).catch(() => undefined);
+    expect(h.requests).toHaveLength(1);
+    expect(h.sent).toHaveLength(0);
+  });
+  test("each note in one message is confirmed on its own", async () => {
+    const h = harness([NOTE(), NOTE({ note: "The agent left a lock file behind." })]);
+    await h.emit("session_start");
+    await h.run("hud", "observer forward");
+    await h.turns(REVIEW_EVERY);
+    await h.turns(REVIEW_EVERY);
+    const { result } = await h.start();
+    expect(result.message.details.keys).toHaveLength(2);
+    const message = { role: "custom", ...result.message };
+    await prepare(h, [message]);
+    await build(h, [{ content: message.content.slice(message.content.lastIndexOf("A side agent")) }]);
+    await reply(h, "length");
+    const sent = () => h.entries.filter((e: any) => e.data?.how === "sent with your message").map((e: any) => e.data.key);
+    expect(sent()).toEqual([message.details.keys[1]]);
+    await request(h, [message]);
+    expect(sent()).toEqual([message.details.keys[1], message.details.keys[0]]);
+  });
+  test("a waiting note whose status cannot be saved stays waiting, and the others still go out", async () => {
+    let first: string | undefined;
+    let full = true;
+    const h = harness([NOTE(), NOTE({ note: "The agent left a lock file behind." })], { refuseSave: (d) => full && d.how === "delivery unconfirmed" && d.key === (first ??= d.key) });
+    await h.emit("session_start");
+    await h.run("hud", "observer forward");
+    await h.turns(REVIEW_EVERY);
+    await h.turns(REVIEW_EVERY);
+    const { result } = await h.start();
+    expect(result.message.details.keys).toHaveLength(1);
+    expect(result.message.details.keys).not.toContain(first);
+    expect(result.message.content).toContain("lock file");
+    expect(result.message.content).not.toContain("migration test");
+    full = false;
+    expect((await h.start()).result.message.details.keys).toEqual([first]);
+  });
+  test("a body that cannot be read clears what an earlier body showed for every note", async () => {
+    const h = harness([NOTE(), NOTE({ note: "The agent left a lock file behind." })]);
+    await h.emit("session_start");
+    await h.run("hud", "observer forward");
+    await h.turns(REVIEW_EVERY);
+    await h.turns(REVIEW_EVERY);
+    const message = { role: "custom", ...(await h.start()).result.message };
+    await prepare(h, [message]);
+    await build(h, [message]);
+    await h.emit("before_provider_request", { payload: undefined });
+    await reply(h);
+    expect(how(h)).toEqual(["delivery unconfirmed", "delivery unconfirmed"]);
+  });
+  test("a steered note offers no Send, before or after a request holds it, and no end of a run or reload changes its status", async () => {
+    const seen: string[][] = [];
+    const steer = async () => {
+      const h = harness([NOTE()], { idle: false });
+      h.ctx.ui.select = async (_t: string, o: string[]) => o.find((x) => x.startsWith("1.")) ?? void seen.push(o);
+      await h.emit("session_start");
+      await h.run("hud", "observer forward");
+      await h.turns(REVIEW_EVERY);
+      return h;
+    };
+    const kept = await steer();
+    await kept.run("hud", "");
+    expect(seen.at(-1)).not.toContain("Send to the agent now");
+    await request(kept);
+    await kept.emit("agent_settled", { aborted: false });
+    expect(how(kept)).toEqual(["steered into the run"]);
+    await kept.run("hud", "");
+    expect(seen.at(-1)).not.toContain("Send to the agent now");
+
+    for (const [event, data] of [["agent_settled", { aborted: false }], ["agent_settled", { aborted: true }], ["session_start", {}]] as const) {
+      const unseen = await steer();
+      await unseen.emit(event, data);
+      await unseen.run("hud", "");
+      expect(seen.at(-1)).not.toContain("Send to the agent now");
+      expect(unseen.entries.find((e: any) => e.data?.k === "note").data.note.how).toBe("delivery unconfirmed");
+      expect(how(unseen)).toEqual([]);
+    }
   });
   test("marking from the menu closes the note and sends nothing", async () => {
     const h = await raise(["1.", "Wrong"]);
@@ -511,7 +749,7 @@ test("a heads-up delivered while its menu is open cannot start a second turn", a
     return "Send to the agent now";
   };
   await h.run("hud", "");
-  expect(h.entries.some(e => e.data?.how === "sent with your message")).toBe(true);
+  expect(h.entries.some(e => e.data?.how === "delivery unconfirmed")).toBe(true);
   expect(h.sent).toHaveLength(0);
 });
 
@@ -535,7 +773,7 @@ test("a rejected busy steer preserves the note for the next user message", async
   await h.emit("session_start");
   await h.run("hud", "observer forward");
   await h.turns(REVIEW_EVERY);
-  expect(h.entries.find(e => e.data?.k === "note").data.note.how).toBe("waits for your next message");
+  expect(h.entries.filter(e => e.data?.how || e.data?.k === "note").map(e => e.data.how ?? e.data.note.how)).toEqual(["delivery unconfirmed", "waits for your next message"]);
   expect((await h.start()).result.message.content).toContain("skipped the migration test");
 });
 

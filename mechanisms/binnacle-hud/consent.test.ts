@@ -32,7 +32,7 @@ const DRAFT = "DRAFT-91c2 unsent memory line";
 const MEMORY = "MEMORY-4be0 the person approved this line";
 const OBSERVER_MARKS = [SYSTEM, RECHECK].map((p) => JSON.stringify(p.slice(0, 80)).slice(1, -1));
 
-type Call = { observer: boolean; text: string };
+type Call = { observer: boolean; text: string; hooked?: boolean }; // hooked: Pi passed its provider-body hook
 const calls: Call[] = [];
 let session: any;
 let entries: () => any[];
@@ -40,12 +40,17 @@ let dir = "";
 let start: (manager: any, sessionStartEvent?: any) => Promise<any>;
 let told: string[] = [];
 let onQuestion: ((open: any, options: any) => unknown) | undefined;
+// Answers the HUD's menus while set: it gets each menu's title and choices.
+let onSelect: ((title: string, options: string[]) => string | undefined) | undefined;
 
 // What the observer says next, and the agent's script, consumed in order.
 let observerReplies: string[] = [];
 let agentScript: Array<(ai: any) => any> = [];
 // While set, the observer answers only once this settles, so a test can time its note.
 let observerGate: Promise<void> | undefined;
+// Runs once, after the login step, while Pi loads the provider's code for the next agent request.
+let whileLoading: (() => void) | undefined;
+const lazyBodies: Array<{ text: string; aborted: boolean }> = [];
 
 const note = (line: string, agentKnows: boolean) =>
   JSON.stringify({ tag: "heads-up", note: line, details: "**What happened:** see the record.", evidence: "working on the migration", agentKnows });
@@ -54,6 +59,25 @@ const say = (text: string) => (ai: any) => ai.fauxAssistantMessage(text);
 const run = (steps: number) => [...Array.from({ length: steps }, (_, i) => work(i)), say("Done; still working on the migration.")];
 
 const notes = () => entries().filter((e) => e.type === "custom" && e.customType === "binnacle-hud" && e.data?.k === "note").map((e) => e.data.note);
+const hud = (s: any) => s.sessionManager.getEntries().filter((e: any) => e.type === "custom" && e.customType === "binnacle-hud").map((e: any) => e.data);
+/** A note's status as the HUD shows it: its record, then every later change. */
+const howOf = (s: any, key: string) => hud(s).filter((d: any) => d.note?.key === key || (d.k === "how" && d.key === key)).map((d: any) => d.how ?? d.note.how).at(-1);
+const SEND = "Send to the agent now";
+/** Opens /hud on the note that starts with `line` and makes `pick` there. What the menus showed. */
+async function openNote(s: any, line: string, pick?: string) {
+  const seen: { menu?: string[]; body?: string; options?: string[] } = {};
+  onSelect = (title, options) => {
+    if (title.startsWith("Binnacle")) return (seen.menu = options).find((o) => o.endsWith(line));
+    Object.assign(seen, { body: title, options });
+    return pick;
+  };
+  try {
+    await s.prompt("/hud");
+  } finally {
+    onSelect = undefined;
+  }
+  return seen;
+}
 async function until(ok: () => boolean, what: string) {
   for (let i = 0; i < 200 && !ok(); i++) await Bun.sleep(10);
   if (!ok()) throw new Error(`timed out waiting for ${what}`);
@@ -105,10 +129,13 @@ beforeAll(async () => {
   process.env.PI_CODING_AGENT_DIR = join(dir, "agent"); // the observer setting file lands here, not in the real ~/.pi
 
   const faux = ai.fauxProvider();
-  const respond = async (context: unknown) => {
+  const respond = async (context: unknown, options: any) => {
     const text = JSON.stringify(context);
     const observer = OBSERVER_MARKS.some((m) => text.includes(m));
-    calls.push({ observer, text });
+    const call: Call = { observer, text, hooked: !!options?.onPayload };
+    calls.push(call);
+    // The scripted provider builds no body. Build a real one and give it to Pi's own hook, as a real provider does.
+    if (call.hooked) await options.onPayload(JSON.parse(await payload(call, BUILDERS[0]!, true)));
     if (observer) {
       await observerGate;
       return ai.fauxAssistantMessage(observerReplies.shift() ?? '{"note": null}');
@@ -119,7 +146,27 @@ beforeAll(async () => {
   };
   faux.setResponses(Array.from({ length: 400 }, () => respond));
   const modelRuntime = await pi.ModelRuntime.create({ authPath: join(dir, "auth.json"), modelsPath: null, refreshOnCreate: false });
-  modelRuntime.registerNativeProvider(faux.provider);
+  // While whileLoading is set, the next agent request goes through Pi's own lazy loader to a real
+  // builder, as Pi's OpenAI provider does. It stops after Pi's hook, before any network use.
+  const { lazyApi } = await import(pathToFileURL(join(PI, "..", "pi-ai", "dist", "api", "lazy.js")).href);
+  const [vendor, api] = BUILDERS[1]!;
+  const builder = await import(pathToFileURL(join(PI, "..", "pi-ai", "dist", "api", `${api}.js`)).href);
+  const built: any = Object.values(JSON.parse(readFileSync(join(PI, "..", "pi-ai", "dist", "providers", "data", `${vendor}.json`), "utf-8"))[api!])[0];
+  const provider = { ...faux.provider };
+  provider.streamSimple = (model: any, context: any, options: any) => {
+    const loading = whileLoading;
+    if (!loading || !options?.onPayload) return faux.provider.streamSimple(model, context, options);
+    whileLoading = undefined;
+    return lazyApi(async () => (loading(), builder)).streamSimple(built, context, {
+      ...options, apiKey: "unused", maxRetries: 0, fetch: async () => { throw new Error("no network in this test"); },
+      onPayload: async (p: unknown, m: unknown) => {
+        lazyBodies.push({ text: JSON.stringify(p), aborted: !!options.signal?.aborted });
+        await options.onPayload(p, m);
+        throw new Error("stop before the network");
+      },
+    });
+  };
+  modelRuntime.registerNativeProvider(provider);
   await modelRuntime.setRuntimeApiKey(faux.provider.id ?? faux.getModel().provider, "faux");
 
   // Each session gets its own loader, so the HUD starts with none of another window's state.
@@ -149,7 +196,7 @@ beforeAll(async () => {
       question.handleInput("\r");
     });
     const ui: any = {
-      theme, confirm: async () => false, custom, select: async () => undefined, input: async () => undefined, editor: async () => undefined,
+      theme, confirm: async () => false, custom, select: async (title: string, options: string[]) => onSelect?.(title, options), input: async () => undefined, editor: async () => undefined,
       notify: (text: string) => void told.push(text), onTerminalInput: () => none, setStatus: none, setWorkingMessage: none, setWorkingVisible: none, setWorkingIndicator: none, setHiddenThinkingLabel: none,
       setWidget: none, setFooter: none, setHeader: none, setTitle: none, setEditorText: none, getEditorText: () => "", pasteToEditor: none, setEditorComponent: none,
       getAllThemes: () => [], getTheme: none, setTheme: () => ({ success: false }), getToolsExpanded: () => false, setToolsExpanded: none,
@@ -186,6 +233,7 @@ test.skipIf(!found)("consent holds across Pi's real agent loop", async () => {
   agentScript = [say("Noted.")];
   await session.prompt("Carry on.");
   expect(agentCalls(mark)[0]!.text).toContain("The agent is mid-migration with no backup taken.");
+  expect(howOf(session, notes()[0].key)).toBe("sent with your message");
 
   // 3. A note the agent already stated stays with the person.
   observerReplies = [note("The agent said it skipped the dry run.", true)];
@@ -297,11 +345,15 @@ test.skipIf(!found)("consent holds across Pi's real agent loop", async () => {
   await session.prompt("One more table; keep working on the migration.");
   observerGate = undefined;
   await session.agent.waitForIdle?.();
-  expect(notes()[4].how).toBe("steered into the run");
+  expect(howOf(session, notes()[4].key)).toBe("steered into the run");
   const run7 = agentCalls(mark);
   expect(run7).toHaveLength(steps + 2);
   expect(run7.slice(0, -1).some((c) => c.text.includes("rewriting a table"))).toBe(false);
   expect(run7.at(-1)!.text).toContain("rewriting a table");
+  // A note a request carried is shown as sent, and the menu offers no second Send.
+  const steered = await openNote(session, "The agent is rewriting a table with no backup.");
+  expect(steered.body).toEndWith("steered into the run");
+  expect(steered.options).not.toContain(SEND);
 
   // 8. /tree moves the conversation, not the person's latest Memory decision.
   const leaf = () => session.sessionManager.getLeafId();
@@ -473,4 +525,358 @@ test.skipIf(!found)("at any window size, Enter sends Memory only when every line
   // At every width, the longest lines must wrap and the shortest must not, or the lengths miss the wrap point.
   const fewest = (w: number, l: number) => Math.min(...sent.filter((s) => s.columns === w && s.length === l).map((s) => s.rows));
   expect(widths.map((w) => fewest(w, w) - fewest(w, w - 7))).toEqual(widths.map(() => ids.length));
+}, 30_000);
+
+test.skipIf(!found)("a note that Esc drops from the queue stays unconfirmed, with Copy and no Send", async () => {
+  const line = "The agent is dropping a column with no backup.";
+  const { first: window } = await opened("dropped");
+  await window.prompt("/hud observer forward");
+  const key = () => hud(window).find((d: any) => d.note?.line === line)?.note.key;
+  // As in step 7, the note is queued while the run's last model call is open. Then the person
+  // presses Esc: Pi's handler clears the queues and aborts the run (restoreQueuedMessagesToEditor).
+  let release = () => {};
+  observerGate = new Promise((r) => (release = r));
+  observerReplies = [note(line, false)];
+  const esc = async (ai: any) => {
+    release();
+    await until(() => !!key(), "the queued note");
+    window.clearQueue();
+    void window.abort();
+    return say("Done; still working on the migration.")(ai);
+  };
+  agentScript = [...run(7).slice(0, -1), esc];
+  const mark = calls.length;
+  await window.prompt("Keep working on the migration.");
+  observerGate = undefined;
+  await window.waitForIdle();
+  agentScript = [say("Ok.")];
+  await window.prompt("Carry on.");
+  expect(agentCalls(mark).some((c) => c.text.includes(line))).toBe(false);
+
+  const unseen = await openNote(window, line);
+  expect(unseen.options).not.toContain(SEND);
+  expect(unseen.options).toContain("Copy to the clipboard");
+  expect(unseen.body).toEndWith("delivery unconfirmed");
+  window.dispose();
+}, 30_000);
+
+test.skipIf(!found)("a menu Send that Esc drops stays listed and useful, with Copy and no Send, until Dismiss", async () => {
+  const line = "The agent deleted the staging bucket.";
+  const { first: window } = await opened("send-dropped");
+  await window.prompt("/hud observer panel");
+  const key = () => hud(window).find((d: any) => d.note?.line === line)?.note.key;
+  const marks = () => hud(window).filter((d: any) => d.k === "mark" && d.key === key()).map((d: any) => d.mark);
+  observerReplies = [note(line, false)];
+  agentScript = run(3);
+  await window.prompt("Clean up after the migration.");
+  await until(() => !!key(), "the note");
+  await window.waitForIdle();
+  const mark = calls.length;
+  agentScript = [async (ai: any) => {
+    await openNote(window, line, SEND);
+    window.clearQueue();
+    void window.abort();
+    return say("Ok.")(ai);
+  }];
+  await window.prompt("Keep going.");
+  await window.waitForIdle();
+  agentScript = [say("Ok.")];
+  await window.prompt("Carry on.");
+  expect(agentCalls(mark).some((c) => c.text.includes(line))).toBe(false);
+
+  const unseen = await openNote(window, line);
+  expect(unseen.menu?.some((o) => o.endsWith(line))).toBe(true);
+  expect(unseen.options).not.toContain(SEND);
+  expect(unseen.options).toContain("Copy to the clipboard");
+  expect(unseen.body).toEndWith("delivery unconfirmed");
+  expect(marks()).toEqual(["read", "useful"]);
+  await openNote(window, line, "Dismiss");
+  expect((await openNote(window, line)).menu?.some((o) => o.endsWith(line))).toBe(false);
+  window.dispose();
+}, 30_000);
+
+// Pi saves a note to the transcript, then a virtual model's router fails before any request is
+// built. The run ends unstopped, and the next request holds the note, so a Send would add a copy.
+for (const [name, forward] of [["steered note", true], ["menu Send on an idle agent", false]] as const) test.skipIf(!found)(`a ${name} whose route fails stays unconfirmed with no Send, and the next request holds it once`, async () => {
+  const line = `The agent is dropping a column with no backup (${name}).`;
+  const { first: window } = await opened(`route-${forward}`);
+  await window.prompt(`/hud observer ${forward ? "forward" : "panel"}`);
+  const key = () => hud(window).find((d: any) => d.note?.line === line)?.note.key;
+  const physical = window.model;
+  let failed = 0;
+  window.modelRuntime.registerVirtualModel({
+    provider: `router-${forward}`, id: "auto", name: "auto",
+    route: async (req: any) => {
+      if (failed || !JSON.stringify(req.messages).includes(line)) return { model: physical, thinkingLevel: "off" };
+      failed++;
+      if (forward) throw new Error("Router found no candidate for this request");
+      return { model: { provider: "nowhere", id: "none" }, thinkingLevel: "off" };
+    },
+  });
+  // The observer reads the session's model, so the router is chosen only once the note exists.
+  const useRouter = () => window.setModel(window.modelRuntime.getModel(`router-${forward}`, "auto"));
+  let mark = calls.length;
+  observerReplies = [note(line, false)];
+  if (forward) {
+    let release = () => {};
+    observerGate = new Promise((r) => (release = r));
+    agentScript = [...run(7).slice(0, -1), async (ai: any) => {
+      release();
+      await until(() => !!key(), "the steered note");
+      await useRouter();
+      return say("Done; still working on the migration.")(ai);
+    }];
+    await window.prompt("Keep working on the migration.");
+    observerGate = undefined;
+  } else {
+    agentScript = run(3);
+    await window.prompt("Clean up after the migration.");
+    await until(() => !!key(), "the note");
+    await window.waitForIdle();
+    await useRouter();
+    mark = calls.length;
+    await openNote(window, line, SEND);
+    await until(() => failed > 0, "the failed route");
+  }
+  await window.waitForIdle();
+  expect(failed).toBe(1);
+  expect(agentCalls(mark).some((c) => c.text.includes(line))).toBe(false);
+  expect(window.sessionManager.getEntries().filter((e: any) => e.type === "custom_message" && JSON.stringify(e).includes(line))).toHaveLength(1);
+
+  const unseen = await openNote(window, line);
+  expect(unseen.menu?.some((o) => o.endsWith(line))).toBe(true);
+  expect(unseen.options).not.toContain(SEND);
+  expect(unseen.options).toContain("Copy to the clipboard");
+  expect(unseen.body).toEndWith("delivery unconfirmed");
+
+  mark = calls.length;
+  agentScript = [say("Ok.")];
+  await window.prompt("Carry on.");
+  await window.waitForIdle();
+  expect(agentCalls(mark).map((c) => c.text.split(line).length - 1)).toEqual([1]);
+  const sent = forward ? "steered into the run" : "you sent it";
+  expect(hud(window).filter((d: any) => d.k === "how" && d.key === key() && d.how === sent)).toHaveLength(1);
+  expect(howOf(window, key())).toBe(sent);
+  window.dispose();
+}, 30_000);
+
+// An abort that does not clear Pi's queue (RPC "abort", compact) leaves the steered note there, also
+// across a reload, and Pi hands it to the next run. The HUD cannot see that queue, so it says nothing new.
+for (const after of ["prompt", "send", "compact", "reload"] as const) test.skipIf(!found)(`a note an abort leaves in Pi's queue stays unconfirmed and reaches the agent once (then ${after})`, async () => {
+  const line = "The agent is dropping a column with no backup.";
+  const { first: window } = await opened(`left-${after}`);
+  await window.prompt("/hud observer forward");
+  const key = () => hud(window).find((d: any) => d.note?.line === line)?.note.key;
+  let release = () => {};
+  observerGate = new Promise((r) => (release = r));
+  observerReplies = [note(line, false)];
+  const stopRun = async (ai: any) => {
+    release();
+    await until(() => !!key(), "the queued note");
+    if (after === "compact") {
+      agentScript = [say("Summary of the work."), ...agentScript];
+      void window.compact();
+    } else void window.abort();
+    return say("Done; still working on the migration.")(ai);
+  };
+  agentScript = [...run(7).slice(0, -1), stopRun];
+  await window.prompt("Keep working on the migration.");
+  observerGate = undefined;
+  await window.waitForIdle();
+  if (after === "compact") expect(window.sessionManager.getEntries().some((e: any) => e.type === "compaction")).toBe(true);
+  if (after === "reload") await window.reload();
+  const settled = howOf(window, key());
+  const offered = (await openNote(window, line)).options ?? [];
+
+  const mark = calls.length;
+  agentScript = [say("Ok."), say("Ok.")];
+  if (after !== "prompt" && offered.includes(SEND)) {
+    await openNote(window, line, SEND);
+    await until(() => agentCalls(mark).length > 0, "the run Send starts");
+  } else await window.prompt("Carry on.");
+  await window.waitForIdle();
+  expect(agentCalls(mark).map((c) => c.text.split(line).length - 1)).toEqual([1]);
+  expect(offered).not.toContain(SEND);
+  expect(settled).toBe("delivery unconfirmed");
+  expect(howOf(window, key())).toBe("steered into the run");
+  window.dispose();
+}, 30_000);
+
+test.skipIf(!found)("a note Esc stops after Pi saved it is not offered again, and the next request carries it once", async () => {
+  const line = "The agent deleted the staging bucket.";
+  const { first: window } = await opened("stopped");
+  await window.prompt("/hud observer panel");
+  const key = () => hud(window).find((d: any) => d.note?.line === line)?.note.key;
+  observerReplies = [note(line, false)];
+  agentScript = run(3);
+  await window.prompt("Clean up after the migration.");
+  await until(() => !!key(), "the note");
+  // Send on an idle agent makes the note the prompt of a new run. Esc lands as soon as Pi saves it.
+  let mark = calls.length;
+  const stop = window.subscribe((e: any) => {
+    if (e.type === "message_end" && e.message?.customType === "binnacle-hud") void window.abort();
+  });
+  await openNote(window, line, SEND);
+  await until(() => !window.isStreaming, "the stopped run");
+  await window.waitForIdle();
+  stop();
+  // Pi prepared that run's messages, but no provider body was built and the model was not called.
+  expect(agentCalls(mark)).toHaveLength(0);
+  const unseen = await openNote(window, line);
+  expect(unseen.options).not.toContain(SEND);
+  expect(unseen.options).toContain("Copy to the clipboard");
+  expect(unseen.body).toEndWith("delivery unconfirmed");
+  agentScript = [say("Ok.")];
+  mark = calls.length;
+  await window.prompt("Carry on.");
+  expect(agentCalls(mark).map((c) => c.text.split(line).length - 1)).toEqual([1]);
+  expect(howOf(window, key())).toBe("you sent it");
+  expect((await openNote(window, line)).menu?.some((o) => o.endsWith(line))).toBe(false);
+  window.dispose();
+}, 30_000);
+
+// A body is not a delivery. After the login, Pi's loader and some builders go on after an abort, and
+// an abort can also land between the body and the reply. Only a reply shows that a model read the note.
+for (const when of ["while Pi loads the provider", "after the body is built"] as const) test.skipIf(!found)(`a menu Send aborted ${when} stays unconfirmed with Copy and no Send, also after /tree`, async () => {
+  const line = `The agent deleted the staging bucket (${when}).`;
+  const { first: window } = await opened(`no-reply-${when.length}`);
+  await window.prompt("/hud observer panel");
+  const key = () => hud(window).find((d: any) => d.note?.line === line)?.note.key;
+  observerReplies = [note(line, false)];
+  agentScript = run(3);
+  await window.prompt("Clean up after the migration.");
+  await until(() => !!key(), "the note");
+  await window.waitForIdle();
+  const before = window.sessionManager.getLeafId();
+  let mark = calls.length;
+  let stopped = 0;
+  const abort = () => { stopped++; void window.abort(); };
+  lazyBodies.length = 0;
+  if (when === "after the body is built") agentScript = [async (ai: any) => (abort(), say("Ok.")(ai))];
+  else whileLoading = abort;
+  await openNote(window, line, SEND);
+  await until(() => stopped > 0, "the abort");
+  await window.waitForIdle();
+  // Each case reached the body hook, and no model replied.
+  if (when === "after the body is built") expect(agentCalls(mark).map((c) => [c.hooked, c.text.includes(line)])).toEqual([[true, true]]);
+  else expect(lazyBodies.map((b) => [b.aborted, b.text.includes(line)])).toEqual([[true, true]]);
+  const last = window.sessionManager.getBranch().filter((e: any) => e.type === "message").at(-1).message;
+  expect([last.role, last.stopReason]).toEqual(["assistant", "aborted"]);
+  const unconfirmed = async () => {
+    const seen = await openNote(window, line);
+    expect(seen.menu?.some((o) => o.endsWith(line))).toBe(true);
+    expect(seen.options).not.toContain(SEND);
+    expect(seen.options).toContain("Copy to the clipboard");
+    expect(seen.body).toEndWith("delivery unconfirmed");
+  };
+  await unconfirmed();
+
+  expect((await window.navigateTree(before, { summarize: false })).cancelled).toBe(false);
+  mark = calls.length;
+  agentScript = [say("Ok.")];
+  await window.prompt("Carry on.");
+  await window.waitForIdle();
+  expect(agentCalls(mark).map((c) => c.text.includes(line))).toEqual([false]);
+  await unconfirmed(); // this reply is to a request without the note
+  window.dispose();
+}, 30_000);
+
+test.skipIf(!found)("a menu Send whose status cannot be saved gives Pi nothing, so a second Send puts one copy in the next request", async () => {
+  const line = "The agent deleted the staging bucket (failed save).";
+  const { first: window } = await opened("failed-save");
+  await window.prompt("/hud observer panel");
+  const key = () => hud(window).find((d: any) => d.note?.line === line)?.note.key;
+  observerReplies = [note(line, false)];
+  agentScript = run(3);
+  await window.prompt("Clean up after the migration.");
+  await until(() => !!key(), "the note");
+  await window.waitForIdle();
+  await openNote(window, line); // marks it read, so the next write is Send's own
+  const manager = window.sessionManager;
+  const offered: boolean[] = [];
+  let refused = 0;
+  told = [];
+  agentScript = [async (ai: any) => {
+    manager.appendCustomEntry = () => { refused++; throw new Error("EPERM: the session file cannot be written"); };
+    try {
+      offered.push(!!(await openNote(window, line, SEND)).options?.includes(SEND));
+    } finally {
+      delete manager.appendCustomEntry;
+    }
+    offered.push(!!(await openNote(window, line, SEND)).options?.includes(SEND));
+    offered.push(!!(await openNote(window, line)).options?.includes(SEND));
+    return say("Ok.")(ai);
+  }];
+  const mark = calls.length;
+  await window.prompt("Keep going.");
+  await window.waitForIdle();
+  expect(refused).toBe(1);
+  expect(agentCalls(mark).map((c) => c.text.split(line).length - 1)).toEqual([0, 1]);
+  expect(told).toContain("Could not send the heads-up. It remains in the panel.");
+  expect(offered).toEqual([true, true, false]);
+  expect(howOf(window, key())).toBe("you sent it");
+  window.dispose();
+}, 30_000);
+
+// Pi runs context_with_system before it resolves the login, so a missing login or an early abort
+// stops the run after that hook and before a provider body. No model call then holds the note.
+for (const [stopped, then] of [["login", "tree"], ["abort", "tree"], ["abort", "compact"], ["login", "prompt"]] as const) test.skipIf(!found)(`a menu Send that ${stopped === "login" ? "a missing login" : "an early abort"} stops before a body is built stays unconfirmed (then ${then})`, async () => {
+  const line = `The agent deleted the staging bucket (${stopped}, ${then}).`;
+  const { first: window } = await opened(`no-body-${stopped}-${then}`);
+  await window.prompt("/hud observer panel");
+  const key = () => hud(window).find((d: any) => d.note?.line === line)?.note.key;
+  observerReplies = [note(line, false)];
+  agentScript = run(3);
+  await window.prompt("Clean up after the migration.");
+  await until(() => !!key(), "the note");
+  await window.waitForIdle();
+  const before = window.sessionManager.getLeafId();
+  const runtime = window.modelRuntime;
+  const getAuth = runtime.getAuth;
+  let hit = 0;
+  let stop = () => {};
+  if (stopped === "login") runtime.getAuth = async () => void hit++;
+  else stop = window.subscribe((e: any) => { if (e.type === "agent_start") { hit++; void window.abort(); } });
+  let mark = calls.length;
+  try {
+    await openNote(window, line, SEND);
+    await until(() => hit > 0, "the stopped run");
+    await window.waitForIdle();
+    // /compact keeps the newest message, so one more stopped message puts the note in its summary request.
+    if (then === "compact") await window.prompt("Also stopped.");
+    await window.waitForIdle();
+  } finally {
+    runtime.getAuth = getAuth;
+    stop();
+  }
+  expect(agentCalls(mark)).toHaveLength(0);
+  const unconfirmed = async () => {
+    const seen = await openNote(window, line);
+    expect(seen.menu?.some((o) => o.endsWith(line))).toBe(true);
+    expect(seen.options).not.toContain(SEND);
+    expect(seen.options).toContain("Copy to the clipboard");
+    expect(seen.body).toEndWith("delivery unconfirmed");
+  };
+  await unconfirmed();
+
+  mark = calls.length;
+  if (then === "compact") {
+    agentScript = [];
+    await window.compact();
+    // The summary request read the note, but it is not an agent request, so it confirms nothing.
+    expect(agentCalls(mark).some((c) => c.text.includes(line))).toBe(true);
+    expect(agentCalls(mark).some((c) => c.hooked)).toBe(false);
+    await unconfirmed();
+  } else {
+    if (then === "tree") expect((await window.navigateTree(before, { summarize: false })).cancelled).toBe(false);
+    agentScript = [say("Ok.")];
+    await window.prompt("Carry on.");
+    await window.waitForIdle();
+    const held = then === "tree" ? 0 : 1;
+    expect(agentCalls(mark).map((c) => [c.hooked, c.text.split(line).length - 1])).toEqual([[true, held]]);
+    if (held) expect(howOf(window, key())).toBe("you sent it");
+    else await unconfirmed();
+  }
+  expect(observerCalls().some((c) => c.hooked)).toBe(false);
+  window.dispose();
 }, 30_000);

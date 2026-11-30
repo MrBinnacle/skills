@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { grounded, newest, recordOf, OUTPUT_TOKENS, parseRecheck, parseReply, PROMPT_VERSION, quoted, RECHECK, recheckMessage, repeats, serialize, SYSTEM, TRANSCRIPT_CHARS, userMessage, Watch, type Msg } from "./observer";
 import { type Kit, openNotes, Panel, Question } from "./panel";
-import { type Approved, CLOSED, clip, fold, type How, type Mark, MEMORY_MAX, memoryText, type Note, type Rec, requestText, SECTION, same, type State, statusOf, TYPE } from "./state";
+import { type Approved, CLOSED, clip, fold, type How, isOpen, type Mark, MEMORY_MAX, memoryText, type Note, type Rec, requestText, SECTION, same, type State, statusOf, TYPE } from "./state";
 
 /** off: no looks. panel: notes stay with the person. forward: notes also reach the agent. */
 export type Mode = "off" | "panel" | "forward";
@@ -80,7 +80,7 @@ export default function (pi: ExtensionAPI) {
     const parts: string[] = [];
     const memory = statusOf(state).strip;
     if (memory) parts.push(memory);
-    const open = state.notes.filter((n) => !CLOSED.has(n.mark)).length;
+    const open = state.notes.filter(isOpen).length;
     if (open) parts.push(`${open} heads-up${open === 1 ? "" : "s"}`);
     if (state.log.length) parts.push(`${state.log.length} kept`);
     const line = fresh
@@ -144,6 +144,8 @@ export default function (pi: ExtensionAPI) {
   const COPY = "Copy to the clipboard";
   const NOTE_MARKS: Array<[string, Mark]> = [["Useful: worth receiving", "useful"], ["I knew this", "known"], ["Wrong", "wrong"], ["Dismiss", "dismissed"]];
   const SENT: ReadonlySet<How> = new Set(["steered into the run", "sent with your message", "you sent it"]);
+  // Pi may still hold an unconfirmed note, so another Send could put it in a request twice.
+  const canSend = (how: How) => !SENT.has(how) && how !== "delivery unconfirmed";
 
   async function menu(c: ExtensionContext) {
     if (!c.hasUI || menuEpoch === branchEpoch) return;
@@ -211,26 +213,44 @@ export default function (pi: ExtensionAPI) {
     const epoch = branchEpoch;
     const current = () => state.notes.find(note => note.key === n.key);
     const opened = current();
-    if (!opened || CLOSED.has(opened.mark)) return;
+    if (!opened || !isOpen(opened)) return;
     n = opened;
-    if (!n.mark) markNote(n.key, "read");
+    try {
+      if (!n.mark) markNote(n.key, "read");
+    } catch {
+      // The menu still opens, so Copy stays in reach.
+    }
     const head = [n.line, n.stakes && `Why it matters: ${n.stakes}`, n.decision && `Your call: ${n.decision}`].filter(Boolean);
     const body = [...head, "", n.details, n.evidence ? `\nFrom the record: “${n.evidence}”` : "", `\n${n.how}`].join("\n");
     // Copy comes first: Enter makes the first choice even when the window is too short to show it.
-    const options = [COPY, ...(SENT.has(n.how) ? [] : [SEND]), ...NOTE_MARKS.map(([label]) => label)];
+    const options = [COPY, ...(canSend(n.how) ? [SEND] : []), ...NOTE_MARKS.filter(([, mark]) => mark !== n.mark).map(([label]) => label)];
     const pick = await c.ui.select(body, options);
     if (epoch !== branchEpoch) return;
     const latest = current();
-    if (!latest || CLOSED.has(latest.mark)) return;
+    if (!latest || !isOpen(latest)) {
+      if (pick !== undefined) c.ui.notify("This note left the list while its menu was open, so your choice was not applied.", "info");
+      return;
+    }
     if (pick === SEND) {
-      if (SENT.has(latest.how)) return c.ui.notify("This note was already sent.", "info");
-      // Steer a busy agent before its next model call; start a turn on an idle one.
+      if (!canSend(latest.how)) return c.ui.notify(`This note was already given to Pi: ${latest.how}.`, "info");
+      // Steer a busy agent before its next model call; start a turn on an idle one. The status is
+      // saved first: if Pi got the note and the save failed, the menu would offer Send again.
       try {
-        pi.sendMessage({ customType: TYPE, content: quoted(n), display: true, details: { key: n.key } }, { deliverAs: "steer", triggerTurn: true });
+        add({ k: "how", key: n.key, how: "delivery unconfirmed" });
       } catch {
         return c.ui.notify("Could not send the heads-up. It remains in the panel.", "error");
       }
-      add({ k: "how", key: n.key, how: "you sent it" });
+      try {
+        pi.sendMessage({ customType: TYPE, content: quoted(n), display: true, details: { key: n.key, how: "you sent it" } }, { deliverAs: "steer", triggerTurn: true });
+      } catch {
+        c.ui.notify("Could not send the heads-up. It remains in the panel.", "error");
+        try {
+          add({ k: "how", key: n.key, how: latest.how });
+        } catch {
+          // It stays unconfirmed, with Copy and no Send.
+        }
+        return;
+      }
       markNote(n.key, "useful"); // sending it says it was worth receiving
     } else if (pick === COPY) {
       const text = [n.line, "", n.details, n.evidence ? `\nFrom the record: "${n.evidence}"` : ""].join("\n").trim();
@@ -401,19 +421,48 @@ export default function (pi: ExtensionAPI) {
   // A note the agent already stated is for the person only. Otherwise a busy agent gets it
   // before its next model call; an idle one gets it with the person's next message.
   function deliver(c: ExtensionContext, note: Note) {
-    let how: How = "for you only";
-    if (!note.agentKnows && mode === "forward") {
-      if (c.isIdle()) how = "waits for your next message";
-      else {
-        try {
-          pi.sendMessage({ customType: TYPE, content: quoted(note), display: true, details: { key: note.key } }, { deliverAs: "steer" });
-          how = "steered into the run";
-        } catch {
-          how = "waits for your next message";
-        }
-      }
+    const forward = !note.agentKnows && mode === "forward";
+    const steer = forward && !c.isIdle();
+    // Saved before Pi gets it, so a note Pi holds always has a record.
+    add({ k: "note", note: { ...note, how: steer ? "delivery unconfirmed" : forward ? "waits for your next message" : "for you only" } });
+    if (!steer) return;
+    try {
+      pi.sendMessage({ customType: TYPE, content: quoted(note), display: true, details: { key: note.key, how: "steered into the run" } }, { deliverAs: "steer" });
+    } catch {
+      add({ k: "how", key: note.key, how: "waits for your next message" });
     }
-    add({ k: "note", note: { ...note, how } });
+  }
+
+  // A note given to Pi counts as sent only when a model replied to a request whose messages hold it
+  // and whose body holds its text. An abort can stop a request at each step before the reply, and
+  // Pi still builds some bodies after one. A failed or aborted reply confirms nothing: Esc can drop
+  // a note, and an abort or a failed route can leave it for the next request (Pi 1.6.1, 1.7.0).
+  let preparing: Array<{ key: string; how: How; inBody?: boolean }> = [];
+  function prepare(messages: readonly unknown[]) {
+    preparing = [];
+    for (const m of messages as Array<{ role?: string; customType?: string; details?: { key?: unknown; keys?: unknown; how?: unknown } } | null>) {
+      if (m?.role !== "custom" || m.customType !== TYPE) continue;
+      const { key, keys, how } = m.details ?? {};
+      for (const n of state.notes.filter((x) => x.key === key || (Array.isArray(keys) && keys.includes(x.key))))
+        preparing.push({ key: n.key, how: SENT.has(how as How) ? (how as How) : "steered into the run" });
+    }
+  }
+  const bodyHolds = (payload: unknown, text: string) => JSON.stringify(payload).includes(JSON.stringify(text).slice(1, -1));
+  const unsent = (key: string) => state.notes.find((n) => n.key === key && !SENT.has(n.how));
+  function inBody(payload: unknown) {
+    for (const p of preparing) p.inBody = false;
+    for (const p of preparing) {
+      const n = unsent(p.key);
+      p.inBody = !!n && bodyHolds(payload, quoted(n));
+    }
+  }
+  // "pending" and "deferred" end a message before the model has answered.
+  const ANSWERED = new Set(["stop", "length", "toolUse"]);
+  function replied(stopReason: string) {
+    const asked = preparing;
+    preparing = []; // the next reply belongs to another request
+    if (!ANSWERED.has(stopReason)) return;
+    for (const { key, how, inBody } of asked) if (inBody && unsent(key)) add({ k: "how", key, how });
   }
 
   // --- events ---------------------------------------------------------------------------------
@@ -460,9 +509,16 @@ export default function (pi: ExtensionAPI) {
     prompts.push(Date.now());
     paint();
     const waiting = mode === "forward" ? state.notes.filter((n) => n.how === "waits for your next message" && !CLOSED.has(n.mark)) : [];
-    if (!waiting.length) return;
-    for (const n of waiting) add({ k: "how", key: n.key, how: "sent with your message" });
-    return { message: { customType: TYPE, content: waiting.map(quoted).join("\n\n"), display: true, details: { keys: waiting.map((n) => n.key) } } };
+    const given = waiting.filter((n) => {
+      try {
+        add({ k: "how", key: n.key, how: "delivery unconfirmed" });
+        return true;
+      } catch {
+        return false; // it still waits, for the next message
+      }
+    });
+    if (!given.length) return;
+    return { message: { customType: TYPE, content: given.map(quoted).join("\n\n"), display: true, details: { keys: given.map((n) => n.key), how: "sent with your message" } } };
   });
 
   // Pi keeps each earlier value of a section, and models with supportsMidConvoSystemMessages are
@@ -471,6 +527,11 @@ export default function (pi: ExtensionAPI) {
   // returns messages without Memory. A later handler can change what this one returns.
   pi.on("context_with_system", async (event, c) => {
     type Message = { role?: string; sections?: Record<string, string | null> };
+    try {
+      prepare(event.messages);
+    } catch {
+      // A note that was not read here keeps saying delivery unconfirmed.
+    }
     let changed = false;
     const messages = (event.messages as Message[]).map((m) => {
       if (typeof m?.sections !== "object" || !m.sections || !(SECTION in m.sections)) return m;
@@ -492,12 +553,20 @@ export default function (pi: ExtensionAPI) {
     return changed ? { messages: messages as typeof event.messages } : undefined;
   });
 
-  // The last hook before the provider call sees the body Pi built. The receipt records that this
-  // body held the approved lines. It does not show that the provider received it.
+  // The last hook before the provider call sees the body Pi built. The Memory receipt records that
+  // this body held the lines. It does not show that the provider received it. A note also needs
+  // the reply to that request.
+  // Pi runs this hook for the agent's requests, and when it resends the last one to keep its cache
+  // warm. It does not run it for the observer's requests or a /compact summary (Pi 1.6.1, 1.7.0).
   pi.on("before_provider_request", async (event, c) => {
     try {
+      inBody(event.payload);
+    } catch {
+      // This request confirms no note whose text was not checked.
+    }
+    try {
       if (!permit?.approved.lines.length || permit.delivered || permit.session !== c.sessionManager.getSessionId()) return;
-      if (!JSON.stringify(event.payload).includes(JSON.stringify(memoryText(permit.approved)).slice(1, -1))) return;
+      if (!bodyHolds(event.payload, memoryText(permit.approved))) return;
       permit.delivered = { at: permit.approved.at, since: Date.now() };
       refold();
     } catch {
@@ -505,6 +574,9 @@ export default function (pi: ExtensionAPI) {
     }
   });
 
+  pi.on("message_end", async (event) => {
+    if (event.message.role === "assistant") replied(event.message.stopReason);
+  });
   pi.on("turn_end", async (_e, c) => {
     if (watch.turn()) void review(c);
   });
@@ -560,7 +632,7 @@ export default function (pi: ExtensionAPI) {
         }
         if (mode !== want) cancelReview();
         mode = want;
-        // A note queued for the agent stays with the person once forwarding stops.
+        // A note still waiting for a message stays with the person once forwarding stops.
         if (want !== "forward") for (const n of state.notes.filter((x) => x.how === "waits for your next message")) add({ k: "how", key: n.key, how: "for you only" });
         return c.ui.notify(`Observer ${want === "off" ? "off" : want === "panel" ? "on, notes stay with you" : "on, notes also go to the agent"}. This applies to every session.`, "info");
       }
