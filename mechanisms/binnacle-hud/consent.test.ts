@@ -3,11 +3,12 @@
 // captured, then checked against what the person agreed to send:
 //   - the Log and an unsent Memory draft never reach any request;
 //   - a sent Memory reaches the agent's requests, also after /compact, and never the observer's;
+//   - a Send lasts for one window, until its session starts again, and no file holds it;
 //   - the observer is shown the transcript, and nothing else of the person's;
 //   - a note reaches the agent only when it is new to the agent and the observer is set to forward.
 // Skipped when no Pi install is found (set PI_CODING_AGENT_PACKAGE to point at one).
 import { afterAll, beforeAll, expect, mock, test } from "bun:test";
-import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -80,7 +81,6 @@ async function payload(c: Call, [provider, name]: string[], midConvo: boolean) {
   expect(items.filter((m: any) => ["system", "developer"].includes(m.role) && !m.content?.length && !m.tools)).toEqual([]);
   return body;
 }
-const receipts = () => entries().filter((e) => e.type === "custom" && e.customType === "binnacle-hud" && e.data?.k === "delivered").length;
 async function copies(c: Call, text: string) {
   const found: Record<string, number[]> = {};
   for (const b of BUILDERS) {
@@ -230,10 +230,8 @@ test.skipIf(!found)("consent holds across Pi's real agent loop", async () => {
   await session.prompt("/hud send");
   mark = calls.length;
   agentScript = [say("Ok.")];
-  expect(receipts()).toBe(0);
   await session.prompt("Check the memory.");
   expect(memoryIn(agentCalls(mark)[0]!)).toMatch(/^<binnacle_memory>\n[^]*MEMORY-4be0[^]*\n<\/binnacle_memory>$/);
-  expect(receipts()).toBe(1);
   agentScript = [];
   await session.compact();
   expect(entries().some((e) => e.type === "compaction")).toBe(true);
@@ -252,14 +250,12 @@ test.skipIf(!found)("consent holds across Pi's real agent loop", async () => {
   agentScript = [say("Ok.")];
   await session.prompt("After a changed Send.");
   expect(memoryIn(agentCalls(mark)[0]!)).toContain("MEMORY-5cf1");
-  expect(receipts()).toBe(2);
   expect(await memoryCopies(agentCalls(mark)[0]!)).toEqual(each(1));
 
   await session.prompt("/hud withdraw");
   mark = calls.length;
   agentScript = [say("Ok.")];
   await session.prompt("After withdrawal.");
-  expect(receipts()).toBe(3);
   expect(agentCalls(mark).length).toBeGreaterThan(0);
   for (const call of agentCalls(mark)) {
     expect(memoryIn(call)).toBe("");
@@ -335,373 +331,108 @@ test.skipIf(!found)("consent holds across Pi's real agent loop", async () => {
 
   await session.prompt("/hud withdraw");
   expect(memoryIn(await next("Withdrawn."))).toBe("");
-  const before = receipts();
   await goTo(withSecond);
   const withdrawn = await next("Back to before the withdrawal.");
   expect(memoryIn(withdrawn)).toBe("");
   expect(await memoryCopies(withdrawn)).toEqual(each(0));
-  expect(receipts()).toBe(before + 1);
+
+  // 9. No record gives permission, and the lines are saved only as the person's draft.
+  const records = entries().filter((e) => e.type === "custom" && e.customType === "binnacle-hud");
+  expect(records.filter((e) => e.data?.k === "approve" || e.data?.k === "delivered")).toEqual([]);
+  expect(JSON.stringify(entries().filter((e) => !records.includes(e)))).not.toContain("MEMORY-4be0");
 }, 30_000);
 
-test.skipIf(!found)("withdrawn lines stay out of the request when its receipt cannot be saved", async () => {
-  const store = session.sessionManager;
-  const save = store.appendCustomEntry;
-  const next = async (text: string) => {
-    const from = calls.length;
-    agentScript = [say("Ok.")];
-    await session.prompt(text);
-    return agentCalls(from)[0]!;
-  };
-  for (const [line, fails] of [["RECEIPT-c1 saved", false], ["RECEIPT-c2 not saved", true]] as const) {
-    await session.prompt(`/hud add ${line}`);
-    await session.prompt("/hud send");
-    expect(await copies(await next("Carry the line."), line)).toEqual(each(1));
-    await session.prompt("/hud withdraw");
-    const before = receipts();
-    let refused = 0;
-    if (fails) store.appendCustomEntry = function (type: string, data: any) {
-      if (data?.k !== "delivered") return save.call(this, type, data);
-      refused++;
-      throw new Error("receipt save refused");
-    };
-    try {
-      expect(await copies(await next("After the withdrawal."), line)).toEqual(each(0));
-    } finally {
-      store.appendCustomEntry = save;
-    }
-    expect([refused > 0, receipts()]).toEqual([fails, before + (fails ? 0 : 1)]);
-    expect(await copies(await next("Once saving works."), line)).toEqual(each(0));
-    expect(receipts()).toBe(before + 1);
-  }
-}, 30_000);
-
-test.skipIf(!found).each(["a torn record", "a failed save"])("a withdrawal saved right after %s holds, also when Pi opens the file again", async (fault) => {
-  const store = session.sessionManager;
-  const file = store.getSessionFile();
-  const line = `TORN ${fault}`;
-  const next = async (text: string) => {
-    const from = calls.length;
-    agentScript = [say("Ok.")];
-    await session.prompt(text);
-    return agentCalls(from)[0]!;
-  };
-  await session.prompt(`/hud add ${line}`);
-  await session.prompt("/hud send");
-  expect(await copies(await next("Carry the line."), line)).toEqual(each(1));
-  if (fault === "a torn record") appendFileSync(file, '{"type":"custom","data":{"k":"delivered","at":17');
-  else {
-    const save = store._persist;
-    let refused = 0;
-    store._persist = function (entry: any) {
-      if (entry.data?.k !== "approve") return save.call(this, entry);
-      const text = JSON.stringify(entry);
-      appendFileSync(file, text.slice(0, text.length >> 1));
-      refused++;
-      throw new Error("the disk is full");
-    };
-    try {
-      await session.prompt("/hud withdraw").catch(() => {});
-    } finally {
-      store._persist = save;
-    }
-    expect(refused).toBe(1);
-  }
-  await session.prompt("/hud withdraw");
-  expect(await copies(await next("After the withdrawal."), line)).toEqual(each(0));
-  expect(await copies(await next("And again."), line)).toEqual(each(0));
+/** A new session file, and the first window on it. */
+async function opened(name: string) {
   const { SessionManager } = await import(pathToFileURL(join(PI, "dist", "index.js")).href);
-  const saved = SessionManager.open(file).getEntries().filter((e: any) => e.data?.k === "approve");
-  expect(saved.at(-1).data.lines).toEqual([]);
-}, 30_000);
-
-const CUTS: [string, (text: string) => number][] = [
-  ["before writing anything", () => 0],
-  ["before the record names a decision", () => 20],
-  ["halfway", (text) => text.length >> 1],
-];
-test.skipIf(!found).each(CUTS.flatMap(([where, cut]) => (["withdraw", "send"] as const).map((command) => [command, where, cut] as const)))("after a %s that stops %s, the earlier lines stay out of every request until it is saved", async (command, where, cut) => {
-  const { SessionManager } = await import(pathToFileURL(join(PI, "dist", "index.js")).href);
-  const [old, next] = [`OLD ${command} ${where}`, `NEXT ${command} ${where}`];
-  const store = SessionManager.create(dir, join(dir, `${command} ${where}`));
-  const file = store.getSessionFile();
-  let window = await start(store);
-  const ask = async (text: string) => {
-    const from = calls.length;
-    agentScript = [say("Ok.")];
-    await window.prompt(text);
-    const call = agentCalls(from)[0]!;
-    return [await copies(call, old), await copies(call, next)];
-  };
-  await window.prompt(`/hud add ${old}`);
-  await window.prompt("/hud send");
-  expect(await ask("Carry the line.")).toEqual([each(1), each(0)]);
-  // The same number of lines, so only their text tells the two decisions apart.
-  store.appendCustomEntry("binnacle-hud", { k: "draft", lines: [next] });
-
-  const save = store._persist;
-  let refused = 0;
-  store._persist = function (entry: any) {
-    if (entry.data?.k !== "approve") return save.call(this, entry);
-    const text = JSON.stringify(entry);
-    appendFileSync(file, text.slice(0, cut(text)));
-    refused++;
-    throw new Error("the disk is full");
-  };
-  told = [];
-  await window.prompt(`/hud ${command}`);
-  store._persist = save;
-  expect(refused).toBe(1);
-  const notice = told.at(-1);
-  // Pi adds to the file after each request, so a later one can read it differently.
-  for (const text of ["First.", "Second.", "Third."]) expect({ text, copies: await ask(text) }).toEqual({ text, copies: [each(0), each(0)] });
-  for (const part of ["could not be confirmed", "the disk is full", "/reload"]) expect(notice).toContain(part);
-
-  await window.prompt(`/hud ${command}`);
-  const now = [each(0), each(command === "send" ? 1 : 0)];
-  expect(await ask("Once saving works.")).toEqual(now);
-  window.dispose();
-  window = await start(SessionManager.open(file));
-  expect(await ask("After reopening.")).toEqual(now);
-  window.dispose();
-}, 30_000);
-
-test.skipIf(!found).each(["between records", "inside the withdrawal", "after a shell command"])("lines withdrawn before the first message stay out after Pi's first save stops %s", async (where) => {
-  const { SessionManager } = await import(pathToFileURL(join(PI, "dist", "index.js")).href);
-  const line = `FIRST ${where}`;
-  const store = SessionManager.create(dir, join(dir, where));
-  const file = store.getSessionFile();
-  const saved = () => SessionManager.open(file).getEntries().filter((e: any) => e.data?.k === "approve").map((e: any) => e.data.lines);
-  const ask = async (window: any, text: string) => {
-    const from = calls.length;
-    agentScript = [say("Ok.")];
-    const error = await window.prompt(text).then(() => "", (e: Error) => e.message);
-    return { error, copies: await Promise.all(agentCalls(from).map((c) => copies(c, line))) };
-  };
-
-  let window = await start(store);
-  await window.prompt(`/hud add ${line}`);
-  await window.prompt("/hud send");
-  if (where === "after a shell command") window.recordBashResult("echo hi", { output: "hi", exitCode: 0, cancelled: false, truncated: false });
-  told = [];
-  await window.prompt("/hud withdraw");
-  expect(existsSync(file)).toBe(false);
-  expect(told).toHaveLength(1);
-  expect(told[0]).toContain("Not saved to a file");
-
-  // Pi's own loop writes the first save. It stops when it reaches this record.
-  const withdrawal = store.getEntries().findLast((e: any) => e.data?.k === "approve");
-  const head = JSON.stringify(withdrawal).slice(0, 60);
-  expect(head).not.toContain("approve");
-  withdrawal.toJSON = () => { throw new Error("the disk is full"); };
-  expect((await ask(window, "First message.")).copies).toEqual([]);
-  delete withdrawal.toJSON;
-  if (where === "inside the withdrawal") appendFileSync(file, head);
-  const text = readFileSync(file, "utf-8");
-  expect(text.split(line).length - 1).toBe(2); // the draft and the Send
-  expect(text).not.toContain('"role":"user"');
-  expect(text.includes('"role":"bashExecution"')).toBe(where === "after a shell command");
-
-  // Pi cannot save in this window again, and refuses each message.
-  told = [];
-  await window.prompt("/hud withdraw");
-  expect(told.at(-1)).toContain("Your withdrawal could not be confirmed");
-  expect(told.join()).not.toContain("Saved to");
-  const refused = await ask(window, "Second message.");
-  expect(refused.error).toContain("EEXIST");
-  expect(refused.copies).toEqual([]);
-  expect(readFileSync(file, "utf-8")).toBe(text);
-  window.dispose();
-
-  told = [];
-  window = await start(SessionManager.open(file));
-  expect((await ask(window, "After reopening.")).copies).toEqual([each(0)]);
-  expect((await ask(window, "And again.")).copies).toEqual([each(0)]);
-  const warned = told;
-  window.dispose();
-
-  // By now the file looks like any other, so only the saved withdrawal keeps the lines out.
-  told = [];
-  window = await start(SessionManager.open(file));
-  expect((await ask(window, "Reopened again.")).copies).toEqual([each(0)]);
-  expect([warned.length, told.length]).toEqual([1, 0]);
-  expect(warned[0]).toContain("Memory is withdrawn");
-  await window.prompt("/hud send");
-  expect((await ask(window, "Sent again.")).copies).toEqual([each(1)]);
-  expect(saved()).toEqual([[line], [], [line]]);
-  window.dispose();
-}, 30_000);
-
-test.skipIf(!found)("a reopened first save stays withdrawn when the withdrawal cannot be saved until the next message", async () => {
-  const { SessionManager } = await import(pathToFileURL(join(PI, "dist", "index.js")).href);
-  const line = "LATE-h1 withdrawn line";
-  const store = SessionManager.create(dir, join(dir, "late"));
-  const file = store.getSessionFile();
-  const saved = () => SessionManager.open(file).getEntries().filter((e: any) => e.data?.k === "approve").map((e: any) => e.data.lines);
-  let window = await start(store);
-  await window.prompt(`/hud add ${line}`);
-  await window.prompt("/hud send");
-  window.dispose();
-  // What Pi's first save leaves when it stops after the Send.
-  writeFileSync(file, [store.getHeader(), ...store.getEntries()].map((e) => `${JSON.stringify(e)}\n`).join(""));
-
-  // Pi also saves a record of its own here, so the file is read-only only while the HUD saves.
-  const again = SessionManager.open(file);
-  let refused = 0;
-  again.appendCustomEntry = (...args: any[]) => {
-    chmodSync(file, 0o444);
-    try {
-      return SessionManager.prototype.appendCustomEntry.apply(again, args);
-    } catch (error) {
-      refused++;
-      throw error;
-    } finally {
-      chmodSync(file, 0o666);
-    }
-  };
-  window = await start(again);
-  delete again.appendCustomEntry;
-  expect(refused).toBe(1);
-  expect(saved()).toEqual([[line]]);
-
-  for (const text of ["After reopening.", "Reopened again."]) {
-    const from = calls.length;
-    agentScript = [say("Ok.")];
-    await window.prompt(text);
-    expect({ text, copies: await copies(agentCalls(from)[0]!, line) }).toEqual({ text, copies: each(0) });
-    window.dispose();
-    window = await start(SessionManager.open(file));
-  }
-  expect(saved()).toEqual([[line], []]);
-  // Saved ahead of the message, so closing Pi between them cannot bring the line back.
-  const order = SessionManager.open(file).getEntries().map((e: any) => e.message?.role ?? e.data?.k);
-  expect(order.lastIndexOf("approve")).toBeLessThan(order.indexOf("user"));
-  window.dispose();
-}, 30_000);
-
-test.skipIf(!found)("a Send before the first message is saved with it, and holds when Pi opens the file again", async () => {
-  const { SessionManager } = await import(pathToFileURL(join(PI, "dist", "index.js")).href);
-  const line = "EARLY-f1 sent before the first message";
-  const store = SessionManager.create(dir, join(dir, "early"));
-  let window = await start(store);
-  await window.prompt(`/hud add ${line}`);
-  await window.prompt("/hud send");
-  await window.reload();
-  for (const text of ["First message.", "After reopening."]) {
-    const from = calls.length;
-    told = [];
-    agentScript = [say("Ok.")];
-    await window.prompt(text);
-    expect(await copies(agentCalls(from)[0]!, line)).toEqual(each(1));
-    expect(told).toEqual([]);
-    window.dispose();
-    window = await start(SessionManager.open(store.getSessionFile()));
-    expect(told).toEqual([]);
-  }
-  window.dispose();
-}, 30_000);
-
-test.skipIf(!found)("a copy made while the withdrawal cannot be saved keeps the lines out until a new Send", async () => {
-  const { SessionManager } = await import(pathToFileURL(join(PI, "dist", "index.js")).href);
-  const line = "COPY-k1 withdrawn line";
-  const store = SessionManager.create(dir, join(dir, "copied"));
-  const file = store.getSessionFile();
-  let window = await start(store);
-  await window.prompt(`/hud add ${line}`);
-  await window.prompt("/hud send");
-  window.dispose();
-  // What Pi's first save leaves when it stops after the Send.
-  writeFileSync(file, [store.getHeader(), ...store.getEntries()].map((e) => `${JSON.stringify(e)}\n`).join(""));
-
-  const again = SessionManager.open(file);
-  let refused = 0;
-  again.appendCustomEntry = () => { refused++; throw new Error("the disk is full"); };
-  window = await start(again);
-  expect(refused).toBe(1);
-  const leaf = again.getLeafId();
-  window.dispose();
-
-  // The steps in Pi's own fork(): open the file, branch at the current entry, start with "fork".
-  const copy = SessionManager.open(file);
-  const path = copy.createBranchedSession(leaf);
-  expect(existsSync(path)).toBe(false);
-  const ask = async (text: string) => {
-    const from = calls.length;
-    agentScript = [say("Ok.")];
-    await window.prompt(text);
-    return copies(agentCalls(from)[0]!, line);
-  };
-  told = [];
-  window = await start(copy, { type: "session_start", reason: "fork", previousSessionFile: file });
-  await window.reload();
-  expect(await ask("In the copy.")).toEqual(each(0));
-  expect(told).toEqual([expect.stringContaining("Memory is withdrawn")]);
-  window.dispose();
-  window = await start(SessionManager.open(path));
-  expect(await ask("The copy, reopened.")).toEqual(each(0));
-  await window.prompt("/hud send");
-  expect(await ask("Sent again.")).toEqual(each(1));
-  window.dispose();
-}, 30_000);
-
-test.skipIf(!found).each(["the person", "the agent"])("approved lines stay when a session started by %s is copied or opened again", async (who) => {
-  const { SessionManager } = await import(pathToFileURL(join(PI, "dist", "index.js")).href);
-  const line = `KEPT ${who}`;
-  const store = SessionManager.create(dir, join(dir, who));
-  const file = store.getSessionFile();
-  let window = await start(store);
-  await window.prompt(`/hud add ${line}`);
-  await window.prompt("/hud send");
+  const store = SessionManager.create(dir, join(dir, name));
+  return { SessionManager, store, first: await start(store) };
+}
+/** One message in `window`. How often `line` is in each provider body of its request. */
+async function carried(window: any, line: string) {
+  const from = calls.length;
   agentScript = [say("Ok.")];
-  if (who === "the person") await window.prompt("First message.");
-  else await window.sendCustomMessage({ customType: "note", content: "Look at this.", display: true }, { triggerTurn: true });
-  await window.agent.waitForIdle?.();
+  await window.prompt("Carry on.");
+  return copies(agentCalls(from)[0]!, line);
+}
+
+test.skipIf(!found)("a Send lasts until the window's session starts again: a reload, a reopened file, a copy and a resume each need a new Send", async () => {
+  const line = "BOUND-a1 approved line";
+  const { SessionManager, store, first } = await opened("bound");
+  let window = first;
+  await window.prompt(`/hud add ${line}`);
+  await window.prompt("/hud send");
+  expect(await carried(window, line)).toEqual(each(1));
+  const file = store.getSessionFile();
+
+  // A Send and a Withdraw write nothing, so no failed or half-written save can change either.
+  const saved = readFileSync(file, "utf-8");
+  told = [];
+  await window.prompt("/hud withdraw");
+  await window.prompt("/hud send");
+  expect(told).toEqual([expect.stringContaining("Withdrawn. This window adds no Memory"), expect.stringContaining("Approved for this window.")]);
+  expect(readFileSync(file, "utf-8")).toBe(saved);
+  expect(await carried(window, line)).toEqual(each(1));
+
+  await window.reload();
+  expect(await carried(window, line)).toEqual(each(0));
+  await window.prompt("/hud send");
+  expect(await carried(window, line)).toEqual(each(1));
   window.dispose();
-  const roles = SessionManager.open(file).getEntries().map((e: any) => e.message?.role);
-  expect([roles.includes("user"), roles.includes("assistant")]).toEqual([who === "the person", true]);
 
   const copy = SessionManager.open(file);
-  expect(existsSync(copy.createBranchedSession(copy.getLeafId()))).toBe(true);
+  copy.createBranchedSession(copy.getLeafId());
   for (const [manager, event] of [
-    [copy, { type: "session_start", reason: "fork", previousSessionFile: file }],
     [SessionManager.open(file), undefined],
+    [copy, { type: "session_start", reason: "fork", previousSessionFile: file }],
     [SessionManager.open(file), { type: "session_start", reason: "resume", previousSessionFile: file }], // Pi's resume and import
   ]) {
-    told = [];
     window = await start(manager, event);
-    const from = calls.length;
-    agentScript = [say("Ok.")];
-    await window.prompt("Carry on.");
-    expect(await copies(agentCalls(from)[0]!, line)).toEqual(each(1));
-    expect(told).toEqual([]);
+    expect(await carried(window, line)).toEqual(each(0));
+    expect(await carried(window, line)).toEqual(each(0));
+    await window.prompt("/hud send");
+    expect(await carried(window, line)).toEqual(each(1));
     window.dispose();
   }
+  expect(readFileSync(file, "utf-8").split("\n").filter((l) => l.includes(line) && !l.includes('"customType":"binnacle-hud"'))).toEqual([]);
 }, 30_000);
 
-test.skipIf(!found)("a Send saved right after a torn record replaces the old lines, also when Pi opens the file again", async () => {
-  const store = session.sessionManager;
-  const next = async (text: string) => {
-    const from = calls.length;
-    agentScript = [say("Ok.")];
-    await session.prompt(text);
-    return agentCalls(from)[0]!;
-  };
-  const draft = (line: string) => store.appendCustomEntry("binnacle-hud", { k: "draft", lines: [line] });
-  draft("OLD-g1 line");
-  await session.prompt("/log refresh");
-  await session.prompt("/hud send");
-  expect(await copies(await next("Carry the old line."), "OLD-g1")).toEqual(each(1));
-  draft("NEW-g2 line");
-  await session.prompt("/log refresh");
-  appendFileSync(store.getSessionFile(), '{"type":"custom","data":{"k":"delivered","at":17');
-  await session.prompt("/hud send");
-  for (const text of ["After the Send.", "And again."]) {
-    const call = await next(text);
-    expect(await copies(call, "NEW-g2")).toEqual(each(1));
-    expect(await copies(call, "OLD-g1")).toEqual(each(0));
-  }
-  const { SessionManager } = await import(pathToFileURL(join(PI, "dist", "index.js")).href);
-  const saved = SessionManager.open(store.getSessionFile()).getEntries().filter((e: any) => e.data?.k === "approve");
-  expect(saved.at(-1).data.lines).toEqual(["NEW-g2 line"]);
+test.skipIf(!found)("approval records that an older version saved give no permission", async () => {
+  const line = "LEGACY-b1 old line";
+  const { SessionManager, store, first } = await opened("legacy");
+  await first.prompt(`/hud add ${line}`);
+  expect(await carried(first, line)).toEqual(each(0));
+  store.appendCustomEntry("binnacle-hud", { k: "approve", lines: [line], at: Date.now() });
+  store.appendCustomEntry("binnacle-hud", { k: "delivered", at: 1, since: 2 });
+  first.dispose();
+  const file = store.getSessionFile();
+  expect(readFileSync(file, "utf-8")).toContain('"k":"approve"');
+
+  const window = await start(SessionManager.open(file));
+  expect(await carried(window, line)).toEqual(each(0));
+  expect(await carried(window, line)).toEqual(each(0));
+  await window.prompt("/hud send");
+  expect(await carried(window, line)).toEqual(each(1));
+  await window.prompt("/hud withdraw");
+  expect(await carried(window, line)).toEqual(each(0));
+  window.dispose();
+}, 30_000);
+
+test.skipIf(!found)("two windows on one session: a Send or a Withdraw in one changes nothing in the other", async () => {
+  const line = "TWO-c1 line";
+  const { SessionManager, store, first: a } = await opened("two");
+  expect(await carried(a, line)).toEqual(each(0)); // Pi writes the file with the first reply
+  const b = await start(SessionManager.open(store.getSessionFile()));
+  await a.prompt(`/hud add ${line}`);
+  await a.prompt("/hud send");
+  expect([await carried(a, line), await carried(b, line)]).toEqual([each(1), each(0)]);
+  await b.prompt(`/hud add ${line}`); // b read the file before a saved its draft
+  await b.prompt("/hud send");
+  expect(await carried(b, line)).toEqual(each(1));
+  await b.prompt("/hud withdraw");
+  expect([await carried(b, line), await carried(a, line)]).toEqual([each(0), each(1)]);
+  a.dispose();
+  b.dispose();
 }, 30_000);
 
 test.skipIf(!found)("at any window size, Enter sends Memory only when every line and both choices are on screen", async () => {

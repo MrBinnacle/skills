@@ -1,7 +1,8 @@
 // The HUD's state is a fold over its own session entries (pi.appendEntry), which never enter the
-// model's context. Pi's docs say to rebuild from the branch alone (1.7.0). The Log, the notes and
-// the latest Memory decision use every entry, so a /tree jump loses no thought and undoes no
-// withdrawal.
+// model's context. Pi's docs say to rebuild from the branch alone (1.7.0). The Log and the notes
+// use every entry, so a /tree jump loses no thought. Permission to add Memory is not in the fold:
+// index.ts holds it for one window, and `approve` and `delivered` records that an older version
+// saved are skipped.
 import type { Tag } from "./observer";
 
 export const TYPE = "binnacle-hud";
@@ -23,8 +24,6 @@ export type Rec =
   | { k: "thought"; text: string; at: number }
   | { k: "forget"; at: number }
   | { k: "draft"; lines: string[] }
-  | { k: "approve"; lines: string[]; at: number }
-  | { k: "delivered"; at: number; since: number }
   | { k: "note"; note: Note }
   | { k: "how"; key: string; how: How }
   | { k: "mark"; key: string; mark: Mark }
@@ -32,18 +31,12 @@ export type Rec =
   /** A drafted note the later turns had already settled: kept for the record, never shown. */
   | { k: "stale"; line: string; why: string; version: string };
 
-/**
- * none: no session file exists, so decisions are only in this window. read: the latest decision was
- * read from the file, which does not prove that it survives a crash. unknown: neither is certain.
- */
-export type Saved = "none" | "read" | "unknown";
-
 export type State = {
   log: Thought[];
   draft: string[];
+  /** This window's latest Send, or its Withdraw (no lines). Null until the person decides here. Never read from a file. */
   approved: Approved | null;
-  saved: Saved;
-  /** The decision that a prepared request last applied (its `at`), and when one first did. */
+  /** The Send (its `at`) whose lines the HUD saw in a provider body, and when it first did. */
   delivered: { at: number; since: number } | null;
   notes: Note[];
   reviewedUpTo: string | null;
@@ -64,8 +57,6 @@ export function records(entries: readonly EntryLike[]): Rec[] {
       (d.k === "thought" && typeof d.text === "string" && typeof d.at === "number")
       || (d.k === "forget" && typeof d.at === "number")
       || (d.k === "draft" && strings(d.lines))
-      || (d.k === "approve" && strings(d.lines) && typeof d.at === "number")
-      || (d.k === "delivered" && typeof d.at === "number" && typeof d.since === "number")
       || (d.k === "note" && isRecord(d.note) && typeof d.note.key === "string" && typeof d.note.line === "string")
       || ((d.k === "how" || d.k === "mark") && typeof d.key === "string")
       || (d.k === "reviewed" && typeof d.upTo === "string")
@@ -76,7 +67,7 @@ export function records(entries: readonly EntryLike[]): Rec[] {
 }
 
 export function fold(all: readonly EntryLike[], branch: readonly EntryLike[]): State {
-  const s: State = { log: [], draft: [], approved: null, saved: "none", delivered: null, notes: [], reviewedUpTo: null };
+  const s: State = { log: [], draft: [], approved: null, delivered: null, notes: [], reviewedUpTo: null };
   for (const r of records(all)) {
     if (r.k === "thought") s.log = [...s.log, { text: r.text, at: r.at }].slice(-LOG_MAX);
     else if (r.k === "forget") s.log = s.log.filter((t) => t.at !== r.at);
@@ -84,12 +75,8 @@ export function fold(all: readonly EntryLike[], branch: readonly EntryLike[]): S
     else if (r.k === "how") s.notes = s.notes.map((n) => (n.key === r.key ? { ...n, how: r.how } : n));
     else if (r.k === "mark") s.notes = s.notes.map((n) => (n.key === r.key ? { ...n, mark: r.mark } : n));
     else if (r.k === "reviewed") s.reviewedUpTo = r.upTo;
-    else if (r.k === "approve") s.approved = { lines: r.lines.slice(0, MEMORY_MAX), at: r.at };
   }
-  for (const r of records(branch)) {
-    if (r.k === "draft") s.draft = r.lines.slice(0, MEMORY_MAX);
-    else if (r.k === "delivered") s.delivered = { at: r.at, since: r.since };
-  }
+  for (const r of records(branch)) if (r.k === "draft") s.draft = r.lines.slice(0, MEMORY_MAX);
   return s;
 }
 
@@ -107,27 +94,21 @@ export const requestText = (snap: Approved) => `<${SECTION}>\n${memoryText(snap)
 
 export type Tone = "accent" | "success" | "warning" | null;
 /**
- * The Memory status, for the panel (`text`) and the line above the editor (`strip`). A receipt shows
- * that the HUD prepared a request. It does not show that a provider received it. No receipt here
- * does not show that there was no request: it can be on another branch, in another window or unsaved.
+ * The Memory status, for the panel (`text`) and the line above the editor (`strip`). It describes
+ * this window only. A receipt shows that the HUD saw the lines in a request body that Pi built. It
+ * does not show that a provider received them. No receipt does not show that no request had them.
  */
-export function statusOf(s: Pick<State, "draft" | "approved" | "delivered" | "saved">): { text: string; strip: string; tone: Tone; send: boolean } {
+export function statusOf(s: Pick<State, "draft" | "approved" | "delivered">): { text: string; strip: string; tone: Tone; send: boolean } {
   const snap = s.approved;
   const send = s.draft.length > 0;
-  if (s.saved === "unknown") return { text: "Left out of requests. The latest decision could not be confirmed.", strip: "Memory left out", tone: "warning", send };
-  if (!snap) return { text: send ? "Not sent." : "Empty.", strip: send ? "Memory not sent" : "", tone: null, send };
+  if (!snap) return { text: send ? "Not sent. This window adds no Memory to requests until you Send." : "Empty.", strip: send ? "Memory not sent" : "", tone: null, send };
+  if (!snap.lines.length) return { text: "Withdrawn. This window adds no Memory to requests.", strip: "Memory withdrawn", tone: null, send };
   const added = s.delivered?.at === snap.at ? hhmm(s.delivered.since) : "";
-  const unsaved = s.saved === "none" ? " Not saved to a file." : "";
-  if (!snap.lines.length) {
-    return added
-      ? { text: `Withdrawn. Left out of a request prepared at ${added}.${unsaved}`, strip: send ? "Memory withdrawn" : "", tone: null, send }
-      : { text: `Withdrawn. No request without the lines is recorded here.${unsaved}`, strip: "Memory withdrawn", tone: null, send };
-  }
   if (!same(s.draft, snap.lines)) {
     const version = `${hhmm(snap.at)} version`;
-    return { text: `Changed since Send. ${added ? `The ${version} was added to a request at ${added}` : `No request with the ${version} is recorded here`}.${unsaved}`, strip: "Memory draft changed", tone: "accent", send: true };
+    return { text: `Changed since Send. ${added ? `The ${version} was added to a request at ${added}` : `No request with the ${version} is recorded yet`}.`, strip: "Memory draft changed", tone: "accent", send: true };
   }
   return added
-    ? { text: `Added to a request prepared at ${added}.${unsaved}`, strip: "Memory added to a request", tone: "success", send: false }
-    : { text: `Approved at ${hhmm(snap.at)}. No request with these lines is recorded here.${unsaved}`, strip: "Memory approved", tone: null, send: false };
+    ? { text: `Added to a request prepared at ${added}.`, strip: "Memory added to a request", tone: "success", send: false }
+    : { text: `Approved at ${hhmm(snap.at)} for this window. No request with these lines is recorded yet.`, strip: "Memory approved", tone: null, send: false };
 }

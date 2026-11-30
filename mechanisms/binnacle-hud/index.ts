@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { grounded, newest, recordOf, OUTPUT_TOKENS, parseRecheck, parseReply, PROMPT_VERSION, quoted, RECHECK, recheckMessage, repeats, serialize, SYSTEM, TRANSCRIPT_CHARS, userMessage, Watch, type Msg } from "./observer";
 import { type Kit, openNotes, Panel, Question } from "./panel";
-import { CLOSED, clip, fold, type How, type Mark, MEMORY_MAX, memoryText, type Note, type Rec, records, requestText, SECTION, same, type State, statusOf, TYPE } from "./state";
+import { type Approved, CLOSED, clip, fold, type How, type Mark, MEMORY_MAX, memoryText, type Note, type Rec, requestText, SECTION, same, type State, statusOf, TYPE } from "./state";
 
 /** off: no looks. panel: notes stay with the person. forward: notes also reach the agent. */
 export type Mode = "off" | "panel" | "forward";
@@ -26,40 +26,6 @@ export function readMode(path = settingsPath()): Mode {
   } catch {
     return DEFAULT_MODE;
   }
-}
-/**
- * The latest Memory decision saved in the session file, or undefined before Pi creates it. Pi loads a
- * session once, so a window cannot see what another one saved unless it reads the file. Throws when
- * the file's latest decision is older than `newest`, or when a damaged record after it could hold a
- * newer one: an unfinished write, or a decision that Pi appended to one.
- * shortcut: reads the whole file each time; read only the new bytes if that delays requests.
- */
-function savedApproval(file: string | undefined, newest: number) {
-  if (!file) return undefined;
-  let text: string;
-  try {
-    text = readFileSync(file, "utf-8");
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw e;
-  }
-  let latest: Parameters<typeof fold>[0] = [];
-  let damaged: unknown;
-  text.split("\n").forEach((line, i, all) => {
-    if (!line.includes('"approve"') && (!line || i < all.length - 1)) return;
-    try {
-      const entry = JSON.parse(line);
-      if (!records([entry]).some((r) => r.k === "approve")) return;
-      latest = [entry];
-      damaged = undefined;
-    } catch (e) {
-      damaged = e;
-    }
-  });
-  if (damaged) throw damaged;
-  const approved = fold(latest, []).approved;
-  if ((approved?.at ?? 0) < newest) throw new Error("a newer decision is missing from the session file");
-  return approved;
 }
 function writeMode(mode: Mode, path = settingsPath()) {
   mkdirSync(dirname(path), { recursive: true });
@@ -90,53 +56,20 @@ export default function (pi: ExtensionAPI) {
   let menuEpoch: number | undefined;
   let confirming: symbol | undefined;
   const dialogs = new Set<symbol>();
-  let trustFrom = 0; // until a decision this new is read from the file, finishWithdrawal() keeps trying to save one
-  let decided = 0; // the person's latest decision here. Pi can drop one it fails to save, so Memory stays out until the HUD finds one this new
+  // The person's latest Send or Withdraw, held only here: in this window, for the session it was made
+  // in. No file holds it, so nothing read from a file can bring withdrawn Memory back.
+  let permit: { approved: Approved; delivered: State["delivered"]; session: string } | undefined;
   let prompts: number[] = []; // when the person sent each prompt this session
 
-  const noteWithdrawal = () => {
-    if (ctx?.hasUI) ctx.ui.notify("Memory is withdrawn. When this session opened, it may have been missing a withdrawal. Run /hud send to approve the draft again.", "warning");
-  };
   const refold = () => {
     if (!ctx) return;
-    const failed = state.saved === "unknown";
     state = fold(ctx.sessionManager.getEntries(), ctx.sessionManager.getBranch());
-    try {
-      const approved = savedApproval(ctx.sessionManager.getSessionFile(), Math.max(trustFrom, decided, state.approved?.at ?? 0));
-      if (approved !== undefined) {
-        Object.assign(state, { approved, saved: "read" });
-        if (trustFrom && !approved?.lines.length) noteWithdrawal();
-        trustFrom = 0;
-      } else if (trustFrom || (state.approved?.at ?? 0) < decided) throw new Error("the latest decision is missing");
-    } catch {
-      state.saved = "unknown";
-      state.delivered = null;
-      if (!failed && ctx.hasUI) ctx.ui.notify("Memory is left out of requests: its latest decision could not be confirmed. If this continues, run /hud withdraw, or /hud send to approve new lines.", "warning");
-    }
+    if (permit?.session === ctx.sessionManager.getSessionId()) Object.assign(state, { approved: permit.approved, delivered: permit.delivered });
     paint();
   };
   const add = (rec: Rec) => {
     pi.appendEntry(TYPE, rec);
     refold();
-  };
-  // Pi's appendEntry can return before anything is written. refold() checks the file.
-  const nextAt = () => Math.max(Date.now(), (state.approved?.at ?? 0) + 1, (state.delivered?.at ?? 0) + 1);
-  const decide = (lines: string[], at = nextAt()) => {
-    const rec: Rec = { k: "approve", lines, at };
-    add(rec);
-    if (state.saved === "unknown") add(rec); // the first copy may be joined to a damaged record, which ends that line
-  };
-
-  // Pi creates the file with the first message written last. If a reopened file has no message, that
-  // save may have stopped after a Send and before its withdrawal. Later messages would hide this, so
-  // the HUD tries to save a withdrawal on opening, then before each request.
-  const finishWithdrawal = () => {
-    if (!trustFrom) return;
-    try {
-      decide([]);
-    } catch {
-      refold(); // Memory stays out of requests, and the next call tries again
-    }
   };
 
   // --- surfaces -------------------------------------------------------------------------------
@@ -243,7 +176,7 @@ export default function (pi: ExtensionAPI) {
       add({ k: "draft", lines: [...state.draft, text] });
       c.ui.notify("Added to the Memory draft. Send to approve.", "info");
     });
-    if (state.saved === "unknown" || state.approved?.lines.length) rows.set("Withdraw approved Memory", () => sendMemory(c, true));
+    if (state.approved?.lines.length) rows.set("Withdraw approved Memory", () => sendMemory(c, true));
     rows.set("Add a Memory line", async () => {
       if (state.draft.length >= MEMORY_MAX) return c.ui.notify(`Memory keeps at most ${MEMORY_MAX} lines.`, "warning");
       const text = clip((await c.ui.input("Add a Memory line", "a fact the agent should keep")) ?? "");
@@ -331,20 +264,22 @@ export default function (pi: ExtensionAPI) {
 
   async function sendMemory(c: ExtensionContext, withdraw = false) {
     refold();
-    if (withdraw && state.saved !== "unknown" && !state.approved?.lines.length) return c.ui.notify("No approved Memory to withdraw.", "info");
-    if (state.saved !== "unknown" && !state.draft.length && !state.approved?.lines.length) return c.ui.notify("Memory is empty.", "info");
+    const approved = state.approved?.lines ?? [];
+    if (withdraw && !approved.length) return c.ui.notify("No Memory is approved in this window.", "info");
+    if (!state.draft.length && !approved.length) return c.ui.notify("Memory is empty.", "info");
     if (!c.hasUI || confirming) return;
     const lines = withdraw ? [] : [...state.draft];
+    const session = c.sessionManager.getSessionId();
     const ticket = (confirming = Symbol());
     try {
       const title = lines.length ? "Send Memory" : "Withdraw Memory";
       const question = lines.length
         ? `Give these lines to the agent’s instructions?\n\n${lines.map(l => `- ${l}`).join("\n")}`
-        : `Remove approved Memory from future prompts? Your draft stays.\n\n${state.approved?.lines.join("\n") ?? ""}`;
+        : `Stop adding approved Memory to this window's requests? Your draft stays.\n\n${state.approved?.lines.join("\n") ?? ""}`;
       const n = state.approved?.lines.length;
       const short = lines.length
         ? "Not sent. This window is too short to show every line. Make it taller, or close this and shorten the draft."
-        : `Remove all approved Memory for this session${n ? ` (${n} ${n === 1 ? "line" : "lines"})` : ""} from future prompts? Your draft stays.`;
+        : `Stop adding approved Memory${n ? ` (${n} ${n === 1 ? "line" : "lines"})` : ""} to this window's requests? Your draft stays.`;
       const tui = c.mode === "tui";
       const Dialog = tui ? await loadDialog() : undefined;
       if (confirming !== ticket) return;
@@ -356,17 +291,11 @@ export default function (pi: ExtensionAPI) {
         }, { overlay: true, overlayOptions: { anchor: "bottom-center", width: "100%" }, blocked: { kind: "permission", message: title } })
         : c.ui.confirm(title, tui ? short : question));
       if (!yes || confirming !== ticket) return;
+      permit = { approved: { lines, at: Date.now() }, delivered: null, session };
       refold();
-      let refused = "";
-      try {
-        decide(lines, (decided = nextAt()));
-      } catch (error) {
-        refused = ` (${error})`;
-        refold(); // Pi can report an error after it saves the record
-      }
-      if (state.saved === "unknown") return c.ui.notify(`Your ${lines.length ? "Send" : "withdrawal"} could not be confirmed in the session file${refused}. This window leaves Memory out of requests until it can confirm a decision at least this new. An older decision may be used after you run /reload, if you reopen, copy or switch sessions, or in another window. Try again. If Pi cannot save messages either, start a new session.`, "error");
-      const kept = state.saved === "none" ? " Not saved to a file: none exists for this session." : " Saved to the session file.";
-      c.ui.notify(`${lines.length ? "Approved." : "Withdrawn."}${kept} The next request Pi prepares ${lines.length ? "can include these lines" : "leaves the lines out"}.`, "info");
+      c.ui.notify(lines.length
+        ? "Approved for this window. The next request Pi prepares can include these lines. After a reload, or in a reopened or copied session or another window, Memory stays out until you Send again."
+        : "Withdrawn. This window adds no Memory to requests. Your draft stays.", "info");
     } finally {
       if (confirming === ticket) confirming = undefined;
     }
@@ -499,23 +428,15 @@ export default function (pi: ExtensionAPI) {
     cancelReview();
     watch = new Watch();
   }
-  pi.on("session_start", async (event, c) => {
+  // Every way into a session ends the permission: a start, a reload, a reopened, copied, imported or
+  // switched session. The draft is read back from the file. The permission is not.
+  pi.on("session_start", async (_event, c) => {
     leaveBranch();
     ctx = c;
     prompts = [];
     mode = readMode();
-    trustFrom = decided = 0;
+    permit = undefined;
     refold();
-    if (state.approved?.lines.length && !c.sessionManager.getEntries().some((e) => e.type === "message" && ["user", "assistant"].includes(e.message.role))) {
-      if (state.saved !== "none") {
-        trustFrom = state.approved.at + 1;
-        finishWithdrawal();
-      } else if (event.reason === "fork") {
-        // Pi writes no file for a copy until its first message, so there is nothing to read back.
-        decide([]);
-        noteWithdrawal();
-      }
-    }
     void loadKit();
   });
   pi.on("session_tree", async (_e, c) => {
@@ -526,16 +447,15 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_shutdown", async () => {
     leaveBranch();
     panel?.done();
+    permit = undefined;
     ctx = undefined;
   });
 
   pi.on("before_agent_start", async (event, c) => {
     ctx = c;
     const sections = event.systemPromptOptions.sections ?? (event.systemPromptOptions.sections = {});
+    delete sections[SECTION]; // Memory is added to each request, never to the prompt that Pi saves
     refold();
-    finishWithdrawal();
-    if (state.saved !== "unknown" && state.approved?.lines.length) sections[SECTION] = memoryText(state.approved);
-    else delete sections[SECTION];
     if (event.messageType !== "user") return;
     prompts.push(Date.now());
     paint();
@@ -546,30 +466,43 @@ export default function (pi: ExtensionAPI) {
   });
 
   // Pi keeps each earlier value of a section, and models with supportsMidConvoSystemMessages are
-  // sent them all (1.7.0). A later handler can still change what this one returns and records.
-  pi.on("context_with_system", async (event) => {
-    refold();
-    finishWithdrawal();
-    const snap = state.approved;
-    const all = event.messages as Array<{ sections?: Record<string, string | null> }>;
-    const has = (m: (typeof all)[number]) => SECTION in (m.sections ?? {});
-    const last = all.findLastIndex(has);
-    const text = state.saved !== "unknown" && snap?.lines.length && all[last]?.sections?.[SECTION] ? requestText(snap) : "";
-    const messages = all.map((m, i) => {
-      if (!has(m)) return m;
+  // sent them all (1.7.0), so every copy is removed first: one an older HUD version saved, or
+  // another extension's. The removal runs before the guarded step, so an error there still
+  // returns messages without Memory. A later handler can change what this one returns.
+  pi.on("context_with_system", async (event, c) => {
+    type Message = { role?: string; sections?: Record<string, string | null> };
+    let changed = false;
+    const messages = (event.messages as Message[]).map((m) => {
+      if (!m.sections || !(SECTION in m.sections)) return m;
+      changed = true;
       const sections = { ...m.sections };
-      if (i === last && text) sections[SECTION] = text;
-      else delete sections[SECTION];
+      delete sections[SECTION];
       return { ...m, sections };
     });
-    if (state.saved !== "unknown" && snap && state.delivered?.at !== snap.at && (text || !snap.lines.length)) {
-      try {
-        add({ k: "delivered", at: snap.at, since: Date.now() });
-      } catch {
-        // The next request tries again. Throwing here would make Pi send the messages this hook was given.
+    try {
+      const snap = permit?.session === c.sessionManager.getSessionId() ? permit.approved : undefined;
+      const head = messages[0];
+      if (snap?.lines.length && head?.role === "system" && head.sections) {
+        messages[0] = { ...head, sections: { ...head.sections, [SECTION]: requestText(snap) } };
+        changed = true;
       }
+    } catch {
+      // The request goes out without Memory, and the status keeps saying that no request had it.
     }
-    return last < 0 ? undefined : { messages: messages as typeof event.messages };
+    return changed ? { messages: messages as typeof event.messages } : undefined;
+  });
+
+  // The last hook before the provider call sees the body Pi built. The receipt records that this
+  // body held the approved lines. It does not show that the provider received it.
+  pi.on("before_provider_request", async (event, c) => {
+    try {
+      if (!permit?.approved.lines.length || permit.delivered || permit.session !== c.sessionManager.getSessionId()) return;
+      if (!JSON.stringify(event.payload).includes(JSON.stringify(memoryText(permit.approved)).slice(1, -1))) return;
+      permit.delivered = { at: permit.approved.at, since: Date.now() };
+      refold();
+    } catch {
+      // No receipt: the status keeps saying that no request with the lines is recorded.
+    }
   });
 
   pi.on("turn_end", async (_e, c) => {

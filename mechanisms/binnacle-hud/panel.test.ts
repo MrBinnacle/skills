@@ -37,7 +37,6 @@ test("the approved snapshot shows beside a changed draft, and not after a withdr
   const changed = panel({ draft, approved: { lines: ["old wording"], at: 1 } }).render(60).join("");
   expect(changed).toContain("Approved snapshot");
   expect(changed).toContain("old wording");
-  expect(panel({ draft, saved: "unknown", approved: { lines: ["old wording"], at: 1 } }).render(60).join("")).not.toContain("old wording");
   expect(changed.indexOf("new wording")).toBeLessThan(changed.indexOf("Approved snapshot"));
   const withdrawn = panel({ draft, approved: { lines: [], at: 2 } }).render(60).join("");
   expect(withdrawn).not.toContain("Approved snapshot");

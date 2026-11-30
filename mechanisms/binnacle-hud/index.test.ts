@@ -1,5 +1,5 @@
 import { mock, afterAll, describe, expect, test } from "bun:test";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import extension, { readMode, settingsPath, STRIP_PROMPTS } from "./index";
@@ -75,10 +75,17 @@ function harness(replies: string[] = [], opts: { idle?: boolean; refuseSteer?: b
     const event = { messageType, systemPromptOptions: { sections: {} as Record<string, string> } };
     return emit("before_agent_start", event).then((result) => ({ result, sections: event.systemPromptOptions.sections }));
   };
-  return { emit, run, say, turns, start, entries, sent, requests, notes, widgets, ctx, asked, completions };
+  let session = "this session";
+  Object.assign(ctx.sessionManager, { getSessionId: () => session });
+  const setSession = (id: string) => void (session = id);
+  /** The Memory section a request built now would carry in its leading system message. `saved` is what Pi already holds there. */
+  const memory = async (saved: Record<string, string | null> = {}) => {
+    const out = await emit("context_with_system", { messages: [{ role: "system", content: "", sections: saved }, { role: "user", content: "hi" }] });
+    return ((out?.messages[0].sections ?? saved) as Record<string, string | null>)[SECTION] ?? undefined;
+  };
+  return { emit, run, say, turns, start, entries, sent, requests, notes, widgets, ctx, asked, completions, memory, setSession };
 }
 
-const tagged = (text?: string) => `<${SECTION}>\n${text}\n</${SECTION}>`;
 const NOTE = (extra = {}) => JSON.stringify({ tag: "heads-up", note: "The agent skipped the migration test.", details: "**Skipped**\n- why", evidence: "working on the migration", agentKnows: false, ...extra });
 
 describe("Log", () => {
@@ -91,13 +98,15 @@ describe("Log", () => {
 });
 
 describe("Memory", () => {
-  test("a draft does not reach the system prompt; a Send does", async () => {
+  test("a draft adds nothing to a request; a Send adds the lines, and they are saved nowhere but the draft", async () => {
     const h = harness();
     await h.emit("session_start");
     await h.run("hud", "add use bun for tests");
-    expect((await h.start()).sections[SECTION]).toBeUndefined();
+    expect(await h.memory()).toBeUndefined();
     await h.run("hud", "send");
-    expect((await h.start()).sections[SECTION]).toContain("- use bun for tests");
+    expect(await h.memory()).toContain("- use bun for tests");
+    expect((await h.start()).sections[SECTION]).toBeUndefined();
+    expect(JSON.stringify(h.entries.filter((e) => e.data?.k !== "draft"))).not.toContain("use bun for tests");
   });
   test("Send needs the confirmation", async () => {
     const h = harness();
@@ -105,35 +114,39 @@ describe("Memory", () => {
     await h.emit("session_start");
     await h.run("hud", "add x");
     await h.run("hud", "send");
-    expect((await h.start()).sections[SECTION]).toBeUndefined();
+    expect(await h.memory()).toBeUndefined();
   });
-  test("an empty Send removes the section", async () => {
+  test("before a run, the section an older version saved is taken out of the prompt, approved or not", async () => {
+    const h = harness();
+    await h.emit("session_start");
+    const stale = async () => {
+      const event = { messageType: "user", systemPromptOptions: { sections: { [SECTION]: "stale" } as Record<string, string> } };
+      await h.emit("before_agent_start", event);
+      return event.systemPromptOptions.sections[SECTION];
+    };
+    expect(await stale()).toBeUndefined();
+    await h.run("hud", "add x");
+    await h.run("hud", "send");
+    expect(await stale()).toBeUndefined();
+  });
+  test("the receipt comes from the provider body, and only when that body holds the approved lines", async () => {
     const h = harness();
     await h.emit("session_start");
     await h.run("hud", "add x");
+    await h.run("hud", "add y");
     await h.run("hud", "send");
-    h.entries.push({ type: "custom", customType: TYPE, data: { k: "draft", lines: [] } });
-    await h.emit("session_tree");
-    await h.run("hud", "send");
-    const event = { messageType: "user", systemPromptOptions: { sections: { [SECTION]: "stale" } as Record<string, string> } };
-    await h.emit("before_agent_start", event);
-    expect(event.systemPromptOptions.sections[SECTION]).toBeUndefined();
-  });
-  test("delivery is recorded only when a request carries the snapshot", async () => {
-    const h = harness();
-    await h.emit("session_start");
-    await h.run("hud", "add x");
-    await h.run("hud", "send");
-    await h.emit("context_with_system", { messages: [{ role: "system", sections: {} }] });
-    expect(h.entries.some((e) => e.data?.k === "delivered")).toBe(false);
-    const { sections } = await h.start();
-    await h.emit("context_with_system", { messages: [{ role: "system", sections }] });
-    expect(h.entries.filter((e) => e.data?.k === "delivered").length).toBe(1);
-    await h.emit("context_with_system", { messages: [{ role: "system", sections }] });
-    expect(h.entries.filter((e) => e.data?.k === "delivered").length).toBe(1);
+    const strip = () => h.widgets.at(-1)!.join(" ");
+    await h.emit("before_provider_request", { payload: { system: "another extension forced this prompt", messages: ["- x"] } });
+    expect(strip()).toContain("Memory approved");
+    const out = await h.emit("before_provider_request", { payload: { system: [{ type: "text", text: await h.memory() }] } });
+    expect(out).toBeUndefined();
+    expect(strip()).toContain("Memory added to a request");
+    const painted = h.widgets.length;
+    await h.emit("before_provider_request", { payload: { system: [{ type: "text", text: await h.memory() }] } });
+    expect(h.widgets).toHaveLength(painted); // the receipt keeps the first time, so a later request repaints nothing
+    expect(h.entries.some((e) => e.data?.k === "approve" || e.data?.k === "delivered")).toBe(false);
   });
 });
-
 describe("observer", () => {
   test("looks once every REVIEW_EVERY turns, and only at the turns it has not seen", async () => {
     const h = harness();
@@ -394,9 +407,10 @@ test("Send approves the preview even when another line arrives during confirmati
     return true;
   };
   await h.run("hud", "send");
-  expect(h.entries.at(-1).data.lines).toEqual(["reviewed"]);
   expect(h.widgets.at(-1)?.[0]).toContain("draft changed");
-  expect((await h.start()).sections[SECTION]).not.toContain("still drafting");
+  const sent = await h.memory();
+  expect(sent).toContain("- reviewed");
+  expect(sent).not.toContain("still drafting");
 });
 
 test("a branch change retires an open confirmation", async () => {
@@ -408,7 +422,7 @@ test("a branch change retires an open confirmation", async () => {
     return true;
   };
   await h.run("hud", "send");
-  expect(h.entries.some(e => e.data?.k === "approve")).toBe(false);
+  expect(await h.memory()).toBeUndefined();
 });
 
 test("removing one of two identical Memory lines preserves its sibling", async () => {
@@ -429,27 +443,13 @@ test("a delayed observer reply after off leaves no note or cursor", async () => 
   expect(h.entries.filter(e => ["reviewed", "note"].includes(e.data?.k))).toHaveLength(0);
 });
 
-test("a request holding superseded Memory goes out with the approved text", async () => {
-  const h = harness();
-  await h.emit("session_start");
-  await h.run("hud", "add task");
-  await h.run("hud", "send");
-  const { sections } = await h.start();
-  const approved = sections[SECTION];
-  sections[SECTION] += " that was superseded";
-  const out = await h.emit("context_with_system", { messages: [{ role: "system", sections }] });
-  expect(out?.messages[0].sections[SECTION]).toBe(tagged(approved));
-  expect(h.entries.filter(e => e.data?.k === "delivered")).toHaveLength(1);
-});
-
-test("only the newest Memory copy stays, and nothing else in the request changes", async () => {
+test("every saved copy of the section is removed, the approved lines go in the leading system message, and nothing else changes", async () => {
   const h = harness();
   await h.emit("session_start");
   const untouched = [{ role: "system", content: "base", sections: { other: "kept" } }, { role: "user", content: "hi" }];
   expect(await h.emit("context_with_system", { messages: untouched })).toBeUndefined();
   await h.run("hud", "add keep this");
   await h.run("hud", "send");
-  const { sections } = await h.start();
   const messages = [
     { role: "system", content: "base", sections: { [SECTION]: "old A", other: "kept" }, toolsAdded: [{ name: "bash" }] },
     { role: "user", content: "old A is quoted here" },
@@ -459,12 +459,29 @@ test("only the newest Memory copy stays, and nothing else in the request changes
   const before = structuredClone(messages);
   const out = await h.emit("context_with_system", { messages });
   expect(messages).toEqual(before);
+  const added = out?.messages[0].sections[SECTION];
+  expect(added).toStartWith(`<${SECTION}>\nMemory the person approved at `);
+  expect(added).toEndWith(`\n- keep this\n</${SECTION}>`);
   expect(out?.messages).toEqual([
-    { role: "system", content: "base", sections: { other: "kept" }, toolsAdded: [{ name: "bash" }] },
+    { role: "system", content: "base", sections: { other: "kept", [SECTION]: added }, toolsAdded: [{ name: "bash" }] },
     messages[1],
     { role: "system", content: "", sections: {}, toolsRemoved: [{ name: "read" }] },
-    { role: "system", content: "", sections: { [SECTION]: tagged(sections[SECTION]), later: null } },
+    { role: "system", content: "", sections: { later: null } },
   ]);
+  await h.run("hud", "withdraw");
+  const after = await h.emit("context_with_system", { messages });
+  expect(after?.messages.map((m: any) => m.sections)).toEqual([{ other: "kept" }, undefined, {}, { later: null }]);
+});
+
+test("a request with no leading system message that has sections gets no lines", async () => {
+  const h = harness();
+  await h.emit("session_start");
+  await h.run("hud", "add keep this");
+  await h.run("hud", "send");
+  for (const messages of [[{ role: "user", content: "hi" }], [{ role: "user", content: "hi", sections: {} }], [{ role: "system", content: "a forced prompt" }, { role: "user", content: "hi" }]])
+    expect(await h.emit("context_with_system", { messages })).toBeUndefined();
+  const late = await h.emit("context_with_system", { messages: [{ role: "user", content: "hi" }, { role: "system", content: "", sections: { [SECTION]: "old" } }] });
+  expect(late?.messages[1].sections).toEqual({});
 });
 
 test("a failed observer settings write keeps the effective mode and reports it", async () => {
@@ -548,131 +565,142 @@ test("an older thought can become edited Memory and be withdrawn with its draft 
   } });
   await h.run("hud", "");
   expect(initial).toBe("private thought");
-  expect((await h.start()).sections[SECTION]).toBeUndefined();
+  expect(await h.memory()).toBeUndefined();
   await h.run("hud", "");
-  expect((await h.start()).sections[SECTION]).toContain("approved wording");
-  expect((await h.start()).sections[SECTION]).not.toContain("private thought");
+  expect(await h.memory()).toContain("approved wording");
+  expect(await h.memory()).not.toContain("private thought");
   await h.run("hud", "");
-  expect((await h.start()).sections[SECTION]).toBeUndefined();
+  expect(await h.memory()).toBeUndefined();
   expect(h.entries.filter(e => e.data.k === "draft").at(-1).data.lines).toEqual(["approved wording"]);
 });
 
 describe("withdrawal feedback", () => {
+  const OLD_COPY = { [SECTION]: "a copy an older version saved" };
+  /** One line approved, and seen in a provider body. */
   const sent = async (picks: string[] = []) => {
     const h = harness([], { picks });
     await h.emit("session_start");
     await h.run("hud", "add keep this");
     await h.run("hud", "send");
-    const { sections } = await h.start();
-    const carrying = { messages: [{ role: "system", sections: { ...sections } }] };
-    await h.emit("context_with_system", carrying);
-    return { h, carrying };
+    await h.emit("before_provider_request", { payload: { system: await h.memory() } });
+    return { h };
   };
   const strip = (h: ReturnType<typeof harness>) => h.widgets.at(-1)!.join(" ");
-  const delivered = (h: ReturnType<typeof harness>) => h.entries.filter((e) => e.data?.k === "delivered").length;
 
   test("the next request after a withdrawal goes out without the lines", async () => {
-    const { h, carrying } = await sent();
+    const { h } = await sent();
     expect(strip(h)).toContain("Memory added to a request");
     await h.run("hud", "withdraw");
-    expect(h.notes.at(-1)).toBe("Withdrawn. Not saved to a file: none exists for this session. The next request Pi prepares leaves the lines out.");
+    expect(h.notes.at(-1)).toBe("Withdrawn. This window adds no Memory to requests. Your draft stays.");
     expect(strip(h)).toContain("Memory withdrawn");
-    expect(delivered(h)).toBe(1);
-    const out = await h.emit("context_with_system", carrying);
-    expect(out?.messages.map((m: any) => m.sections)).toEqual([{}]);
-    expect(delivered(h)).toBe(2);
-    expect(strip(h)).toContain("Memory withdrawn");
-    const patched = { messages: [...carrying.messages, { role: "system", sections: { [SECTION]: null } }] };
-    const later = await h.emit("context_with_system", patched);
-    expect(later?.messages.map((m: any) => m.sections)).toEqual([{}, {}]);
-    expect(delivered(h)).toBe(2);
+    expect(await h.memory()).toBeUndefined();
+    expect(await h.memory(OLD_COPY)).toBeUndefined();
   });
 
-  test("a receipt that cannot be saved is tried again, and the request still goes out without the lines", async () => {
-    const { h, carrying } = await sent();
-    await h.run("hud", "withdraw");
+  test("a Send or a Withdraw saves nothing, so one holds when Pi cannot write", async () => {
+    const { h } = await sent();
+    const before = h.entries.length;
     const save = h.entries.push;
     h.entries.push = () => { throw new Error("the disk is full"); };
-    const out = await h.emit("context_with_system", carrying).catch(() => carrying); // after an error, Pi sends what it had
+    await h.run("hud", "withdraw");
+    expect(await h.memory()).toBeUndefined();
+    await h.run("hud", "send");
+    expect(await h.memory()).toContain("- keep this");
+    await h.run("hud", "withdraw");
     h.entries.push = save;
-    expect(out?.messages.map((m: any) => m.sections)).toEqual([{}]);
-    expect(delivered(h)).toBe(1);
-    await h.emit("context_with_system", carrying);
-    expect(delivered(h)).toBe(2);
-    expect(strip(h)).toContain("Memory withdrawn");
+    expect(await h.memory(OLD_COPY)).toBeUndefined();
+    expect(h.entries).toHaveLength(before);
   });
 
-  test("a Send or withdrawal that Pi refuses to save keeps Memory out, and trying again works after the clock moves back", async () => {
-    const clock = Date.now;
-    try {
-      for (const [command, text] of [["withdraw", "Your withdrawal could"], ["send", "Your Send could"]] as const) {
-        const { h } = await sent();
-        expect((await h.start()).sections[SECTION]).toContain("- ");
-        await h.run("hud", "add a newer line");
-        const save = h.entries.push;
-        h.entries.push = () => { throw new Error("the disk is full"); };
-        Date.now = () => clock() + 60_000;
-        await h.run("hud", command).catch(() => {}); // Pi shows only the error itself
-        Date.now = clock;
-        h.entries.push = save;
-        const notice = h.notes.at(-1);
-        await h.emit("session_tree");
-        expect((await h.start()).sections[SECTION]).toBeUndefined();
-        expect(notice).toStartWith(text);
-        expect(notice).toContain("the disk is full");
-        await h.run("hud", command);
-        expect((await h.start()).sections[SECTION]?.includes("a newer line") ?? false).toBe(command === "send");
-        expect(h.notes.at(-1)).toStartWith(command === "send" ? "Approved." : "Withdrawn.");
-        // Another session's decision is not held back by this one's.
-        h.entries.length = 0;
-        h.say("user", "another session");
-        h.entries.push({ type: "custom", customType: TYPE, data: { k: "approve", lines: ["its own line"], at: 1 } });
-        await h.emit("session_start");
-        expect((await h.start()).sections[SECTION]).toContain("its own line");
-      }
-    } finally {
-      Date.now = clock;
+  test("every way into a session ends the permission and keeps the draft", async () => {
+    for (const reason of ["startup", "reload", "new", "resume", "fork"]) {
+      const { h } = await sent();
+      await h.emit("session_start", { reason });
+      expect(await h.memory()).toBeUndefined();
+      expect(strip(h)).toContain("Memory not sent");
+      await h.run("hud", "send");
+      expect(await h.memory()).toContain("- keep this");
     }
   });
 
-  test("a decision that Pi saves before it reports an error applies", async () => {
+  test("a session that shuts down ends the permission", async () => {
     const { h } = await sent();
-    await h.run("hud", "add a newer line");
-    const save = h.entries.push;
-    // An error can also come after the record is saved, and then the new decision applies.
-    for (const [command, text, kept] of [["send", "Approved.", true], ["withdraw", "Withdrawn.", false]] as const) {
-      h.entries.push = (e: unknown) => { save.call(h.entries, e); throw new Error("the disk is full"); };
-      await h.run("hud", command).catch(() => {});
-      h.entries.push = save;
-      expect((await h.start()).sections[SECTION]?.includes("a newer line") ?? false).toBe(kept);
-      expect(h.notes.at(-1)).toStartWith(text);
-    }
+    await h.emit("session_shutdown");
+    expect(await h.memory()).toBeUndefined();
   });
 
-  test("a withdrawal with no section in the request is recorded", async () => {
+  test("a session that changes with no session_start still ends the permission", async () => {
+    const { h } = await sent();
+    h.setSession("another session");
+    expect(await h.memory()).toBeUndefined();
+    await h.emit("session_tree");
+    expect(strip(h)).not.toContain("Memory added");
+  });
+
+  test("a request body seen while another session is current gives no receipt", async () => {
     const h = harness();
     await h.emit("session_start");
     await h.run("hud", "add keep this");
     await h.run("hud", "send");
-    await h.run("hud", "withdraw");
-    await h.emit("context_with_system", { messages: [] });
-    expect(delivered(h)).toBe(1);
+    const system = await h.memory();
+    h.setSession("another session");
+    await h.emit("before_provider_request", { payload: { system } });
+    h.setSession("this session");
+    await h.emit("session_tree");
+    expect(strip(h)).toContain("Memory approved");
+    await h.emit("before_provider_request", { payload: { system } });
+    expect(strip(h)).toContain("Memory added to a request");
   });
 
-  test("a Send after a withdrawal in one run never brings the withdrawn lines back", async () => {
-    const { h, carrying } = await sent();
+  test("an error while the lines are added still removes every saved copy from the request", async () => {
+    const { h } = await sent();
+    Object.assign(h.ctx.sessionManager, { getSessionId: () => { throw new Error("the session is gone"); } });
+    expect(await h.memory(OLD_COPY)).toBeUndefined();
+  });
+
+  test("/tree keeps this window's Send, and then its Withdraw", async () => {
+    const { h } = await sent();
+    await h.emit("session_tree");
+    expect(await h.memory()).toContain("- keep this");
     await h.run("hud", "withdraw");
+    await h.emit("session_tree");
+    expect(await h.memory(OLD_COPY)).toBeUndefined();
+  });
+
+  test("records and sections an older version saved give no permission", async () => {
+    const h = harness([], { picks: [] });
+    h.entries.push(
+      { type: "custom", customType: TYPE, data: { k: "draft", lines: ["old line"] } },
+      { type: "custom", customType: TYPE, data: { k: "approve", lines: ["old line"], at: 1 } },
+      { type: "custom", customType: TYPE, data: { k: "delivered", at: 1, since: 2 } },
+    );
+    await h.emit("session_start");
+    expect(await h.memory({ [SECTION]: "- old line" })).toBeUndefined();
+    expect(strip(h)).toContain("Memory not sent");
+    await h.run("hud", "");
+    expect(h.asked.at(-1)).not.toContain("Withdraw approved Memory");
+    await h.run("hud", "send");
+    expect(await h.memory({ [SECTION]: "- old line" })).toContain("- old line");
+  });
+
+  test("with no UI, nothing approves Memory", async () => {
+    const h = harness([], { hasUI: false });
+    await h.emit("session_start");
+    await h.run("hud", "add x");
+    await h.run("hud", "send");
+    expect(await h.memory()).toBeUndefined();
+  });
+
+  test("a Send replaces the lines of the Send before it", async () => {
+    const { h } = await sent();
     h.entries.push({ type: "custom", customType: TYPE, data: { k: "draft", lines: ["new line"] } });
     await h.emit("session_tree");
+    expect(await h.memory()).toContain("- keep this");
     await h.run("hud", "send");
-    const removed = { messages: [...carrying.messages, { role: "system", sections: { [SECTION]: null } }] };
-    const waiting = await h.emit("context_with_system", removed);
-    expect(waiting?.messages.map((m: any) => m.sections)).toEqual([{}, {}]);
-    expect(delivered(h)).toBe(1);
-    const out = await h.emit("context_with_system", carrying);
-    expect(out?.messages[0].sections[SECTION]).toContain("new line");
-    expect(out?.messages[0].sections[SECTION]).not.toContain("keep this");
-    expect(delivered(h)).toBe(2);
+    const text = await h.memory(OLD_COPY);
+    expect(text).toContain("- new line");
+    expect(text).not.toContain("keep this");
+    expect(strip(h)).toContain("Memory approved");
   });
 
   test("Send is offered only with lines to send, and withdraw only with lines to withdraw", async () => {
@@ -687,7 +715,7 @@ describe("withdrawal feedback", () => {
     expect(h.asked.at(-1)).not.toContain("Withdraw approved Memory");
     const before = h.entries.length;
     await h.run("hud", "withdraw");
-    expect(h.notes.at(-1)).toBe("No approved Memory to withdraw.");
+    expect(h.notes.at(-1)).toBe("No Memory is approved in this window.");
     await h.run("hud", "send");
     expect(h.notes.at(-1)).toBe("Memory is empty.");
     expect(h.entries).toHaveLength(before);
@@ -711,7 +739,7 @@ describe("withdrawal feedback", () => {
     const asked: string[][] = [];
     Object.assign(h.ctx.ui, { confirm: async (...a: string[]) => { asked.push(a); return false; } });
     await h.run("hud", "withdraw");
-    expect(asked).toEqual([["Withdraw Memory", "Remove approved Memory from future prompts? Your draft stays.\n\nkeep this"]]);
+    expect(asked).toEqual([["Withdraw Memory", "Stop adding approved Memory to this window's requests? Your draft stays.\n\nkeep this"]]);
   });
 
   test("/hud completes withdraw", () => {
@@ -791,16 +819,20 @@ test("when Pi's dialog does not load, a Send is refused and a Withdraw asks the 
   const asked: string[] = [];
   Object.assign(h.ctx, { mode: "tui" });
   Object.assign(h.ctx.ui, { confirm: async (_: string, q: string) => (asked.push(q), true) });
-  const approvals = () => h.entries.filter((e) => e.data?.k === "approve").map((e) => e.data.lines);
   await h.run("hud", "add a line");
   await h.run("hud", "send");
   expect(h.notes.at(-1)).toBe("Not sent. Pi's dialog did not load.");
-  expect([asked, approvals()]).toEqual([[], []]);
+  expect(asked).toEqual([]);
+  expect(await h.memory()).toBeUndefined();
 
-  h.entries.push({ type: "custom", customType: TYPE, data: { k: "approve", lines: ["a line"], at: 1 } });
+  Object.assign(h.ctx, { mode: "print" });
+  await h.run("hud", "send");
+  expect(await h.memory()).toContain("- a line");
+  asked.length = 0;
+  Object.assign(h.ctx, { mode: "tui" });
   await h.run("hud", "withdraw");
-  expect(asked).toEqual(["Remove all approved Memory for this session (1 line) from future prompts? Your draft stays."]);
-  expect(approvals().at(-1)).toEqual([]);
+  expect(asked).toEqual(["Stop adding approved Memory (1 line) to this window's requests? Your draft stays."]);
+  expect(await h.memory()).toBeUndefined();
 });
 
 /** Pi's dialog, faked: the title's lines, then one row for each choice. Enter takes the first choice. */
@@ -857,273 +889,40 @@ test("a window too short to show every line cannot approve Memory, and never blo
   let rows = 0;
   let key = "\r";
   Object.assign(h.ctx, { mode: "tui" });
-  // The inline dialog would say yes, so only the overlay can keep these approvals right.
+  // The inline dialog would say yes, so only the overlay can keep these counts right.
   Object.assign(h.ctx.ui, { custom: (open: any) => answer(open, rows, drawn, key), confirm: async () => true });
-  const approvals = () => h.entries.filter((e) => e.data?.k === "approve").map((e) => e.data.lines.length);
+  const approved = async () => ((await h.memory()) ?? "").split("\n").filter((l) => l.startsWith("- ")).length;
   for (let i = 0; i < 20; i++) await h.run("hud", `add line ${i}`);
 
   rows = 24; // one short of the title, the question, a blank, 20 lines and two choices
   await h.run("hud", "send");
   expect(drawn.at(-1)).toBe("Send Memory\nNot sent. This window is too short to show every line. Make it taller, or close this and shorten the draft.\nClose");
-  expect(approvals()).toEqual([]);
+  expect(await approved()).toBe(0);
 
   rows = 25;
   key = "\x1b";
   await h.run("hud", "send");
   expect(drawn.at(-1)).toContain("- line 0\n");
   expect(drawn.at(-1)).toEndWith("- line 19\nYes\nNo");
-  expect(approvals()).toEqual([]);
+  expect(await approved()).toBe(0);
   key = "\r";
   await h.run("hud", "send");
-  expect(approvals()).toEqual([20]);
+  expect(await approved()).toBe(20);
 
   rows = 24;
   await h.run("hud", "withdraw");
-  expect(drawn.at(-1)).toBe("Withdraw Memory\nRemove all approved Memory for this session (20 lines) from future prompts? Your draft stays.\nYes\nNo");
-  expect(approvals()).toEqual([20, 0]);
+  expect(drawn.at(-1)).toBe("Withdraw Memory\nStop adding approved Memory (20 lines) to this window's requests? Your draft stays.\nYes\nNo");
+  expect(await approved()).toBe(0);
 });
 
-test("the short Withdraw question gives no line count when this window has no approved lines", async () => {
+test("a Withdraw with nothing approved in this window asks no question", async () => {
   mock.module(PI, () => ({ ExtensionSelectorComponent: Dialog }));
-  const dir = mkdtempSync(join(tmpdir(), "hud-short-"));
-  try {
-    const h = harness();
-    const drawn: string[] = [];
-    Object.assign(h.ctx, { mode: "tui" });
-    Object.assign(h.ctx.sessionManager, { getSessionFile: () => dir }); // reading a directory fails
-    Object.assign(h.ctx.ui, { custom: (open: any) => answer(open, 5, drawn) });
-    await h.emit("session_start");
-    await h.run("hud", "withdraw");
-    expect(drawn).toEqual(["Withdraw Memory\nRemove all approved Memory for this session from future prompts? Your draft stays.\nYes\nNo"]);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-describe("one session open in two windows", () => {
-  const dir = mkdtempSync(join(tmpdir(), "hud-two-"));
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
-  const approve = (lines: string[], at: number) => ({ type: "custom", customType: TYPE, data: { k: "approve", lines, at } });
-  const line = (e: unknown) => `${JSON.stringify(e)}\n`;
-  const request = (h: ReturnType<typeof harness>) =>
-    h.emit("context_with_system", { messages: [{ role: "system", sections: { [SECTION]: "from this run" } }] }).then((out: any) => out.messages[0].sections[SECTION] as string | undefined);
-  /** This window loaded one approval. The file can move on without it. */
-  const open = async (name: string) => {
-    const h = harness();
-    const file = join(dir, name);
-    h.entries.push(approve(["old line"], 1));
-    h.say("user", "hello");
-    Object.assign(h.ctx.sessionManager, { getSessionFile: () => file });
-    return { h, file };
-  };
-
-  test("a withdrawal saved by the other window stops this window's requests, even mid-run", async () => {
-    const { h, file } = await open("withdraw.jsonl");
-    writeFileSync(file, line(approve(["old line"], 1)));
-    await h.emit("session_start");
-    expect(await request(h)).toContain("old line");
-    appendFileSync(file, line(approve([], 2)));
-    expect(await request(h)).toBeUndefined();
-    expect((await h.start()).sections[SECTION]).toBeUndefined();
-    expect(h.widgets.at(-1)?.join(" ") ?? "").not.toContain("Memory added");
-  });
-
-  test("a Withdraw here shows and withdraws the lines the other window approved", async () => {
-    const { h, file } = await open("newer.jsonl");
-    writeFileSync(file, line(approve(["old line"], 1)));
-    await h.emit("session_start");
-    appendFileSync(file, line(approve(["newer line"], 2)));
-    let question = "";
-    Object.assign(h.ctx.ui, { confirm: async (_: string, q: string) => ((question = q), false) });
-    await h.run("hud", "withdraw");
-    expect(question).toContain("newer line");
-    expect(question).not.toContain("old line");
-  });
-
-  const torn = '{"type":"custom","data":{"k":"del';
-  const withdrawal = line(approve([], 3));
-  test("a session not saved yet uses this window's records, and a damaged record that holds no decision changes nothing", async () => {
-    const { h, file } = await open("damaged.jsonl");
-    await h.emit("session_start");
-    expect(await request(h)).toContain("old line");
-    writeFileSync(file, line(approve(["saved line"], 2)) + torn + line({ type: "message" }));
-    expect(await request(h)).toContain("saved line");
-  });
-
-  test.each([
-    ["cut short", withdrawal.slice(0, 60)],
-    ["joined to a torn record", torn + withdrawal],
-    ["joined, with an unrelated record after it", torn + withdrawal + line({ type: "message", args: { approve: true } })],
-  ])("a saved withdrawal that is %s keeps Memory out until the next decision", async (name, tail) => {
-    const { h, file } = await open(`${name}.jsonl`);
-    writeFileSync(file, line(approve(["saved line"], 2)) + tail);
-    await h.emit("session_start");
-    expect(await request(h)).toBeUndefined();
-    expect((await h.start()).sections[SECTION]).toBeUndefined();
-    expect(h.notes.filter((n) => n.includes("could not be confirmed"))).toHaveLength(1);
-    appendFileSync(file, (tail.endsWith("\n") ? "" : "\n") + line(approve(["newer line"], 4)));
-    expect(await request(h)).toContain("newer line");
-  });
-
-  test.each(["withdraw", "send"])("while the latest decision cannot be read, /hud %s can withdraw lines this window never loaded", async (command) => {
-    const { h, file } = await open(`unseen ${command}.jsonl`);
-    h.entries.length = 0;
-    writeFileSync(file, line(approve(["newer line"], 2)) + torn);
-    await h.emit("session_start");
-    const asked: string[] = [];
-    Object.assign(h.ctx.ui, { confirm: async (_: string, q: string) => (asked.push(q), true) });
-    await h.run("hud", command);
-    expect(asked).toHaveLength(1);
-    expect(asked[0]).not.toContain("undefined");
-    expect(h.entries.at(-1)!.data).toMatchObject({ k: "approve", lines: [] });
-  });
-
-  test("a file that cannot be read keeps Memory out of requests, says so once, and still allows Withdraw", async () => {
-    const { h } = await open("unused.jsonl");
-    await h.emit("session_start");
-    expect(await request(h)).toContain("old line");
-    Object.assign(h.ctx.sessionManager, { getSessionFile: () => dir }); // reading a directory fails
-    expect(await request(h)).toBeUndefined();
-    expect((await h.start()).sections[SECTION]).toBeUndefined();
-    expect(h.notes.filter((n) => n.includes("could not be confirmed"))).toHaveLength(1);
-    expect(h.widgets.at(-1)?.join(" ")).toContain("Memory left out");
-    let asked = 0;
-    Object.assign(h.ctx.ui, { confirm: async () => (asked++, true) });
-    await h.run("hud", "withdraw");
-    expect(asked).toBe(1);
-    expect(h.entries.at(-1).data).toMatchObject({ k: "approve", lines: [] });
-  });
-
-  test("a Send in the same millisecond as the other window's does not take over its receipt", async () => {
-    const now = Date.now;
-    Date.now = () => 1000;
-    try {
-      const { h, file } = await open("same-time.jsonl");
-      const draft = { type: "custom", customType: TYPE, data: { k: "draft", lines: ["mine"] } };
-      const other = approve(["other"], 1000);
-      writeFileSync(file, line(approve(["old line"], 1)));
-      h.entries.push(draft);
-      await h.emit("session_start");
-      Object.assign(h.ctx.ui, { confirm: async () => (appendFileSync(file, line(other)), true) });
-      await h.run("hud", "send");
-      expect(h.entries.at(-1).data.lines).toEqual(["mine"]);
-      appendFileSync(file, line(h.entries.at(-1)));
-
-      const second = harness();
-      second.say("user", "hello");
-      second.entries.push(other, { type: "custom", customType: TYPE, data: { k: "delivered", at: 1000, since: 1000 } }, draft);
-      Object.assign(second.ctx.sessionManager, { getSessionFile: () => file });
-      await second.emit("session_start");
-      expect(second.widgets.at(-1)?.join(" ")).toContain("Memory approved");
-    } finally {
-      Date.now = now;
-    }
-  });
-
-  test("the notice and status say whether the decision is in no file, was read from it, or could not be confirmed", async () => {
-    const { h, file } = await open("notices.jsonl");
-    await h.emit("session_start");
-    await h.run("hud", "add old line");
-    const said = async (command: string) => {
-      await h.run("hud", command);
-      return [h.notes.at(-1), h.widgets.at(-1)!.join(" ")];
-    };
-    const status = (text: string) => expect.stringContaining(text);
-    expect(await said("withdraw")).toEqual(["Withdrawn. Not saved to a file: none exists for this session. The next request Pi prepares leaves the lines out.", status("Memory withdrawn")]);
-    expect(await said("send")).toEqual(["Approved. Not saved to a file: none exists for this session. The next request Pi prepares can include these lines.", status("Memory approved")]);
-
-    const push = h.entries.push;
-    h.entries.push = (e: unknown) => (appendFileSync(file, line(e)), push.call(h.entries, e));
-    writeFileSync(file, line(h.entries.at(-1)));
-    expect(await said("withdraw")).toEqual(["Withdrawn. Saved to the session file. The next request Pi prepares leaves the lines out.", status("Memory withdrawn")]);
-    expect(await said("send")).toEqual(["Approved. Saved to the session file. The next request Pi prepares can include these lines.", status("Memory approved")]);
-
-    h.entries.push = push; // Pi returns, and nothing reaches the file
-    expect(await said("withdraw")).toEqual([status("Your withdrawal could not be confirmed in the session file."), status("Memory left out")]);
-    expect(await said("send")).toEqual([status("Your Send could not be confirmed in the session file."), status("Memory left out")]);
-    expect(await request(h)).toBeUndefined();
-    await h.run("hud", "");
-    expect(h.asked.at(-1)).toContain("Withdraw approved Memory");
-    expect(h.asked.at(-1)).toContain("Send Memory to the agent");
-  });
-
-  test("an older decision in the file does not replace this window's newer one", async () => {
-    const { h, file } = await open("older.jsonl");
-    writeFileSync(file, line(approve(["old line"], 1)));
-    await h.emit("session_start");
-    expect(await request(h)).toContain("old line");
-    h.entries.push(approve([], 3)); // Pi accepted it, and the file does not have it
-    expect(await request(h)).toBeUndefined();
-    expect((await h.start()).sections[SECTION]).toBeUndefined();
-    appendFileSync(file, line(approve(["newer line"], 4)));
-    expect(await request(h)).toContain("newer line");
-  });
-
-  test("a reopened first save that stopped early keeps Memory out, even when its withdrawal cannot be saved", async () => {
-    const { h, file } = await open("stopped.jsonl");
-    h.entries.length = 1; // the Send, and no message
-    writeFileSync(file, line(approve(["old line"], 1)));
-    const save = h.entries.push;
-    const saved = () => readFileSync(file, "utf-8").trim().split("\n").map((l) => JSON.parse(l).data).filter((d) => d.k === "approve").map((d) => d.lines);
-    const full = () => { throw new Error("the disk is full"); };
-    h.entries.push = full;
-    await h.emit("session_start");
-    expect(h.widgets.at(-1)!.join(" ")).toContain("Memory left out");
-    h.entries.push = save;
-    h.say("user", "after reopening");
-    h.entries.push = full;
-    expect((await h.start()).sections[SECTION]).toBeUndefined();
-    expect(await request(h)).toBeUndefined();
-    expect(saved()).toEqual([["old line"]]);
-    expect(h.notes).toEqual([expect.stringContaining("could not be confirmed")]);
-    rmSync(file); // a missing file must not look like a session that Pi has not saved yet
-    expect(await request(h)).toBeUndefined();
-    writeFileSync(file, line(approve(["old line"], 1)));
-    h.entries.push = (e: unknown) => (appendFileSync(file, line(e)), save.call(h.entries, e));
-    for (let n = 0; n < 2; n++) expect(await request(h)).toBeUndefined();
-    expect(saved()).toEqual([["old line"], []]);
-    expect(h.notes.slice(1)).toEqual([expect.stringContaining("Memory is withdrawn")]);
-  });
-
-  test("a withdrawal saved on opening but first read later is explained then", async () => {
-    const { h, file } = await open("read-later.jsonl");
-    h.entries.length = 1;
-    writeFileSync(file, line(approve(["old line"], 1)));
-    const push = h.entries.push;
-    h.entries.push = (e: unknown) => (appendFileSync(file, line(e)), push.call(h.entries, e));
-    Object.assign(h.ctx.sessionManager, { getSessionFile: () => dir }); // reading a directory fails
-    await h.emit("session_start");
-    expect(h.notes).toEqual([expect.stringContaining("could not be confirmed")]);
-    Object.assign(h.ctx.sessionManager, { getSessionFile: () => file });
-    for (let n = 0; n < 2; n++) expect(await request(h)).toBeUndefined();
-    expect(h.notes.slice(1)).toEqual([expect.stringContaining("Memory is withdrawn")]);
-  });
-
-  test("a newer decision saved by another window ends the wait for that withdrawal", async () => {
-    const { h, file } = await open("stopped-other.jsonl");
-    h.entries.length = 1;
-    writeFileSync(file, line(approve(["old line"], 1)));
-    const save = h.entries.push;
-    h.entries.push = () => { throw new Error("the disk is full"); };
-    await h.emit("session_start");
-    h.entries.push = save;
-    appendFileSync(file, line(approve(["newer line"], 4)));
-    expect(await request(h)).toContain("newer line");
-    expect(h.notes.join()).not.toContain("Memory is withdrawn");
-  });
-
-  test("no receipt is saved while the file cannot be read, and one is saved once it can", async () => {
-    const h = harness();
-    let file: string | undefined = dir; // reading a directory fails
-    h.entries.push(approve([], 1));
-    Object.assign(h.ctx.sessionManager, { getSessionFile: () => file });
-    await h.emit("session_start");
-    const receipts = async () => {
-      for (let i = 0; i < 3; i++) await h.emit("context_with_system", { messages: [] });
-      return h.entries.filter((e) => e.data?.k === "delivered").length;
-    };
-    expect(await receipts()).toBe(0);
-    file = undefined;
-    expect(await receipts()).toBe(1);
-  });
+  const h = harness();
+  const drawn: string[] = [];
+  Object.assign(h.ctx, { mode: "tui" });
+  Object.assign(h.ctx.ui, { custom: (open: any) => answer(open, 5, drawn) });
+  await h.emit("session_start");
+  await h.run("hud", "withdraw");
+  expect(drawn).toEqual([]);
+  expect(h.notes.at(-1)).toBe("No Memory is approved in this window.");
 });
