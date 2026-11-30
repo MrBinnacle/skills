@@ -1,5 +1,5 @@
-// The HUD's state is a fold over its own session entries (pi.appendEntry), which never enter the
-// model's context. Pi's docs say to rebuild from the branch alone (1.7.0). The Log and the notes
+// The HUD's state is a fold over its own session entries (pi.appendEntry), which Pi does not add
+// directly to model context. An agent can read the session file. Pi's docs say to rebuild from the branch alone (1.7.0). The Log and the notes
 // use every entry, so a /tree jump loses no thought. Permission to add Memory is not in the fold:
 // index.ts holds it for one window, and `approve` and `delivered` records that an older version
 // saved are skipped.

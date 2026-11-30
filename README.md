@@ -38,9 +38,13 @@ Your coding agent is working, and you have a thought. It does not need to become
 
 A solid arrow is a step that can happen. A dashed arrow depends on a rule. The double box is a confirmation you answer. The horizontal line is where the agent's context begins. The arrows show what the HUD does. They do not show whether Claude can read Claude Code's Memory question. These are diagrams, not screenshots.
 
-In Claude Code, the mod gives heads-ups to Claude automatically and has no setting to stop that. If you would rather read each note before Claude does, do not install this version. In Pi, notes stay with you unless you send one or turn on `forward` mode. Unless you turn it off, Pi's observer makes extra calls to your session's model, which can use your provider's quota or credit. `/hud observer off` stops new reviews.
+In Claude Code, the mod gives heads-ups to Claude automatically and has no setting to stop that. If you would rather read each note before Claude does, do not install this version. In Pi, the HUD does not automatically forward notes in its default `panel` mode. The HUD omits saved note headlines from observer input and still checks exact repeats locally. A reworded repeat can still be raised, including in forward mode after the first note was dismissed. Unless you turn it off, Pi's observer makes extra calls to your session's model, which can use your provider's quota or credit. `/hud observer off` stops new reviews.
 
-The Log and Memory belong to one session, but if you copy a Pi session, the copy can keep both without asking again. Going back with `/tree` can also bring back Pi Memory you replaced or withdrew, or drop Memory you approved later, without asking. In Claude Code, whether a Log thought stays out of a later model request has not been verified. Memory's Send question shows your draft lines, and it is not known whether Claude can read that question, even if you do not confirm.
+The Log and the Memory draft belong to one session, and a copy of a Pi session can keep both. In Pi, a Send lasts for one window, until its session starts again, and each window needs its own Send. While the v4.4.0 HUD is loaded, it asks Pi to stop automatic cache refreshes. This does not change ordinary request caching or global settings. Another extension can override the decision, and a refresh already in flight cannot be recalled. This can increase the cost or latency of a later request. Pi saves the Log, Memory draft and notes in its session file. By default the agent's shell tool has the path to that file. The agent can read saved text into its requests; the observer can then read the resulting tool output. Forget does not erase earlier records. If you used v4.3.5 or earlier, Pi can send old Memory lines again when the HUD is removed or downgraded, so start a new session first. In Claude Code, a resumed session can keep sending Memory you approved earlier, and the HUD cannot list or withdraw it. To stop using it, start a new session or run `/clear`.
+
+In Claude Code, whether a Log thought stays out of every later model request has not been verified. Memory's Send question shows your draft lines. In a few local runs on Claude Code 2.1.332, the question's text was in no recorded request, and neither were the lines unless Send was chosen. That is not a privacy guarantee.
+
+**If you used Pi with HUD v4.3.0 to v4.3.4,** its saved notes can hold private `!!` output. That text can still reach a model through session history, a file read, or note forwarding. Earlier HUD versions also replayed saved headlines directly to the observer. Updating does not remove that text. Pi's `context_edit` is not a verified privacy control either. Read [the limits](mechanisms/binnacle-hud/README.md#when-a-note-reaches-the-agent) before you continue an old session or send its notes.
 
 ## See a guard fire
 
@@ -84,7 +88,7 @@ Install `mrbinnacle-orchestration`, `mrbinnacle-meta`, `binnacle-hud` and `tips-
 ### Pi
 
 ```bash
-pi install git:github.com/MrBinnacle/skills@v4.3.5
+pi install git:github.com/MrBinnacle/skills@v4.4.0
 ```
 
 This installs the cards, the four guards and the Binnacle HUD. `pi list` confirms the install, and `pi remove` with the same source undoes it.
