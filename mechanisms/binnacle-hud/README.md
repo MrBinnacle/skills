@@ -174,7 +174,12 @@ Memory's "Added to a request": it does not mean that a provider received the not
 that runs after the HUD can still change the body. A missing login, or an abort before Pi builds
 the body, leaves the note unconfirmed. The same happens if a provider does not give Pi the body, or
 changes the note's text in it. The text was found in the bodies Pi builds for Anthropic Messages,
-OpenAI Responses and OpenAI Completions. Other provider formats were not tried. The HUD cannot tell whether Pi dropped the note. Esc or
+OpenAI Responses and OpenAI Completions. Other provider formats were not tried. If Pi's cache
+warming resends a request that holds the note, that body counts too. By reading Pi's code, Pi does
+not resend a request that failed before its body was built, unless an extension overrides its
+choice. This was not run.
+
+The HUD cannot tell whether Pi dropped the note. Esc or
 Pi's "restore queued messages" key can drop it. An RPC abort or `/compact` can leave it in Pi's
 queue, also across `/reload`. If a virtual model cannot choose a model, the run can fail after Pi
 saved the note, and the next request then holds it. The HUD cannot tell these cases apart, so an

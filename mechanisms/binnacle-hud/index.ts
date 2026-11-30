@@ -526,7 +526,8 @@ export default function (pi: ExtensionAPI) {
 
   // The last hook before the provider call sees the body Pi built. The note status and the Memory
   // receipt record that this body held the text. They do not show that the provider received it.
-  // Pi runs this hook for the agent's requests, not for the observer's or a /compact summary.
+  // Pi runs this hook for the agent's requests, and when it resends the last one to keep its cache
+  // warm. It does not run it for the observer's requests or a /compact summary (Pi 1.6.1, 1.7.0).
   pi.on("before_provider_request", async (event, c) => {
     try {
       carried(event.payload);
