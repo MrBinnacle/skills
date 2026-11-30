@@ -680,7 +680,18 @@ describe("withdrawal feedback", () => {
     await h.run("hud", "");
     expect(h.asked.at(-1)).not.toContain("Withdraw approved Memory");
     await h.run("hud", "send");
-    expect(await h.memory({ [SECTION]: "- old line" })).toContain("- old line");
+    const sent = await h.memory({ [SECTION]: "- old line" });
+    expect(sent).toContain("- old line");
+    expect(sent).not.toBe("- old line");
+  });
+
+  test("a damaged message whose sections are not an object does not stop the removal of saved copies", async () => {
+    const h = harness();
+    await h.emit("session_start");
+    const messages = [{ role: "system", content: "base", sections: { other: "kept" } }, { role: "system", content: "", sections: "damaged" }, { role: "system", content: "", sections: { [SECTION]: "old line" } }];
+    const out = await h.emit("context_with_system", { messages });
+    expect(JSON.stringify(out.messages)).not.toContain("old line");
+    expect(out.messages[1]).toBe(messages[1]);
   });
 
   test("with no UI, nothing approves Memory", async () => {

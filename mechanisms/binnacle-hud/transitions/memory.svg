@@ -49,7 +49,7 @@
 <path fill="none" stroke="#5f614a" stroke-dasharray="5,2" d="M149.96,-195.84C143.98,-184.01 135.12,-168.26 125,-156 121.79,-152.11 118.09,-148.29 114.29,-144.72"/>
 <polygon fill="#5f614a" stroke="#5f614a" points="115.92,-142.89 109.08,-140.01 112.63,-146.52 115.92,-142.89"/>
 <text text-anchor="middle" x="209.5" y="-171.2" font-family="IBM Plex Sans" font-size="11.00" fill="#1e2020"> &#160;Claude Code: save refused</text>
-<text text-anchor="middle" x="209.5" y="-159.2" font-family="IBM Plex Sans" font-size="11.00" fill="#1e2020"> &#160;Pi: session or tree changes</text>
+<text text-anchor="middle" x="209.5" y="-159.2" font-family="IBM Plex Sans" font-size="11.00" fill="#1e2020"> &#160;Pi: tree changes</text>
 </g>
 <!-- sent -->
 <g id="node4" class="node">

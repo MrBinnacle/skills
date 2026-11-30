@@ -11,7 +11,7 @@ digraph Memory {
   pi [label="Pi\nLines seen in request body"];
   draft -> preview [label="  Send"];
   preview -> previous [label="  Cancel / Not now", style=dashed];
-  preview -> previous [label="  Claude Code: save refused\n  Pi: session or tree changes", style=dashed];
+  preview -> previous [label="  Claude Code: save refused\n  Pi: tree changes", style=dashed];
   preview -> sent [label="  Confirm"];
   sent -> cc [label="  prompt.section"];
   sent -> pi [label="  context_with_system\n  for this window only"];

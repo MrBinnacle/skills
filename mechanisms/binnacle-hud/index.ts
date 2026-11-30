@@ -473,7 +473,7 @@ export default function (pi: ExtensionAPI) {
     type Message = { role?: string; sections?: Record<string, string | null> };
     let changed = false;
     const messages = (event.messages as Message[]).map((m) => {
-      if (!m.sections || !(SECTION in m.sections)) return m;
+      if (typeof m.sections !== "object" || !m.sections || !(SECTION in m.sections)) return m;
       changed = true;
       const sections = { ...m.sections };
       delete sections[SECTION];
