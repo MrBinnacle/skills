@@ -176,6 +176,30 @@ describe("observer", () => {
     expect(body).not.toContain("PRIVATE-THOUGHT");
     expect(body).not.toContain("PRIVATE-DRAFT");
   });
+  test("reads each entry as Pi's latest context_edit leaves it", async () => {
+    const h = harness();
+    await h.emit("session_start");
+    const edit = (targetId: string, text: string | null) => void h.entries.push({ type: "context_edit", id: `e${h.entries.length}`, targetId, replacement: text === null ? null : { content: [{ type: "text", text }] } });
+    h.say("user", "OLD-REQUEST");
+    const request = h.entries.at(-1)!.id;
+    edit(request, "NEW-REQUEST");
+    h.say("assistant", [{ type: "text", text: "HIDDEN-REPLY" }]);
+    const reply = h.entries.at(-1)!.id;
+    edit(reply, "FIRST-EDIT");
+    edit(reply, null);
+    h.entries.push({ type: "custom_message", id: "custom", customType: "other", content: "OLD-CUSTOM" });
+    edit("custom", "NEW-CUSTOM");
+    await h.turns(REVIEW_EVERY);
+    const first = JSON.stringify(h.requests[0]);
+    expect(first).toContain("NEW-REQUEST");
+    expect(first).toContain("NEW-CUSTOM");
+    for (const gone of ["OLD-REQUEST", "HIDDEN-REPLY", "FIRST-EDIT", "OLD-CUSTOM"]) expect(first).not.toContain(gone);
+    edit(request, "LATER-REQUEST");
+    await h.turns(REVIEW_EVERY);
+    const second = JSON.stringify(h.requests[1]); // the request was read before, so it comes from the older entries
+    expect(second).toContain("LATER-REQUEST");
+    expect(second).not.toContain("NEW-REQUEST");
+  });
   test("no UI, no look", async () => {
     const h = harness([], { hasUI: false });
     await h.emit("session_start");
@@ -621,6 +645,19 @@ describe("a note is reread against turns that came while the observer worked", (
     expect(h.requests[1].messages[0].content[0].text).toContain("Fixed it");
     expect(notes).toHaveLength(0);
     expect(stale[0].data.why).toContain("Fixed it");
+  });
+  test("the reread leaves out a turn that Pi hid from the agent", async () => {
+    const h: any = harness([NOTE(), '{"holds": true}'], { duringCall: (call) => {
+      if (call !== 1) return;
+      h.say("assistant", [{ type: "text", text: "HIDDEN-TURN" }]);
+      h.entries.push({ type: "context_edit", id: "edit", targetId: h.entries.at(-1).id, replacement: null });
+      h.say("assistant", [{ type: "text", text: "SHOWN-TURN" }]);
+    } });
+    await h.emit("session_start");
+    await h.turns(REVIEW_EVERY);
+    const reread = JSON.stringify(h.requests[1]);
+    expect(reread).toContain("SHOWN-TURN");
+    expect(reread).not.toContain("HIDDEN-TURN");
   });
   test("later turns that leave it open: shown", async () => {
     const { notes } = await run([NOTE(), '{"holds": true}'], true);

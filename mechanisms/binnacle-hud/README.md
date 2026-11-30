@@ -162,6 +162,33 @@ replies on v4.3.4. Neither case was run on v4.3.0 to v4.3.3. Installing v4.3.5 d
 not undo anything already sent, and a note that one of those versions saved can still repeat that
 text in later requests.
 
+Pi can hide an earlier entry from the agent, or replace its content, with a `context_edit` entry.
+Extensions and Pi's own recovery do this. In code after v4.3.5, the observer reads the turns and
+your request as the latest edit on the branch leaves them. v4.3.0 to v4.3.5 ignore these edits, so
+the observer can read the original. An edit does not undo what was already sent. A review that has
+started, a note that has been written and a compaction summary can still repeat the old text.
+
+**An edit made as a turn ends can be too late.** Pi saves an edit that an extension returns from
+`turn_end` only after every `turn_end` handler has run. The HUD can start a review in its own
+handler, so that review can read the original, such as tool output that the agent's next request
+never has. A recheck from an earlier review can also read it before the edit is saved. Edits from
+`agent_before_settle` and from Pi's own recovery come later still. Only the case where a review
+starts was run, on Pi 1.6.1 and 1.7.0, with Pi's order copied by hand and not in live Pi. The rest
+comes from Pi 1.7.0's code and this HUD's. An edit alone does not start a new review.
+
+**Do not rely on `context_edit` to keep text from the observer.** The HUD has no tested way to do
+that. v4.3.0 to v4.3.5 ignore an edit even after Pi saves it. If the observer runs in a session that
+holds the original, including a resumed or copied one, it can send the original. This is also true
+when the observer was off while the text arrived. Later code follows a saved edit only while it is
+on the current branch. After `/tree` goes back to before the edit, or in a copy made from before
+it, the agent and the observer can both read the original. The cases with the observer off and
+with a resumed or copied session come from reading the code and have not been run.
+
+An extension that changes a request without a `context_edit` does not change what the observer reads.
+The fix was tested with Pi's real session code, a scripted observer and a faked extension surface,
+not in live Pi. The problem was run the same way on unreleased code that reads entries as v4.3.5
+does. No release was run, and the v4.3.0 to v4.3.4 result comes from reading the code.
+
 In `forward` mode a note goes to the agent unless the observer judged the agent already knows it:
 
 - **Agent busy:** the note is queued for the run's next model call. It says "steered into the run"
