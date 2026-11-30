@@ -36,7 +36,7 @@ const calls: Call[] = [];
 let session: any;
 let entries: () => any[];
 let dir = "";
-let start: (manager: any) => Promise<any>;
+let start: (manager: any, sessionStartEvent?: any) => Promise<any>;
 let told: string[] = [];
 let onQuestion: ((open: any, options: any) => unknown) | undefined;
 
@@ -123,7 +123,7 @@ beforeAll(async () => {
   await modelRuntime.setRuntimeApiKey(faux.provider.id ?? faux.getModel().provider, "faux");
 
   // Each session gets its own loader, so the HUD starts with none of another window's state.
-  start = async (sessionManager) => {
+  start = async (sessionManager, sessionStartEvent) => {
     const resourceLoader = new pi.DefaultResourceLoader({
       cwd: dir, agentDir: join(dir, "agent"), noExtensions: true, additionalExtensionPaths: [HUD_DIR],
       noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
@@ -134,7 +134,7 @@ beforeAll(async () => {
 
     const { session } = await pi.createAgentSession({
       cwd: dir, agentDir: join(dir, "agent"), model: faux.getModel(), modelRuntime, resourceLoader, tools: ["bash"],
-      sessionManager, settingsManager: pi.SettingsManager.inMemory({ compaction: { enabled: false, keepRecentTokens: 1 } } as any),
+      sessionManager, sessionStartEvent, settingsManager: pi.SettingsManager.inMemory({ compaction: { enabled: false, keepRecentTokens: 1 } } as any),
     });
     // A terminal is present as far as the HUD can tell. The panel never opens, so `custom` gets only
     // the Memory question, and Enter answers it once it is drawn. The inline dialog always says no.
@@ -414,7 +414,7 @@ test.skipIf(!found).each(["a torn record", "a failed save"])("a withdrawal saved
   expect(saved.at(-1).data.lines).toEqual([]);
 }, 30_000);
 
-test.skipIf(!found).each(["between records", "inside the withdrawal"])("lines withdrawn before the first message stay out after Pi's first save stops %s", async (where) => {
+test.skipIf(!found).each(["between records", "inside the withdrawal", "after a shell command"])("lines withdrawn before the first message stay out after Pi's first save stops %s", async (where) => {
   const { SessionManager } = await import(pathToFileURL(join(PI, "dist", "index.js")).href);
   const line = `FIRST ${where}`;
   const store = SessionManager.create(dir, join(dir, where));
@@ -430,6 +430,7 @@ test.skipIf(!found).each(["between records", "inside the withdrawal"])("lines wi
   let window = await start(store);
   await window.prompt(`/hud add ${line}`);
   await window.prompt("/hud send");
+  if (where === "after a shell command") window.recordBashResult("echo hi", { output: "hi", exitCode: 0, cancelled: false, truncated: false });
   told = [];
   await window.prompt("/hud withdraw");
   expect(existsSync(file)).toBe(false);
@@ -447,6 +448,7 @@ test.skipIf(!found).each(["between records", "inside the withdrawal"])("lines wi
   const text = readFileSync(file, "utf-8");
   expect(text.split(line).length - 1).toBe(2); // the draft and the Send
   expect(text).not.toContain('"role":"user"');
+  expect(text.includes('"role":"bashExecution"')).toBe(where === "after a shell command");
 
   // Pi cannot save in this window again, and refuses each message.
   told = [];
@@ -471,7 +473,7 @@ test.skipIf(!found).each(["between records", "inside the withdrawal"])("lines wi
   window = await start(SessionManager.open(file));
   expect((await ask(window, "Reopened again.")).copies).toEqual([each(0)]);
   expect([warned.length, told.length]).toEqual([1, 0]);
-  expect(warned[0]).toContain("Memory was withdrawn");
+  expect(warned[0]).toContain("Memory is withdrawn");
   await window.prompt("/hud send");
   expect((await ask(window, "Sent again.")).copies).toEqual([each(1)]);
   expect(saved()).toEqual([[line], [], [line]]);
@@ -532,6 +534,7 @@ test.skipIf(!found)("a Send before the first message is saved with it, and holds
   let window = await start(store);
   await window.prompt(`/hud add ${line}`);
   await window.prompt("/hud send");
+  await window.reload();
   for (const text of ["First message.", "After reopening."]) {
     const from = calls.length;
     told = [];
@@ -543,6 +546,49 @@ test.skipIf(!found)("a Send before the first message is saved with it, and holds
     window = await start(SessionManager.open(store.getSessionFile()));
     expect(told).toEqual([]);
   }
+  window.dispose();
+}, 30_000);
+
+test.skipIf(!found)("a copy made while the withdrawal cannot be saved keeps the lines out until a new Send", async () => {
+  const { SessionManager } = await import(pathToFileURL(join(PI, "dist", "index.js")).href);
+  const line = "COPY-k1 withdrawn line";
+  const store = SessionManager.create(dir, join(dir, "copied"));
+  const file = store.getSessionFile();
+  let window = await start(store);
+  await window.prompt(`/hud add ${line}`);
+  await window.prompt("/hud send");
+  window.dispose();
+  // What Pi's first save leaves when it stops after the Send.
+  writeFileSync(file, [store.getHeader(), ...store.getEntries()].map((e) => `${JSON.stringify(e)}\n`).join(""));
+
+  const again = SessionManager.open(file);
+  let refused = 0;
+  again.appendCustomEntry = () => { refused++; throw new Error("the disk is full"); };
+  window = await start(again);
+  expect(refused).toBe(1);
+  const leaf = again.getLeafId();
+  window.dispose();
+
+  // The steps in Pi's own fork(): open the file, branch at the current entry, start with "fork".
+  const copy = SessionManager.open(file);
+  const path = copy.createBranchedSession(leaf);
+  expect(existsSync(path)).toBe(false);
+  const ask = async (text: string) => {
+    const from = calls.length;
+    agentScript = [say("Ok.")];
+    await window.prompt(text);
+    return copies(agentCalls(from)[0]!, line);
+  };
+  told = [];
+  window = await start(copy, { type: "session_start", reason: "fork", previousSessionFile: file });
+  await window.reload();
+  expect(await ask("In the copy.")).toEqual(each(0));
+  expect(told).toEqual([expect.stringContaining("Memory is withdrawn")]);
+  window.dispose();
+  window = await start(SessionManager.open(path));
+  expect(await ask("The copy, reopened.")).toEqual(each(0));
+  await window.prompt("/hud send");
+  expect(await ask("Sent again.")).toEqual(each(1));
   window.dispose();
 }, 30_000);
 
@@ -577,13 +623,13 @@ test.skipIf(!found)("at any window size, Enter sends Memory only when every line
   const kit = await import(pathToFileURL(join(PI, "..", "pi-tui", "dist", "index.js")).href);
   const ids = Array.from({ length: 20 }, (_, i) => String(i).padStart(2, "0"));
   const marks = ids.flatMap((id) => [`LINE${id}x`, `END${id}`]);
-  session.sessionManager.appendCustomEntry("binnacle-hud", { k: "draft", lines: ids.map((id) => `LINE${id}x ${"word ".repeat(15)}END${id}`) });
-  await session.prompt("/log refresh");
+  const widths = [60, 94, 97, 100, 160];
+  let columns = 0;
   const overlays: unknown[] = [];
   const sent: { columns: number; rows: number; whole: boolean }[] = [];
   onQuestion = (open, options) => {
     overlays.push(options.overlay);
-    for (const columns of [60, 94, 97, 100, 160]) for (let rows = 20; rows <= 70; rows++) {
+    for (let rows = 20; rows <= 70; rows++) {
       const host = new kit.TuiAltScreen({ rows, columns, write() {}, hideCursor() {}, showCursor() {}, kittyProtocolActive: false });
       host.requestRender = host.requestImmediateRender = () => {};
       let yes = false;
@@ -595,11 +641,18 @@ test.skipIf(!found)("at any window size, Enter sends Memory only when every line
     return false;
   };
   try {
-    await session.prompt("/hud send");
+    // All 20 lines of a draft have one length. At the length that just fits, a question drawn one column
+    // narrower than it was measured gains 20 rows, more than the border and key hint can give up.
+    for (columns of widths) for (let length = columns - 7; length <= columns; length++) {
+      const lines = ids.map((id) => `LINE${id}${"x".repeat(length - 12)} END${id}`);
+      session.sessionManager.appendCustomEntry("binnacle-hud", { k: "draft", lines });
+      await session.prompt("/log refresh");
+      await session.prompt("/hud send");
+    }
   } finally {
     onQuestion = undefined;
   }
-  expect(overlays).toEqual([true]);
-  expect(new Set(sent.map((s) => s.columns)).size).toBe(5);
+  expect(overlays).toEqual(Array(widths.length * 8).fill(true));
+  expect(new Set(sent.map((s) => s.columns)).size).toBe(widths.length);
   expect(sent.filter((s) => !s.whole)).toEqual([]);
 }, 30_000);

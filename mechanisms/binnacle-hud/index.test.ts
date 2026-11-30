@@ -571,24 +571,24 @@ describe("withdrawal feedback", () => {
   const strip = (h: ReturnType<typeof harness>) => h.widgets.at(-1)!.join(" ");
   const delivered = (h: ReturnType<typeof harness>) => h.entries.filter((e) => e.data?.k === "delivered").length;
 
-  test("a withdrawal is pending until the next request, which goes out without the lines", async () => {
+  test("the next request after a withdrawal goes out without the lines", async () => {
     const { h, carrying } = await sent();
     expect(strip(h)).toContain("Memory added to a request");
     await h.run("hud", "withdraw");
     expect(h.notes.at(-1)).toBe("Withdrawn. Not saved to a file: none exists for this session. The next request Pi prepares leaves the lines out.");
-    expect(strip(h)).toContain("Memory withdrawal pending");
+    expect(strip(h)).toContain("Memory withdrawn");
     expect(delivered(h)).toBe(1);
     const out = await h.emit("context_with_system", carrying);
     expect(out?.messages.map((m: any) => m.sections)).toEqual([{}]);
     expect(delivered(h)).toBe(2);
-    expect(strip(h)).toContain("Memory not sent");
+    expect(strip(h)).toContain("Memory withdrawn");
     const patched = { messages: [...carrying.messages, { role: "system", sections: { [SECTION]: null } }] };
     const later = await h.emit("context_with_system", patched);
     expect(later?.messages.map((m: any) => m.sections)).toEqual([{}, {}]);
     expect(delivered(h)).toBe(2);
   });
 
-  test("a receipt that cannot be saved leaves the withdrawal pending, and the request still goes out without the lines", async () => {
+  test("a receipt that cannot be saved is tried again, and the request still goes out without the lines", async () => {
     const { h, carrying } = await sent();
     await h.run("hud", "withdraw");
     const save = h.entries.push;
@@ -596,10 +596,10 @@ describe("withdrawal feedback", () => {
     const out = await h.emit("context_with_system", carrying).catch(() => carrying); // after an error, Pi sends what it had
     h.entries.push = save;
     expect(out?.messages.map((m: any) => m.sections)).toEqual([{}]);
-    expect(strip(h)).toContain("Memory withdrawal pending");
+    expect(delivered(h)).toBe(1);
     await h.emit("context_with_system", carrying);
     expect(delivered(h)).toBe(2);
-    expect(strip(h)).toContain("Memory not sent");
+    expect(strip(h)).toContain("Memory withdrawn");
   });
 
   test("a withdrawal with no section in the request is recorded", async () => {
@@ -982,13 +982,13 @@ describe("one session open in two windows", () => {
       return [h.notes.at(-1), h.widgets.at(-1)!.join(" ")];
     };
     const status = (text: string) => expect.stringContaining(text);
-    expect(await said("withdraw")).toEqual(["Withdrawn. Not saved to a file: none exists for this session. The next request Pi prepares leaves the lines out.", status("Memory withdrawal pending")]);
+    expect(await said("withdraw")).toEqual(["Withdrawn. Not saved to a file: none exists for this session. The next request Pi prepares leaves the lines out.", status("Memory withdrawn")]);
     expect(await said("send")).toEqual(["Approved. Not saved to a file: none exists for this session. The next request Pi prepares can include these lines.", status("Memory approved")]);
 
     const push = h.entries.push;
     h.entries.push = (e: unknown) => (appendFileSync(file, line(e)), push.call(h.entries, e));
     writeFileSync(file, line(h.entries.at(-1)));
-    expect(await said("withdraw")).toEqual(["Withdrawn. Saved to the session file. The next request Pi prepares leaves the lines out.", status("Memory withdrawal pending")]);
+    expect(await said("withdraw")).toEqual(["Withdrawn. Saved to the session file. The next request Pi prepares leaves the lines out.", status("Memory withdrawn")]);
     expect(await said("send")).toEqual(["Approved. Saved to the session file. The next request Pi prepares can include these lines.", status("Memory approved")]);
 
     h.entries.push = push; // Pi returns, and nothing reaches the file
@@ -1021,18 +1021,35 @@ describe("one session open in two windows", () => {
     const full = () => { throw new Error("the disk is full"); };
     h.entries.push = full;
     await h.emit("session_start");
+    expect(h.widgets.at(-1)!.join(" ")).toContain("Memory left out");
     h.entries.push = save;
     h.say("user", "after reopening");
     h.entries.push = full;
     expect((await h.start()).sections[SECTION]).toBeUndefined();
     expect(await request(h)).toBeUndefined();
     expect(saved()).toEqual([["old line"]]);
+    expect(h.notes).toEqual([expect.stringContaining("could not be confirmed")]);
     rmSync(file); // a missing file must not look like a session that Pi has not saved yet
     expect(await request(h)).toBeUndefined();
     writeFileSync(file, line(approve(["old line"], 1)));
     h.entries.push = (e: unknown) => (appendFileSync(file, line(e)), save.call(h.entries, e));
     for (let n = 0; n < 2; n++) expect(await request(h)).toBeUndefined();
     expect(saved()).toEqual([["old line"], []]);
+    expect(h.notes.slice(1)).toEqual([expect.stringContaining("Memory is withdrawn")]);
+  });
+
+  test("a withdrawal saved on opening but first read later is explained then", async () => {
+    const { h, file } = await open("read-later.jsonl");
+    h.entries.length = 1;
+    writeFileSync(file, line(approve(["old line"], 1)));
+    const push = h.entries.push;
+    h.entries.push = (e: unknown) => (appendFileSync(file, line(e)), push.call(h.entries, e));
+    Object.assign(h.ctx.sessionManager, { getSessionFile: () => dir }); // reading a directory fails
+    await h.emit("session_start");
+    expect(h.notes).toEqual([expect.stringContaining("could not be confirmed")]);
+    Object.assign(h.ctx.sessionManager, { getSessionFile: () => file });
+    for (let n = 0; n < 2; n++) expect(await request(h)).toBeUndefined();
+    expect(h.notes.slice(1)).toEqual([expect.stringContaining("Memory is withdrawn")]);
   });
 
   test("a newer decision saved by another window ends the wait for that withdrawal", async () => {
@@ -1045,6 +1062,7 @@ describe("one session open in two windows", () => {
     h.entries.push = save;
     appendFileSync(file, line(approve(["newer line"], 4)));
     expect(await request(h)).toContain("newer line");
+    expect(h.notes.join()).not.toContain("Memory is withdrawn");
   });
 
   test("no receipt is saved while the file cannot be read, and one is saved once it can", async () => {
