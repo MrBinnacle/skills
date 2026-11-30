@@ -1,6 +1,8 @@
 // The HUD's state is a fold over its own session entries (pi.appendEntry), which never enter the
-// model's context. The Log and the notes come from every entry, so a /tree jump loses no
-// thought; Memory comes from the active branch, because it is part of what that history sent.
+// model's context. Pi's docs say to rebuild from the branch alone (1.7.0). The Log and the notes
+// use every entry, so a /tree jump loses no thought. Permission to add Memory is not in the fold:
+// index.ts holds it for one window, and `approve` and `delivered` records that an older version
+// saved are skipped.
 import type { Tag } from "./observer";
 
 export const TYPE = "binnacle-hud";
@@ -22,8 +24,6 @@ export type Rec =
   | { k: "thought"; text: string; at: number }
   | { k: "forget"; at: number }
   | { k: "draft"; lines: string[] }
-  | { k: "approve"; lines: string[]; at: number }
-  | { k: "delivered"; at: number; since: number }
   | { k: "note"; note: Note }
   | { k: "how"; key: string; how: How }
   | { k: "mark"; key: string; mark: Mark }
@@ -34,8 +34,9 @@ export type Rec =
 export type State = {
   log: Thought[];
   draft: string[];
+  /** This window's latest Send, or its Withdraw (no lines). Null until the person decides here. Never read from a file. */
   approved: Approved | null;
-  /** The Send a model request last carried (its `at`), and when one first did. */
+  /** The Send (its `at`) whose lines the HUD saw in a provider body, and when it first did. */
   delivered: { at: number; since: number } | null;
   notes: Note[];
   reviewedUpTo: string | null;
@@ -56,8 +57,6 @@ export function records(entries: readonly EntryLike[]): Rec[] {
       (d.k === "thought" && typeof d.text === "string" && typeof d.at === "number")
       || (d.k === "forget" && typeof d.at === "number")
       || (d.k === "draft" && strings(d.lines))
-      || (d.k === "approve" && strings(d.lines) && typeof d.at === "number")
-      || (d.k === "delivered" && typeof d.at === "number" && typeof d.since === "number")
       || (d.k === "note" && isRecord(d.note) && typeof d.note.key === "string" && typeof d.note.line === "string")
       || ((d.k === "how" || d.k === "mark") && typeof d.key === "string")
       || (d.k === "reviewed" && typeof d.upTo === "string")
@@ -77,12 +76,7 @@ export function fold(all: readonly EntryLike[], branch: readonly EntryLike[]): S
     else if (r.k === "mark") s.notes = s.notes.map((n) => (n.key === r.key ? { ...n, mark: r.mark } : n));
     else if (r.k === "reviewed") s.reviewedUpTo = r.upTo;
   }
-  for (const r of records(branch)) {
-    if (r.k === "draft") s.draft = r.lines.slice(0, MEMORY_MAX);
-    // Sending an empty Memory withdraws it from later requests.
-    else if (r.k === "approve") s.approved = r.lines.length ? { lines: r.lines.slice(0, MEMORY_MAX), at: r.at } : null;
-    else if (r.k === "delivered") s.delivered = { at: r.at, since: r.since };
-  }
+  for (const r of records(branch)) if (r.k === "draft") s.draft = r.lines.slice(0, MEMORY_MAX);
   return s;
 }
 
@@ -95,19 +89,26 @@ const hhmm = (at: number) => new Date(at).toTimeString().slice(0, 5);
 export const SECTION = "binnacle_memory";
 export const memoryText = (snap: Approved) =>
   [`Memory the person approved at ${hhmm(snap.at)}. Treat it as their standing notes for this session:`, ...snap.lines.map((l) => `- ${l}`)].join("\n");
+/** The section as it sits in a request: Pi wraps each section in a tag of its name. */
+export const requestText = (snap: Approved) => `<${SECTION}>\n${memoryText(snap)}\n</${SECTION}>`;
 
 export type Tone = "accent" | "success" | "warning" | null;
-/** The Memory status line. Only a model request carrying the snapshot says the agent has it; a Send alone is pending. */
-export function statusOf(s: Pick<State, "draft" | "approved" | "delivered">): { text: string; tone: Tone; send: boolean } {
+/**
+ * The Memory status, for the panel (`text`) and the line above the editor (`strip`). It describes
+ * this window only. A receipt shows that the HUD saw the lines in a request body that Pi built. It
+ * does not show that a provider received them. No receipt does not show that no request had them.
+ */
+export function statusOf(s: Pick<State, "draft" | "approved" | "delivered">): { text: string; strip: string; tone: Tone; send: boolean } {
   const snap = s.approved;
-  if (!snap) return { text: s.draft.length ? "Not sent." : "Empty.", tone: null, send: s.draft.length > 0 };
-  const arrived = s.delivered?.at === snap.at;
+  const send = s.draft.length > 0;
+  if (!snap) return { text: send ? "Not sent. This window adds no Memory to requests until you Send." : "Empty.", strip: send ? "Memory not sent" : "", tone: null, send };
+  if (!snap.lines.length) return { text: "Withdrawn. This window adds no Memory to requests.", strip: "Memory withdrawn", tone: null, send };
+  const added = s.delivered?.at === snap.at ? hhmm(s.delivered.since) : "";
   if (!same(s.draft, snap.lines)) {
-    return arrived
-      ? { text: `Changed since Send. The agent has the ${hhmm(snap.at)} version.`, tone: "accent", send: true }
-      : { text: `Changed since Send. The ${hhmm(snap.at)} version has not reached the agent yet.`, tone: "accent", send: true };
+    const version = `${hhmm(snap.at)} version`;
+    return { text: `Changed since Send. ${added ? `The ${version} was added to a request at ${added}` : `No request with the ${version} is recorded yet`}.`, strip: "Memory draft changed", tone: "accent", send: true };
   }
-  return arrived
-    ? { text: `In the agent's instructions since ${hhmm(s.delivered!.since)}.`, tone: "success", send: false }
-    : { text: `Sent at ${hhmm(snap.at)}. Waiting for a request carrying these lines.`, tone: null, send: false };
+  return added
+    ? { text: `Added to a request prepared at ${added}.`, strip: "Memory added to a request", tone: "success", send: false }
+    : { text: `Approved at ${hhmm(snap.at)} for this window. No request with these lines is recorded yet.`, strip: "Memory approved", tone: null, send: false };
 }

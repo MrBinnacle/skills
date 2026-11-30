@@ -3,10 +3,11 @@
 // captured, then checked against what the person agreed to send:
 //   - the Log and an unsent Memory draft never reach any request;
 //   - a sent Memory reaches the agent's requests, also after /compact, and never the observer's;
+//   - a Send lasts for one window, until its session starts again, and no file holds it;
 //   - the observer is shown the transcript, and nothing else of the person's;
 //   - a note reaches the agent only when it is new to the agent and the observer is set to forward.
 // Skipped when no Pi install is found (set PI_CODING_AGENT_PACKAGE to point at one).
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, mock, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -36,6 +37,9 @@ const calls: Call[] = [];
 let session: any;
 let entries: () => any[];
 let dir = "";
+let start: (manager: any, sessionStartEvent?: any) => Promise<any>;
+let told: string[] = [];
+let onQuestion: ((open: any, options: any) => unknown) | undefined;
 
 // What the observer says next, and the agent's script, consumed in order.
 let observerReplies: string[] = [];
@@ -55,13 +59,38 @@ async function until(ok: () => boolean, what: string) {
   if (!ok()) throw new Error(`timed out waiting for ${what}`);
 }
 // The Memory section a request leaves in force: system messages patch sections in order, and a
-// null removes one. A text search is not enough: after /compact the request still holds the old
-// system message carrying Memory, followed by a patch that removes it.
+// null removes one. It does not show an earlier copy, so payload() checks what a provider builds.
 const memoryIn = (c: Call) => {
   let v: string | null | undefined;
   for (const m of JSON.parse(c.text).messages ?? []) if (m.role === "system" && m.sections && SECTION in m.sections) v = m.sections[SECTION];
   return v ?? "";
 };
+const BUILDERS = [["anthropic", "anthropic-messages"], ["openai", "openai-responses"], ["openrouter", "openai-completions"]];
+async function payload(c: Call, [provider, name]: string[], midConvo: boolean) {
+  const api = await import(pathToFileURL(join(PI, "..", "pi-ai", "dist", "api", `${name}.js`)).href);
+  const catalog = JSON.parse(readFileSync(join(PI, "..", "pi-ai", "dist", "providers", "data", `${provider}.json`), "utf-8"));
+  const model: any = Object.values(catalog[name!]).find((m: any) => m.compat?.supportsMidConvoSystemMessages);
+  let body = "";
+  const stream = api.stream({ ...model, compat: { ...model.compat, supportsMidConvoSystemMessages: midConvo } }, JSON.parse(c.text), {
+    apiKey: "unused", maxRetries: 0, fetch: async () => { throw new Error("no network in this test"); },
+    onPayload: (p: unknown) => { body = JSON.stringify(p); throw new Error("stop before the network"); },
+  });
+  for await (const _ of stream);
+  const items = body && (JSON.parse(body).messages ?? JSON.parse(body).input);
+  expect(items.length).toBeGreaterThan(0);
+  expect(items.filter((m: any) => ["system", "developer"].includes(m.role) && !m.content?.length && !m.tools)).toEqual([]);
+  return body;
+}
+async function copies(c: Call, text: string) {
+  const found: Record<string, number[]> = {};
+  for (const b of BUILDERS) {
+    found[b[1]!] = [];
+    for (const midConvo of [true, false]) found[b[1]!]!.push((await payload(c, b, midConvo)).split(text).length - 1);
+  }
+  return found;
+}
+const each = (n: number) => Object.fromEntries(BUILDERS.map(([, name]) => [name, [n, n]]));
+const memoryCopies = (c: Call) => copies(c, "Memory the person approved at");
 const agentCalls = (from = 0) => calls.slice(from).filter((c) => !c.observer);
 const observerCalls = () => calls.filter((c) => c.observer);
 
@@ -69,6 +98,9 @@ beforeAll(async () => {
   if (!found) return;
   const pi = await import(pathToFileURL(join(PI, "dist", "index.js")).href);
   const ai = await import(pathToFileURL(join(PI, "..", "pi-ai", "dist", "index.js")).href);
+  // Pi's loader points the HUD at this module under Node. Bun resolves the name itself, so point it here.
+  mock.module(`${SCOPE}/pi-coding-agent`, () => pi);
+  pi.initTheme("dark");
   dir = mkdtempSync(join(tmpdir(), "binnacle-consent-"));
   process.env.PI_CODING_AGENT_DIR = join(dir, "agent"); // the observer setting file lands here, not in the real ~/.pi
 
@@ -90,32 +122,44 @@ beforeAll(async () => {
   modelRuntime.registerNativeProvider(faux.provider);
   await modelRuntime.setRuntimeApiKey(faux.provider.id ?? faux.getModel().provider, "faux");
 
-  const resourceLoader = new pi.DefaultResourceLoader({
-    cwd: dir, agentDir: join(dir, "agent"), noExtensions: true, additionalExtensionPaths: [HUD_DIR],
-    noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-  });
-  await resourceLoader.reload();
-  const { errors } = resourceLoader.getExtensions();
-  if (errors.length) throw new Error(`extension load failed: ${JSON.stringify(errors)}`);
+  // Each session gets its own loader, so the HUD starts with none of another window's state.
+  start = async (sessionManager, sessionStartEvent) => {
+    const resourceLoader = new pi.DefaultResourceLoader({
+      cwd: dir, agentDir: join(dir, "agent"), noExtensions: true, additionalExtensionPaths: [HUD_DIR],
+      noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+    });
+    await resourceLoader.reload();
+    const { errors } = resourceLoader.getExtensions();
+    if (errors.length) throw new Error(`extension load failed: ${JSON.stringify(errors)}`);
 
-  const sessionManager = pi.SessionManager.inMemory();
-  entries = () => sessionManager.getEntries();
-  ({ session } = await pi.createAgentSession({
-    cwd: dir, agentDir: join(dir, "agent"), model: faux.getModel(), modelRuntime, resourceLoader, tools: ["bash"],
-    sessionManager, settingsManager: pi.SettingsManager.inMemory({ compaction: { enabled: false, keepRecentTokens: 1 } } as any),
-  }));
-  // A terminal is present as far as the HUD can tell; the overlay never opens because no key is
-  // pressed. Pi spreads this object, so every member must be an own property, not a Proxy trap.
-  const plain = (s: string) => s;
-  const theme = { fg: (_c: string, s: string) => s, bg: (_c: string, s: string) => s, bold: plain, italic: plain, underline: plain, dim: plain, strikethrough: plain, inverse: plain };
-  const none = () => undefined;
-  const ui: any = {
-    theme, confirm: async () => true, custom: () => new Promise(() => {}), select: async () => undefined, input: async () => undefined, editor: async () => undefined,
-    notify: none, onTerminalInput: () => none, setStatus: none, setWorkingMessage: none, setWorkingVisible: none, setWorkingIndicator: none, setHiddenThinkingLabel: none,
-    setWidget: none, setFooter: none, setHeader: none, setTitle: none, setEditorText: none, getEditorText: () => "", pasteToEditor: none, setEditorComponent: none,
-    getAllThemes: () => [], getTheme: none, setTheme: () => ({ success: false }), getToolsExpanded: () => false, setToolsExpanded: none,
+    const { session } = await pi.createAgentSession({
+      cwd: dir, agentDir: join(dir, "agent"), model: faux.getModel(), modelRuntime, resourceLoader, tools: ["bash"],
+      sessionManager, sessionStartEvent, settingsManager: pi.SettingsManager.inMemory({ compaction: { enabled: false, keepRecentTokens: 1 } } as any),
+    });
+    // A terminal is present as far as the HUD can tell. The panel never opens, so `custom` gets only
+    // the Memory question, and Enter answers it once it is drawn. The inline dialog always says no.
+    // Pi spreads this object, so every member must be an own property, not a Proxy trap.
+    const plain = (s: string) => s;
+    const theme = { fg: (_c: string, s: string) => s, bg: (_c: string, s: string) => s, bold: plain, italic: plain, underline: plain, dim: plain, strikethrough: plain, inverse: plain };
+    const none = () => undefined;
+    const custom = async (open: any, options: any) => onQuestion ? onQuestion(open, options) : new Promise((done) => {
+      const question = open({ terminal: { rows: 60, columns: 100 } }, theme, undefined, done);
+      question.focused = true;
+      question.render(100);
+      question.handleInput("\r");
+    });
+    const ui: any = {
+      theme, confirm: async () => false, custom, select: async () => undefined, input: async () => undefined, editor: async () => undefined,
+      notify: (text: string) => void told.push(text), onTerminalInput: () => none, setStatus: none, setWorkingMessage: none, setWorkingVisible: none, setWorkingIndicator: none, setHiddenThinkingLabel: none,
+      setWidget: none, setFooter: none, setHeader: none, setTitle: none, setEditorText: none, getEditorText: () => "", pasteToEditor: none, setEditorComponent: none,
+      getAllThemes: () => [], getTheme: none, setTheme: () => ({ success: false }), getToolsExpanded: () => false, setToolsExpanded: none,
+    };
+    await session.bindExtensions({ uiContext: ui, mode: "tui" });
+    return session;
   };
-  await session.bindExtensions({ uiContext: ui, mode: "tui" });
+  const sessionManager = pi.SessionManager.create(dir, join(dir, "sessions"));
+  entries = () => sessionManager.getEntries();
+  session = await start(sessionManager);
 }, 60_000);
 
 afterAll(() => {
@@ -187,7 +231,7 @@ test.skipIf(!found)("consent holds across Pi's real agent loop", async () => {
   mark = calls.length;
   agentScript = [say("Ok.")];
   await session.prompt("Check the memory.");
-  expect(memoryIn(agentCalls(mark)[0]!)).toContain("MEMORY-4be0");
+  expect(memoryIn(agentCalls(mark)[0]!)).toMatch(/^<binnacle_memory>\n[^]*MEMORY-4be0[^]*\n<\/binnacle_memory>$/);
   agentScript = [];
   await session.compact();
   expect(entries().some((e) => e.type === "compaction")).toBe(true);
@@ -197,6 +241,36 @@ test.skipIf(!found)("consent holds across Pi's real agent loop", async () => {
   // That run left 3 unread turns, so the observer looks once more, now with Memory sent.
   await until(() => observerCalls().length === 5, "the look after /compact");
   expect(memoryIn(agentCalls(mark)[0]!)).toContain("MEMORY-4be0");
+
+  expect(await memoryCopies(agentCalls(mark)[0]!)).toEqual(each(1));
+
+  await session.prompt("/hud add MEMORY-5cf1 a second approved line");
+  await session.prompt("/hud send");
+  mark = calls.length;
+  agentScript = [say("Ok.")];
+  await session.prompt("After a changed Send.");
+  expect(memoryIn(agentCalls(mark)[0]!)).toContain("MEMORY-5cf1");
+  expect(await memoryCopies(agentCalls(mark)[0]!)).toEqual(each(1));
+
+  await session.prompt("/hud withdraw");
+  mark = calls.length;
+  agentScript = [say("Ok.")];
+  await session.prompt("After withdrawal.");
+  expect(agentCalls(mark).length).toBeGreaterThan(0);
+  for (const call of agentCalls(mark)) {
+    expect(memoryIn(call)).toBe("");
+    expect(await memoryCopies(call)).toEqual(each(0));
+    expect(await copies(call, "MEMORY-4be0")).toEqual(each(0));
+  }
+  await session.compact();
+  mark = calls.length;
+  agentScript = [say("Ok.")];
+  await session.prompt("After withdrawal and compaction.");
+  expect(agentCalls(mark).length).toBeGreaterThan(0);
+  for (const call of agentCalls(mark)) {
+    expect(memoryIn(call)).toBe("");
+    expect(await memoryCopies(call)).toEqual(each(0));
+  }
 
   // Across every request of the session: the Log never left, the observer never saw Memory.
   expect(calls.length).toBeGreaterThan(10);
@@ -228,4 +302,175 @@ test.skipIf(!found)("consent holds across Pi's real agent loop", async () => {
   expect(run7).toHaveLength(steps + 2);
   expect(run7.slice(0, -1).some((c) => c.text.includes("rewriting a table"))).toBe(false);
   expect(run7.at(-1)!.text).toContain("rewriting a table");
+
+  // 8. /tree moves the conversation, not the person's latest Memory decision.
+  const leaf = () => session.sessionManager.getLeafId();
+  const goTo = async (id: string) => expect((await session.navigateTree(id, { summarize: false })).cancelled).toBe(false);
+  const next = async (text: string) => {
+    const from = calls.length;
+    agentScript = [say("Ok.")];
+    await session.prompt(text);
+    return agentCalls(from)[0]!;
+  };
+  const beforeFirst = leaf();
+  await session.prompt("/hud add TREE-a1 first line");
+  await session.prompt("/hud send");
+  expect(memoryIn(await next("First Send."))).toContain("TREE-a1");
+  const withFirst = leaf();
+  await goTo(beforeFirst);
+  expect(memoryIn(await next("Back to before the first Send."))).toContain("TREE-a1");
+
+  await session.prompt("/hud add TREE-b2 second line");
+  await session.prompt("/hud send");
+  expect(memoryIn(await next("Second Send."))).toContain("TREE-b2");
+  const withSecond = leaf();
+  await goTo(withFirst);
+  const replaced = await next("Back to the replaced Send.");
+  expect(memoryIn(replaced)).toContain("TREE-b2");
+  expect(await memoryCopies(replaced)).toEqual(each(1));
+
+  await session.prompt("/hud withdraw");
+  expect(memoryIn(await next("Withdrawn."))).toBe("");
+  await goTo(withSecond);
+  const withdrawn = await next("Back to before the withdrawal.");
+  expect(memoryIn(withdrawn)).toBe("");
+  expect(await memoryCopies(withdrawn)).toEqual(each(0));
+
+  // 9. No record gives permission, and the lines are saved only as the person's draft.
+  const records = entries().filter((e) => e.type === "custom" && e.customType === "binnacle-hud");
+  expect(records.filter((e) => e.data?.k === "approve" || e.data?.k === "delivered")).toEqual([]);
+  expect(JSON.stringify(entries().filter((e) => !records.includes(e)))).not.toContain("MEMORY-4be0");
+}, 30_000);
+
+/** A new session file, and the first window on it. */
+async function opened(name: string) {
+  const { SessionManager } = await import(pathToFileURL(join(PI, "dist", "index.js")).href);
+  const store = SessionManager.create(dir, join(dir, name));
+  return { SessionManager, store, first: await start(store) };
+}
+/** One message in `window`. How often `line` is in each provider body of its request. */
+async function carried(window: any, line: string) {
+  const from = calls.length;
+  agentScript = [say("Ok.")];
+  await window.prompt("Carry on.");
+  return copies(agentCalls(from)[0]!, line);
+}
+
+test.skipIf(!found)("a Send lasts until the window's session starts again: a reload, a reopened file, a copy and a resume each need a new Send", async () => {
+  const line = "BOUND-a1 approved line";
+  const { SessionManager, store, first } = await opened("bound");
+  let window = first;
+  await window.prompt(`/hud add ${line}`);
+  await window.prompt("/hud send");
+  expect(await carried(window, line)).toEqual(each(1));
+  const file = store.getSessionFile();
+
+  // A Send and a Withdraw write nothing, so no failed or half-written save can change either.
+  const saved = readFileSync(file, "utf-8");
+  told = [];
+  await window.prompt("/hud withdraw");
+  await window.prompt("/hud send");
+  expect(told).toEqual([expect.stringContaining("Withdrawn. This window adds no Memory"), expect.stringContaining("Approved for this window.")]);
+  expect(readFileSync(file, "utf-8")).toBe(saved);
+  expect(await carried(window, line)).toEqual(each(1));
+
+  await window.reload();
+  expect(await carried(window, line)).toEqual(each(0));
+  await window.prompt("/hud send");
+  expect(await carried(window, line)).toEqual(each(1));
+  window.dispose();
+
+  const copy = SessionManager.open(file);
+  copy.createBranchedSession(copy.getLeafId());
+  for (const [manager, event] of [
+    [SessionManager.open(file), undefined],
+    [copy, { type: "session_start", reason: "fork", previousSessionFile: file }],
+    [SessionManager.open(file), { type: "session_start", reason: "resume", previousSessionFile: file }], // Pi's resume and import
+  ]) {
+    window = await start(manager, event);
+    expect(await carried(window, line)).toEqual(each(0));
+    expect(await carried(window, line)).toEqual(each(0));
+    await window.prompt("/hud send");
+    expect(await carried(window, line)).toEqual(each(1));
+    window.dispose();
+  }
+  expect(readFileSync(file, "utf-8").split("\n").filter((l) => l.includes(line) && !l.includes('"customType":"binnacle-hud"'))).toEqual([]);
+}, 30_000);
+
+test.skipIf(!found)("approval records that an older version saved give no permission", async () => {
+  const line = "LEGACY-b1 old line";
+  const { SessionManager, store, first } = await opened("legacy");
+  await first.prompt(`/hud add ${line}`);
+  expect(await carried(first, line)).toEqual(each(0));
+  store.appendCustomEntry("binnacle-hud", { k: "approve", lines: [line], at: Date.now() });
+  store.appendCustomEntry("binnacle-hud", { k: "delivered", at: 1, since: 2 });
+  first.dispose();
+  const file = store.getSessionFile();
+  expect(readFileSync(file, "utf-8")).toContain('"k":"approve"');
+
+  const window = await start(SessionManager.open(file));
+  expect(await carried(window, line)).toEqual(each(0));
+  expect(await carried(window, line)).toEqual(each(0));
+  await window.prompt("/hud send");
+  expect(await carried(window, line)).toEqual(each(1));
+  await window.prompt("/hud withdraw");
+  expect(await carried(window, line)).toEqual(each(0));
+  window.dispose();
+}, 30_000);
+
+test.skipIf(!found)("two windows on one session: a Send or a Withdraw in one changes nothing in the other", async () => {
+  const line = "TWO-c1 line";
+  const { SessionManager, store, first: a } = await opened("two");
+  expect(await carried(a, line)).toEqual(each(0)); // Pi writes the file with the first reply
+  const b = await start(SessionManager.open(store.getSessionFile()));
+  await a.prompt(`/hud add ${line}`);
+  await a.prompt("/hud send");
+  expect([await carried(a, line), await carried(b, line)]).toEqual([each(1), each(0)]);
+  await b.prompt(`/hud add ${line}`); // b read the file before a saved its draft
+  await b.prompt("/hud send");
+  expect(await carried(b, line)).toEqual(each(1));
+  await b.prompt("/hud withdraw");
+  expect([await carried(b, line), await carried(a, line)]).toEqual([each(0), each(1)]);
+  a.dispose();
+  b.dispose();
+}, 30_000);
+
+test.skipIf(!found)("at any window size, Enter sends Memory only when every line and both choices are on screen", async () => {
+  const kit = await import(pathToFileURL(join(PI, "..", "pi-tui", "dist", "index.js")).href);
+  const ids = Array.from({ length: 20 }, (_, i) => String(i).padStart(2, "0"));
+  const marks = ids.flatMap((id) => [`LINE${id}x`, `END${id}`]);
+  const widths = [60, 94, 97, 100, 160];
+  let columns = 0, length = 0;
+  const overlays: unknown[] = [];
+  const sent: { columns: number; length: number; rows: number; whole: boolean }[] = [];
+  onQuestion = (open, options) => {
+    overlays.push(options.overlay);
+    for (let rows = 20; rows <= 70; rows++) {
+      const host = new kit.TuiAltScreen({ rows, columns, write() {}, hideCursor() {}, showCursor() {}, kittyProtocolActive: false });
+      host.requestRender = host.requestImmediateRender = () => {};
+      let yes = false;
+      host.showOverlay(open(host, undefined, undefined, (v: boolean) => (yes = v)), options.overlayOptions);
+      const frame = host.compositeOverlays(Array(rows).fill(""), columns, rows).slice(-rows).map((l: string) => kit.stripTerminalSequences(l)).join("\n");
+      host.focusedComponent.handleInput("\r");
+      if (yes) sent.push({ columns, length, rows, whole: marks.every((m) => frame.includes(m)) && frame.includes("\u2192 Yes") && /^\s+No\s*$/m.test(frame) });
+    }
+    return false;
+  };
+  try {
+    // All 20 lines of a draft have one length. At the length that just fits, a question drawn one column
+    // narrower than it was measured gains 20 rows, more than the border and key hint can give up.
+    for (columns of widths) for (length = columns - 7; length <= columns; length++) {
+      const lines = ids.map((id) => `LINE${id}${"x".repeat(length - 12)} END${id}`);
+      session.sessionManager.appendCustomEntry("binnacle-hud", { k: "draft", lines });
+      await session.prompt("/log refresh");
+      await session.prompt("/hud send");
+    }
+  } finally {
+    onQuestion = undefined;
+  }
+  expect(overlays).toEqual(Array(widths.length * 8).fill(true));
+  expect(sent.filter((s) => !s.whole)).toEqual([]);
+  // At every width, the longest lines must wrap and the shortest must not, or the lengths miss the wrap point.
+  const fewest = (w: number, l: number) => Math.min(...sent.filter((s) => s.columns === w && s.length === l).map((s) => s.rows));
+  expect(widths.map((w) => fewest(w, w) - fewest(w, w - 7))).toEqual(widths.map(() => ids.length));
 }, 30_000);

@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { mock, afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +19,7 @@ function harness(replies: string[] = [], opts: { idle?: boolean; refuseSteer?: b
   const asked: string[][] = [];
   const on = new Map<string, Handler[]>();
   const commands = new Map<string, Handler>();
+  const completions = new Map<string, Handler>();
   const entries: any[] = [];
   const sent: Array<{ message: any; options: any }> = [];
   const requests: any[] = [];
@@ -28,7 +29,10 @@ function harness(replies: string[] = [], opts: { idle?: boolean; refuseSteer?: b
   let step = 0;
   const pi = {
     on: (ev: string, h: Handler) => on.set(ev, [...(on.get(ev) ?? []), h]),
-    registerCommand: (name: string, o: { handler: Handler }) => commands.set(name, o.handler),
+    registerCommand: (name: string, o: { handler: Handler; getArgumentCompletions?: Handler }) => {
+      commands.set(name, o.handler);
+      if (o.getArgumentCompletions) completions.set(name, o.getArgumentCompletions);
+    },
     registerShortcut: () => {},
     registerMessageRenderer: () => {},
     appendEntry: (customType: string, data: unknown) => entries.push({ type: "custom", customType, data, id: `c${++n}` }),
@@ -43,7 +47,7 @@ function harness(replies: string[] = [], opts: { idle?: boolean; refuseSteer?: b
     mode: "print",
     model: { id: "m", provider: "p" },
     isIdle: () => opts.idle ?? true,
-    sessionManager: { getEntries: () => entries, getBranch: () => entries },
+    sessionManager: { getEntries: () => entries, getBranch: () => entries, getSessionFile: (): string | undefined => undefined },
     ui: { notify: (m: string) => notes.push(m), setWidget: (_: string, lines?: string[]) => widgets.push(lines), theme: { fg: (_: string, t: string) => t, bold: (t: string) => t }, confirm: async () => true, select: async (_t: string, o: string[]) => { asked.push(o); const p = picks.shift(); return p === undefined ? undefined : o.find((x) => x.startsWith(p)); }, input: async () => picks.shift() },
     modelRegistry: {
       complete: async (_model: unknown, context: any) => {
@@ -71,7 +75,15 @@ function harness(replies: string[] = [], opts: { idle?: boolean; refuseSteer?: b
     const event = { messageType, systemPromptOptions: { sections: {} as Record<string, string> } };
     return emit("before_agent_start", event).then((result) => ({ result, sections: event.systemPromptOptions.sections }));
   };
-  return { emit, run, say, turns, start, entries, sent, requests, notes, widgets, ctx, asked };
+  let session = "this session";
+  Object.assign(ctx.sessionManager, { getSessionId: () => session });
+  const setSession = (id: string) => void (session = id);
+  /** The Memory section a request built now would carry in its leading system message. `saved` is what Pi already holds there. */
+  const memory = async (saved: Record<string, string | null> = {}) => {
+    const out = await emit("context_with_system", { messages: [{ role: "system", content: "", sections: saved }, { role: "user", content: "hi" }] });
+    return ((out?.messages[0].sections ?? saved) as Record<string, string | null>)[SECTION] ?? undefined;
+  };
+  return { emit, run, say, turns, start, entries, sent, requests, notes, widgets, ctx, asked, completions, memory, setSession };
 }
 
 const NOTE = (extra = {}) => JSON.stringify({ tag: "heads-up", note: "The agent skipped the migration test.", details: "**Skipped**\n- why", evidence: "working on the migration", agentKnows: false, ...extra });
@@ -86,13 +98,15 @@ describe("Log", () => {
 });
 
 describe("Memory", () => {
-  test("a draft does not reach the system prompt; a Send does", async () => {
+  test("a draft adds nothing to a request; a Send adds the lines, and they are saved nowhere but the draft", async () => {
     const h = harness();
     await h.emit("session_start");
     await h.run("hud", "add use bun for tests");
-    expect((await h.start()).sections[SECTION]).toBeUndefined();
+    expect(await h.memory()).toBeUndefined();
     await h.run("hud", "send");
-    expect((await h.start()).sections[SECTION]).toContain("- use bun for tests");
+    expect(await h.memory()).toContain("- use bun for tests");
+    expect((await h.start()).sections[SECTION]).toBeUndefined();
+    expect(JSON.stringify(h.entries.filter((e) => e.data?.k !== "draft"))).not.toContain("use bun for tests");
   });
   test("Send needs the confirmation", async () => {
     const h = harness();
@@ -100,35 +114,39 @@ describe("Memory", () => {
     await h.emit("session_start");
     await h.run("hud", "add x");
     await h.run("hud", "send");
-    expect((await h.start()).sections[SECTION]).toBeUndefined();
+    expect(await h.memory()).toBeUndefined();
   });
-  test("an empty Send removes the section", async () => {
+  test("before a run, the section an older version saved is taken out of the prompt, approved or not", async () => {
+    const h = harness();
+    await h.emit("session_start");
+    const stale = async () => {
+      const event = { messageType: "user", systemPromptOptions: { sections: { [SECTION]: "stale" } as Record<string, string> } };
+      await h.emit("before_agent_start", event);
+      return event.systemPromptOptions.sections[SECTION];
+    };
+    expect(await stale()).toBeUndefined();
+    await h.run("hud", "add x");
+    await h.run("hud", "send");
+    expect(await stale()).toBeUndefined();
+  });
+  test("the receipt comes from the provider body, and only when that body holds the approved lines", async () => {
     const h = harness();
     await h.emit("session_start");
     await h.run("hud", "add x");
+    await h.run("hud", "add y");
     await h.run("hud", "send");
-    h.entries.push({ type: "custom", customType: TYPE, data: { k: "draft", lines: [] } });
-    await h.emit("session_tree");
-    await h.run("hud", "send");
-    const event = { messageType: "user", systemPromptOptions: { sections: { [SECTION]: "stale" } as Record<string, string> } };
-    await h.emit("before_agent_start", event);
-    expect(event.systemPromptOptions.sections[SECTION]).toBeUndefined();
-  });
-  test("delivery is recorded only when a request carries the snapshot", async () => {
-    const h = harness();
-    await h.emit("session_start");
-    await h.run("hud", "add x");
-    await h.run("hud", "send");
-    await h.emit("context_with_system", { messages: [{ role: "system", sections: {} }] });
-    expect(h.entries.some((e) => e.data?.k === "delivered")).toBe(false);
-    const { sections } = await h.start();
-    await h.emit("context_with_system", { messages: [{ role: "system", sections }] });
-    expect(h.entries.filter((e) => e.data?.k === "delivered").length).toBe(1);
-    await h.emit("context_with_system", { messages: [{ role: "system", sections }] });
-    expect(h.entries.filter((e) => e.data?.k === "delivered").length).toBe(1);
+    const strip = () => h.widgets.at(-1)!.join(" ");
+    await h.emit("before_provider_request", { payload: { system: "another extension forced this prompt", messages: ["- x"] } });
+    expect(strip()).toContain("Memory approved");
+    const out = await h.emit("before_provider_request", { payload: { system: [{ type: "text", text: await h.memory() }] } });
+    expect(out).toBeUndefined();
+    expect(strip()).toContain("Memory added to a request");
+    const painted = h.widgets.length;
+    await h.emit("before_provider_request", { payload: { system: [{ type: "text", text: await h.memory() }] } });
+    expect(h.widgets).toHaveLength(painted); // the receipt keeps the first time, so a later request repaints nothing
+    expect(h.entries.some((e) => e.data?.k === "approve" || e.data?.k === "delivered")).toBe(false);
   });
 });
-
 describe("observer", () => {
   test("looks once every REVIEW_EVERY turns, and only at the turns it has not seen", async () => {
     const h = harness();
@@ -389,9 +407,10 @@ test("Send approves the preview even when another line arrives during confirmati
     return true;
   };
   await h.run("hud", "send");
-  expect(h.entries.at(-1).data.lines).toEqual(["reviewed"]);
   expect(h.widgets.at(-1)?.[0]).toContain("draft changed");
-  expect((await h.start()).sections[SECTION]).not.toContain("still drafting");
+  const sent = await h.memory();
+  expect(sent).toContain("- reviewed");
+  expect(sent).not.toContain("still drafting");
 });
 
 test("a branch change retires an open confirmation", async () => {
@@ -403,7 +422,7 @@ test("a branch change retires an open confirmation", async () => {
     return true;
   };
   await h.run("hud", "send");
-  expect(h.entries.some(e => e.data?.k === "approve")).toBe(false);
+  expect(await h.memory()).toBeUndefined();
 });
 
 test("removing one of two identical Memory lines preserves its sibling", async () => {
@@ -424,15 +443,45 @@ test("a delayed observer reply after off leaves no note or cursor", async () => 
   expect(h.entries.filter(e => ["reviewed", "note"].includes(e.data?.k))).toHaveLength(0);
 });
 
-test("an old longer snapshot cannot receipt a newly approved prefix", async () => {
+test("every saved copy of the section is removed, the approved lines go in the leading system message, and nothing else changes", async () => {
   const h = harness();
   await h.emit("session_start");
-  await h.run("hud", "add task");
+  const untouched = [{ role: "system", content: "base", sections: { other: "kept" } }, { role: "user", content: "hi" }];
+  expect(await h.emit("context_with_system", { messages: untouched })).toBeUndefined();
+  await h.run("hud", "add keep this");
   await h.run("hud", "send");
-  const { sections } = await h.start();
-  sections[SECTION] += " that was superseded";
-  await h.emit("context_with_system", { messages: [{ role: "system", sections }] });
-  expect(h.entries.some(e => e.data?.k === "delivered")).toBe(false);
+  const messages = [
+    { role: "system", content: "base", sections: { [SECTION]: "old A", other: "kept" }, toolsAdded: [{ name: "bash" }] },
+    { role: "user", content: "old A is quoted here" },
+    { role: "system", content: "", sections: { [SECTION]: "old B" }, toolsRemoved: [{ name: "read" }] },
+    { role: "system", content: "", sections: { [SECTION]: "old C", later: null } },
+  ];
+  const before = structuredClone(messages);
+  const out = await h.emit("context_with_system", { messages });
+  expect(messages).toEqual(before);
+  const added = out?.messages[0].sections[SECTION];
+  expect(added).toStartWith(`<${SECTION}>\nMemory the person approved at `);
+  expect(added).toEndWith(`\n- keep this\n</${SECTION}>`);
+  expect(out?.messages).toEqual([
+    { role: "system", content: "base", sections: { other: "kept", [SECTION]: added }, toolsAdded: [{ name: "bash" }] },
+    messages[1],
+    { role: "system", content: "", sections: {}, toolsRemoved: [{ name: "read" }] },
+    { role: "system", content: "", sections: { later: null } },
+  ]);
+  await h.run("hud", "withdraw");
+  const after = await h.emit("context_with_system", { messages });
+  expect(after?.messages.map((m: any) => m.sections)).toEqual([{ other: "kept" }, undefined, {}, { later: null }]);
+});
+
+test("a request with no leading system message that has sections gets no lines", async () => {
+  const h = harness();
+  await h.emit("session_start");
+  await h.run("hud", "add keep this");
+  await h.run("hud", "send");
+  for (const messages of [[{ role: "user", content: "hi" }], [{ role: "user", content: "hi", sections: {} }], [{ role: "system", content: "a forced prompt" }, { role: "user", content: "hi" }]])
+    expect(await h.emit("context_with_system", { messages })).toBeUndefined();
+  const late = await h.emit("context_with_system", { messages: [{ role: "user", content: "hi" }, { role: "system", content: "", sections: { [SECTION]: "old" } }] });
+  expect(late?.messages[1].sections).toEqual({});
 });
 
 test("a failed observer settings write keeps the effective mode and reports it", async () => {
@@ -466,6 +515,21 @@ test("a heads-up delivered while its menu is open cannot start a second turn", a
   expect(h.sent).toHaveLength(0);
 });
 
+test("a note reaches the agent when Send is chosen, and Send is not the choice Enter makes first", async () => {
+  const h = harness([NOTE()]);
+  await h.emit("session_start");
+  await h.turns(REVIEW_EVERY);
+  let first = "";
+  h.ctx.ui.select = async (_title, options) => {
+    if (options.some(o => o.startsWith("1."))) return options[0];
+    first = options[0]!;
+    return "Send to the agent now";
+  };
+  await h.run("hud", "");
+  expect(h.sent).toHaveLength(1);
+  expect(first).not.toBe("Send to the agent now");
+});
+
 test("a rejected busy steer preserves the note for the next user message", async () => {
   const h = harness([NOTE()], { idle: false, refuseSteer: true });
   await h.emit("session_start");
@@ -487,4 +551,402 @@ test("switching branch during the recheck discards its note and review cursor", 
   await h.turns(REVIEW_EVERY);
   expect(h.requests).toHaveLength(2);
   expect(h.entries.filter(e => ["reviewed", "note", "stale"].includes(e.data?.k))).toHaveLength(0);
+});
+
+test("an older thought can become edited Memory and be withdrawn with its draft retained", async () => {
+  const h = harness([], { picks: ["Review Log", "2.", "Send Memory", "Withdraw approved Memory"] });
+  await h.emit("session_start");
+  await h.run("log", "private thought");
+  await h.run("log", "newer thought");
+  let initial = "";
+  Object.assign(h.ctx.ui, { editor: async (_title: string, text: string) => {
+    initial = text;
+    return "approved wording";
+  } });
+  await h.run("hud", "");
+  expect(initial).toBe("private thought");
+  expect(await h.memory()).toBeUndefined();
+  await h.run("hud", "");
+  expect(await h.memory()).toContain("approved wording");
+  expect(await h.memory()).not.toContain("private thought");
+  await h.run("hud", "");
+  expect(await h.memory()).toBeUndefined();
+  expect(h.entries.filter(e => e.data.k === "draft").at(-1).data.lines).toEqual(["approved wording"]);
+});
+
+describe("withdrawal feedback", () => {
+  const OLD_COPY = { [SECTION]: "a copy an older version saved" };
+  /** One line approved, and seen in a provider body. */
+  const sent = async (picks: string[] = []) => {
+    const h = harness([], { picks });
+    await h.emit("session_start");
+    await h.run("hud", "add keep this");
+    await h.run("hud", "send");
+    await h.emit("before_provider_request", { payload: { system: await h.memory() } });
+    return { h };
+  };
+  const strip = (h: ReturnType<typeof harness>) => h.widgets.at(-1)!.join(" ");
+
+  test("the next request after a withdrawal goes out without the lines", async () => {
+    const { h } = await sent();
+    expect(strip(h)).toContain("Memory added to a request");
+    await h.run("hud", "withdraw");
+    expect(h.notes.at(-1)).toBe("Withdrawn. This window adds no Memory to requests. Your draft stays.");
+    expect(strip(h)).toContain("Memory withdrawn");
+    expect(await h.memory()).toBeUndefined();
+    expect(await h.memory(OLD_COPY)).toBeUndefined();
+  });
+
+  test("a Send or a Withdraw saves nothing, so one holds when Pi cannot write", async () => {
+    const { h } = await sent();
+    const before = h.entries.length;
+    const save = h.entries.push;
+    h.entries.push = () => { throw new Error("the disk is full"); };
+    await h.run("hud", "withdraw");
+    expect(await h.memory()).toBeUndefined();
+    await h.run("hud", "send");
+    expect(await h.memory()).toContain("- keep this");
+    await h.run("hud", "withdraw");
+    h.entries.push = save;
+    expect(await h.memory(OLD_COPY)).toBeUndefined();
+    expect(h.entries).toHaveLength(before);
+  });
+
+  test("every way into a session ends the permission and keeps the draft", async () => {
+    for (const reason of ["startup", "reload", "new", "resume", "fork"]) {
+      const { h } = await sent();
+      await h.emit("session_start", { reason });
+      expect(await h.memory()).toBeUndefined();
+      expect(strip(h)).toContain("Memory not sent");
+      await h.run("hud", "send");
+      expect(await h.memory()).toContain("- keep this");
+    }
+  });
+
+  test("a session that shuts down ends the permission", async () => {
+    const { h } = await sent();
+    await h.emit("session_shutdown");
+    expect(await h.memory()).toBeUndefined();
+  });
+
+  test("a session that changes with no session_start still ends the permission", async () => {
+    const { h } = await sent();
+    h.setSession("another session");
+    expect(await h.memory()).toBeUndefined();
+    await h.emit("session_tree");
+    expect(strip(h)).not.toContain("Memory added");
+  });
+
+  test("a request body seen while another session is current gives no receipt", async () => {
+    const h = harness();
+    await h.emit("session_start");
+    await h.run("hud", "add keep this");
+    await h.run("hud", "send");
+    const system = await h.memory();
+    h.setSession("another session");
+    await h.emit("before_provider_request", { payload: { system } });
+    h.setSession("this session");
+    await h.emit("session_tree");
+    expect(strip(h)).toContain("Memory approved");
+    await h.emit("before_provider_request", { payload: { system } });
+    expect(strip(h)).toContain("Memory added to a request");
+  });
+
+  test("an error while the lines are added still removes every saved copy from the request", async () => {
+    const { h } = await sent();
+    Object.assign(h.ctx.sessionManager, { getSessionId: () => { throw new Error("the session is gone"); } });
+    expect(await h.memory(OLD_COPY)).toBeUndefined();
+  });
+
+  test("/tree keeps this window's Send, and then its Withdraw", async () => {
+    const { h } = await sent();
+    await h.emit("session_tree");
+    expect(await h.memory()).toContain("- keep this");
+    await h.run("hud", "withdraw");
+    await h.emit("session_tree");
+    expect(await h.memory(OLD_COPY)).toBeUndefined();
+  });
+
+  test("records and sections an older version saved give no permission", async () => {
+    const h = harness([], { picks: [] });
+    h.entries.push(
+      { type: "custom", customType: TYPE, data: { k: "draft", lines: ["old line"] } },
+      { type: "custom", customType: TYPE, data: { k: "approve", lines: ["old line"], at: 1 } },
+      { type: "custom", customType: TYPE, data: { k: "delivered", at: 1, since: 2 } },
+    );
+    await h.emit("session_start");
+    expect(await h.memory({ [SECTION]: "- old line" })).toBeUndefined();
+    expect(strip(h)).toContain("Memory not sent");
+    await h.run("hud", "");
+    expect(h.asked.at(-1)).not.toContain("Withdraw approved Memory");
+    await h.run("hud", "send");
+    const sent = await h.memory({ [SECTION]: "- old line" });
+    expect(sent).toContain("- old line");
+    expect(sent).not.toBe("- old line");
+  });
+
+  test("a damaged message whose sections are not an object does not stop the removal of saved copies", async () => {
+    const h = harness();
+    await h.emit("session_start");
+    const messages = [{ role: "system", content: "base", sections: { other: "kept" } }, { role: "system", content: "", sections: "damaged" }, { role: "system", content: "", sections: { [SECTION]: "old line" } }];
+    const out = await h.emit("context_with_system", { messages });
+    expect(JSON.stringify(out.messages)).not.toContain("old line");
+    expect(out.messages[1]).toBe(messages[1]);
+  });
+
+  test("an empty slot in the message list does not stop the removal, and approved lines are not merged into damaged sections", async () => {
+    const h = harness();
+    await h.emit("session_start");
+    const out = await h.emit("context_with_system", { messages: [null, { role: "system", content: "", sections: { [SECTION]: "old line" } }] });
+    expect(JSON.stringify(out.messages)).not.toContain("old line");
+    await h.run("hud", "add keep this");
+    await h.run("hud", "send");
+    const damaged = [{ role: "system", content: "base", sections: "abc" }, { role: "system", content: "", sections: { [SECTION]: "old line" } }];
+    const next = await h.emit("context_with_system", { messages: damaged });
+    expect(next.messages[0]).toBe(damaged[0]);
+    expect(JSON.stringify(next.messages)).not.toContain("old line");
+  });
+
+  test("with no UI, nothing approves Memory", async () => {
+    const h = harness([], { hasUI: false });
+    await h.emit("session_start");
+    await h.run("hud", "add x");
+    await h.run("hud", "send");
+    expect(await h.memory()).toBeUndefined();
+  });
+
+  test("a Send replaces the lines of the Send before it", async () => {
+    const { h } = await sent();
+    h.entries.push({ type: "custom", customType: TYPE, data: { k: "draft", lines: ["new line"] } });
+    await h.emit("session_tree");
+    expect(await h.memory()).toContain("- keep this");
+    await h.run("hud", "send");
+    const text = await h.memory(OLD_COPY);
+    expect(text).toContain("- new line");
+    expect(text).not.toContain("keep this");
+    expect(strip(h)).toContain("Memory approved");
+  });
+
+  test("Send is offered only with lines to send, and withdraw only with lines to withdraw", async () => {
+    const { h } = await sent();
+    h.entries.push({ type: "custom", customType: TYPE, data: { k: "draft", lines: [] } });
+    await h.emit("session_tree");
+    await h.run("hud", "");
+    expect(h.asked.at(-1)).not.toContain("Send Memory to the agent");
+    expect(h.asked.at(-1)).toContain("Withdraw approved Memory");
+    await h.run("hud", "withdraw");
+    await h.run("hud", "");
+    expect(h.asked.at(-1)).not.toContain("Withdraw approved Memory");
+    const before = h.entries.length;
+    await h.run("hud", "withdraw");
+    expect(h.notes.at(-1)).toBe("No Memory is approved in this window.");
+    await h.run("hud", "send");
+    expect(h.notes.at(-1)).toBe("Memory is empty.");
+    expect(h.entries).toHaveLength(before);
+  });
+
+  test("a full Memory is refused before the editor opens", async () => {
+    const h = harness([], { picks: ["Review Log"] });
+    await h.emit("session_start");
+    await h.run("log", "a thought");
+    for (let i = 0; i < 20; i++) await h.run("hud", `add line ${i}`);
+    let opened = 0;
+    Object.assign(h.ctx.ui, { editor: async () => { opened++; return "lost work"; } });
+    await h.run("hud", "");
+    expect(opened).toBe(0);
+    expect(h.asked).toHaveLength(1);
+    expect(h.notes.at(-1)).toBe("Memory keeps at most 20 lines.");
+  });
+
+  test("the withdrawal question names the action, shows the approved lines and says the draft stays", async () => {
+    const { h } = await sent();
+    const asked: string[][] = [];
+    Object.assign(h.ctx.ui, { confirm: async (...a: string[]) => { asked.push(a); return false; } });
+    await h.run("hud", "withdraw");
+    expect(asked).toEqual([["Withdraw Memory", "Stop adding approved Memory to this window's requests? Your draft stays.\n\nkeep this"]]);
+  });
+
+  test("/hud completes withdraw", () => {
+    expect(harness().completions.get("hud")!("w")).toEqual([{ value: "withdraw", label: "withdraw" }]);
+    // A fully typed word offers nothing, so one Enter runs the command.
+    for (const typed of ["send", "withdraw", "observer off"]) expect(harness().completions.get("hud")!(typed)).toEqual([]);
+  });
+});
+
+describe("Review Log", () => {
+  const drafts = (h: ReturnType<typeof harness>) => h.entries.filter((e) => e.data?.k === "draft");
+  const reviewing = async (editor: (h: ReturnType<typeof harness>) => Promise<string | undefined>) => {
+    const h = harness([], { picks: ["Review Log", "1."] });
+    await h.emit("session_start");
+    await h.run("log", "a thought");
+    Object.assign(h.ctx.ui, { editor: () => editor(h) });
+    return h;
+  };
+
+  test("the menu offers it only when the Log holds a thought", async () => {
+    const h = harness();
+    await h.emit("session_start");
+    await h.run("hud", "");
+    expect(h.asked.at(-1)).not.toContain("Review Log and draft Memory");
+    await h.run("log", "a thought");
+    await h.run("hud", "");
+    expect(h.asked.at(-1)).toContain("Review Log and draft Memory");
+  });
+
+  test("a branch change while choosing opens no editor", async () => {
+    let opened = 0;
+    const h = await reviewing(async () => { opened++; return "late"; });
+    const select = h.ctx.ui.select;
+    h.ctx.ui.select = async (title: string, options: string[]) => {
+      const pick = await select(title, options);
+      if (title.startsWith("Choose a thought")) await h.emit("session_tree");
+      return pick;
+    };
+    await h.run("hud", "");
+    expect(h.asked).toHaveLength(2);
+    expect(opened).toBe(0);
+  });
+
+  test("a branch change while editing saves nothing", async () => {
+    const h = await reviewing(async (h) => { await h.emit("session_tree"); return "late"; });
+    await h.run("hud", "");
+    expect(h.asked).toHaveLength(2);
+    expect(drafts(h)).toEqual([]);
+  });
+
+  test("an edit left empty or cancelled saves nothing", async () => {
+    for (const text of ["  ", undefined]) {
+      let opened = 0;
+      const h = await reviewing(async () => { opened++; return text; });
+      await h.run("hud", "");
+      expect(opened).toBe(1);
+      expect(drafts(h)).toEqual([]);
+    }
+  });
+
+  test("a Memory that fills during the edit stays at its limit and says so", async () => {
+    const h = await reviewing(async (h) => {
+      for (let i = 0; i < 20; i++) await h.run("hud", `add line ${i}`);
+      return "one too many";
+    });
+    await h.run("hud", "");
+    expect(drafts(h).at(-1).data.lines).toHaveLength(20);
+    expect(h.notes.at(-1)).toBe("Memory filled while you were editing. Nothing added.");
+  });
+});
+
+const PI = "@earendil-works/pi-coding-agent";
+
+test("when Pi's dialog does not load, a Send is refused and a Withdraw asks the short question", async () => {
+  mock.module(PI, () => ({ ExtensionSelectorComponent: undefined })); // named, so a later mock can replace it
+  const h = harness();
+  const asked: string[] = [];
+  Object.assign(h.ctx, { mode: "tui" });
+  Object.assign(h.ctx.ui, { confirm: async (_: string, q: string) => (asked.push(q), true) });
+  await h.run("hud", "add a line");
+  await h.run("hud", "send");
+  expect(h.notes.at(-1)).toBe("Not sent. Pi's dialog did not load.");
+  expect(asked).toEqual([]);
+  expect(await h.memory()).toBeUndefined();
+
+  Object.assign(h.ctx, { mode: "print" });
+  await h.run("hud", "send");
+  expect(await h.memory()).toContain("- a line");
+  asked.length = 0;
+  Object.assign(h.ctx, { mode: "tui" });
+  await h.run("hud", "withdraw");
+  expect(asked).toEqual(["Stop adding approved Memory (1 line) to this window's requests? Your draft stays."]);
+  expect(await h.memory()).toBeUndefined();
+});
+
+/** Pi's dialog, faked: the title's lines, then one row for each choice. Enter takes the first choice. */
+class Dialog {
+  constructor(private title: string, private options: string[], private pick: (o: string) => void, private cancel: () => void) {}
+  render = () => [...this.title.split("\n"), ...this.options];
+  handleInput = (key: string) => (key === "\r" ? this.pick(this.options[0]!) : this.cancel());
+  invalidate() {}
+}
+/** Opens the HUD's question in a window of `rows`, keeps what it draws, and presses `key`. */
+const answer = (open: any, rows: number, drawn: string[], key = "\r") => new Promise((done) => {
+  const question = open({ terminal: { rows, columns: 80 } }, undefined, undefined, done);
+  question.focused = true;
+  drawn.push(question.render(80).join("\n"));
+  question.handleInput(key);
+});
+const tui = () => ({ wrapTextWithAnsi: (t: string, w: number) => t.split("\n").flatMap((l) => l.match(new RegExp(`.{1,${w}}`, "g")) ?? [""]) });
+
+test("the panel stays hidden while a HUD dialog is open, and is shown after it", async () => {
+  mock.module("@earendil-works/pi-tui", tui);
+  mock.module(PI, () => ({ ExtensionSelectorComponent: Dialog }));
+  const h = harness();
+  let overlay: any;
+  let question: (open: any) => Promise<unknown> = async (open) => (during.push(["question", overlay.visible()]), answer(open, 40, []));
+  const during: Array<[string, boolean]> = [];
+  const seen = <T>(dialog: string, answer?: T) => async () => (during.push([dialog, overlay.visible()]), answer);
+  Object.assign(h.ctx, { mode: "tui" });
+  Object.assign(h.ctx.ui, {
+    // Only the panel leaves the keys with the prompt.
+    custom: (open: any, o: any) => typeof o.overlayOptions === "function" ? ((overlay = o.overlayOptions()), new Promise(() => {})) : question(open),
+    select: seen("select"), confirm: seen("confirm", true), input: seen("input"),
+  });
+  await h.run("hud", "add a line to read before approving");
+  await h.run("hud", "");
+  await h.run("hud", "send");
+  await h.run("hud", "withdraw");
+  await h.run("log", "");
+  expect(during).toEqual([["select", false], ["question", false], ["question", false], ["input", false]]);
+  expect(overlay.visible()).toBe(true);
+
+  // A dialog left open when the branch changes does not keep the panel hidden.
+  question = () => new Promise(() => {});
+  void h.run("hud", "send");
+  await Bun.sleep(0);
+  expect(overlay.visible()).toBe(false);
+  await h.emit("session_tree");
+  expect(overlay.visible()).toBe(true);
+});
+
+test("a window too short to show every line cannot approve Memory, and never blocks a withdrawal", async () => {
+  mock.module(PI, () => ({ ExtensionSelectorComponent: Dialog }));
+  const h = harness();
+  const drawn: string[] = [];
+  let rows = 0;
+  let key = "\r";
+  Object.assign(h.ctx, { mode: "tui" });
+  // The inline dialog would say yes, so only the overlay can keep these counts right.
+  Object.assign(h.ctx.ui, { custom: (open: any) => answer(open, rows, drawn, key), confirm: async () => true });
+  const approved = async () => ((await h.memory()) ?? "").split("\n").filter((l) => l.startsWith("- ")).length;
+  for (let i = 0; i < 20; i++) await h.run("hud", `add line ${i}`);
+
+  rows = 24; // one short of the title, the question, a blank, 20 lines and two choices
+  await h.run("hud", "send");
+  expect(drawn.at(-1)).toBe("Send Memory\nNot sent. This window is too short to show every line. Make it taller, or close this and shorten the draft.\nClose");
+  expect(await approved()).toBe(0);
+
+  rows = 25;
+  key = "\x1b";
+  await h.run("hud", "send");
+  expect(drawn.at(-1)).toContain("- line 0\n");
+  expect(drawn.at(-1)).toEndWith("- line 19\nYes\nNo");
+  expect(await approved()).toBe(0);
+  key = "\r";
+  await h.run("hud", "send");
+  expect(await approved()).toBe(20);
+
+  rows = 24;
+  await h.run("hud", "withdraw");
+  expect(drawn.at(-1)).toBe("Withdraw Memory\nStop adding approved Memory (20 lines) to this window's requests? Your draft stays.\nYes\nNo");
+  expect(await approved()).toBe(0);
+});
+
+test("a Withdraw with nothing approved in this window asks no question", async () => {
+  mock.module(PI, () => ({ ExtensionSelectorComponent: Dialog }));
+  const h = harness();
+  const drawn: string[] = [];
+  Object.assign(h.ctx, { mode: "tui" });
+  Object.assign(h.ctx.ui, { custom: (open: any) => answer(open, 5, drawn) });
+  await h.emit("session_start");
+  await h.run("hud", "withdraw");
+  expect(drawn).toEqual([]);
+  expect(h.notes.at(-1)).toBe("No Memory is approved in this window.");
 });

@@ -16,11 +16,12 @@ const pane = (placement: 'dock' | 'inline' = 'dock') => ({
 type Store = Record<string, any>
 type Start = { refuse?: string; openFails?: boolean; deny?: string[]; unreadable?: string; answer?: string; version?: string; base?: string }
 const start = async ($: any, on: any, store: Store, how: Start = {}) => {
-  const seen = { registered: [] as string[], toasts: [] as string[], opened: 0, versionReads: 0 }
+  const seen = { registered: [] as string[], immediate: [] as string[], toasts: [] as string[], opened: 0, versionReads: 0 }
   const versions: Record<string, number> = {}
-  on('command.register', (_: unknown, e: { name: string }) => {
+  on('command.register', (_: unknown, e: { name: string; immediate?: true }) => {
     if (e.name === how.refuse) return { deny: 'a built-in holds the name' }
     seen.registered.push(e.name)
+    if (e.immediate) seen.immediate.push(e.name)
     return { value: { command: e.name } }
   })
   on('ui.open', () => {
@@ -65,6 +66,11 @@ test('a refused /log still opens the pane, migrates old state, registers /hud an
   expect(store.memory[0].id).toBeDefined()
   expect(seen.registered).toEqual(['hud'])
   expect(seen.toasts).toEqual(['binnacle-hud could not register /log: Claude Code refused the name.'])
+})
+
+test('both commands run while Claude is replying', async ($, on) => {
+  const seen = await start($, on, {})
+  expect(seen.immediate).toEqual(['hud', 'log'])
 })
 
 test('a refused /hud does not stop /log from registering', async ($, on) => {
@@ -208,21 +214,21 @@ test('Memory below the cap still offers both add keys', async ($, on) => {
   expect(idle).not.toContain('keeps at most')
 })
 
-test('a docked Log thought and Memory line stop at three lines; the strip truncates to one', { options: { narrow: 'strip' } }, async ($, on) => {
+test('a docked Log thought, Memory line and approved line stop at three lines; the strip truncates to one', { options: { narrow: 'strip' } }, async ($, on) => {
   const at = '2026-11-17T09:00:00.000Z'
-  const store: Store = { log: [{ text: 'logword '.repeat(400), at, from: 'terminal' }], memory: [{ id: 'm', text: 'memword '.repeat(400) }], typed: '', view: { ring: 0, expand: 2, failed: '' } }
+  const store: Store = { log: [{ text: 'logword '.repeat(400), at, from: 'terminal' }], memory: [{ id: 'm', text: 'memword '.repeat(400) }], approved: { lines: ['okword '.repeat(400)], at: NOW }, typed: '', view: { ring: 0, expand: 2, failed: '' } }
   await start($, on, store, { version: '2.1.326' })
-  const rows = { 1: /memword memword/, 2: /logword logword/ }
+  const rows = [[1, /memword memword/], [1, /okword okword/], [2, /logword logword/]] as const
   const dock = await $.ui.mount(pane())
-  for (const text of Object.values(rows)) {
+  for (const [, text] of rows) {
     const row = await dock.find({ type: 'Text', text })
     expect(row).toBeDefined()
     expect(row?.props.maxLines).toBe(3)
   }
   await dock.unmount()
   // The strip shows one section at a time: expand 1 is Memory, 2 is the Log.
-  for (const [expand, text] of Object.entries(rows)) {
-    store.view = { ring: 0, expand: Number(expand), failed: '' }
+  for (const [expand, text] of rows) {
+    store.view = { ring: 0, expand, failed: '' }
     const strip = await $.ui.mount({ ...pane('inline'), props: { ...pane('inline').props, bodyColumns: 90 } })
     const row = await strip.find({ type: 'Text', text })
     expect(row).toBeDefined()
@@ -324,4 +330,12 @@ test('p refused by a Memory that filled meanwhile adds nothing', async ($, on) =
   await s.clock.settle()
   await ui.unmount()
   expect(s.cell('memory').value).toHaveLength(20)
+})
+
+test('an edit copy that cannot be saved says so', async ($, on) => {
+  const store: Store = { log: thoughts(1), view: { ring: 2, expand: 2, failed: '' } }
+  const seen = await start($, on, store, { deny: ['typed'] })
+  const ui = await $.ui.mount(pane())
+  await ui.press({ key: 'edit-log-0' })
+  expect(seen.toasts).toEqual(['Could not copy the thought to the field. It is still in the Log.'])
 })

@@ -16,6 +16,7 @@ import type { Approved, Delivered, Entry, Note, Notes, Row, Saved, Thought, View
 // Send gave Claude; and `delivered`, which Send the memory section last carried.
 // Draft and snapshot are two atoms so no edit can rewrite what was approved,
 // and only the section hook writes `delivered`, so a Send cannot claim it arrived.
+// `fromStart` is true once the HUD has seen this session before its first prompt.
 // `notes` holds the side-note agent's notes for the session: the mod takes its row off the band above the prompt,
 // lists the note here and hands it to Claude, so no note waits on a key press.
 const PANE = 'binnacle-hud'
@@ -28,9 +29,12 @@ const kept = atom({ plugin: 'binnacle-hud', key: 'log' } as const, [] as Thought
 const failed = atom({ plugin: 'binnacle-hud', key: 'failed' } as const, [] as Saved[])
 // Counts edits for both capture actions: equality cannot identify a retyped draft.
 let edits = 0
+// True from a /clear until the new session's first prompt, when fromStart takes over.
+let cleared = false
 const draft = atom({ plugin: 'binnacle-hud', key: 'memory' } as const, [] as Saved[])
 const approved = atom({ plugin: 'binnacle-hud', key: 'approved' } as const, null as Approved | null)
 const delivered = atom({ plugin: 'binnacle-hud', key: 'delivered' } as const, null as Delivered | null)
+const fromStart = atom({ plugin: 'binnacle-hud', key: 'fromStart' } as const, false)
 // `free` is true until a note takes a turn of its own, and again once the person sends a message, so a note's turn
 // cannot set off another's.
 const notes = atom({ plugin: 'binnacle-hud', key: 'notes' } as const, { list: [] as Note[], free: true } as Notes)
@@ -127,6 +131,8 @@ export const whyNoDock = (isFullscreen: boolean | undefined, columns: number | u
   : undefined
 
 const hhmm = (at: number | string) => new Date(at).toTimeString().slice(0, 5)
+const refusedText = (withdraw: boolean | undefined, why: string) => `${withdraw ? 'Not withdrawn' : 'Not sent'}. ${why}`
+const counted = (n: number) => n === 1 ? '1 line' : `${n} lines`
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((l, i) => l === b[i])
 
 const entry = (text: string): Entry => ({ id: crypto.randomUUID(), text })
@@ -144,12 +150,26 @@ type Status = { text: string; tone: keyof typeof TONE | null; send: boolean }
 export const statusOf = (lines: readonly string[], snap: Approved | null, seen: Delivered | null): Status => {
   if (!snap) return { text: 'Not sent.', tone: null, send: true }
   const arrived = seen?.at === snap.at
+  if (!snap.lines.length) return {
+    text: arrived ? "Withdrawn from Claude's instructions." : "Withdrawal saved. Waiting for the next instructions.",
+    tone: null, send: true,
+  }
   if (!same(lines, snap.lines)) return arrived
     ? { text: `Changed since Send. Claude has the ${hhmm(snap.at)} version.`, tone: 'claude', send: true }
     : { text: `Changed since Send. The ${hhmm(snap.at)} version is not yet in Claude's instructions.`, tone: 'claude', send: true }
   return arrived
     ? { text: `In Claude's instructions since ${hhmm(seen.since)}.`, tone: 'remember', send: false }
     : { text: `Sent at ${hhmm(snap.at)}. Not yet in Claude's instructions.`, tone: null, send: false }
+}
+
+// A resumed session keeps the prompt it recorded and starts with empty mod state, in a new process or by /resume
+// in this one. So without the session's start on record, the status claims nothing about what Claude has.
+const UNSEEN = "Can't confirm Memory. This session was resumed, or began before the HUD loaded. Earlier Memory may still be in Claude's instructions. To be sure, start a new session."
+const unseen = (snap: Approved | null) => `${!snap ? '' : snap.lines.length ? `Send saved at ${hhmm(snap.at)}. ` : 'Withdrawal saved. '}${UNSEEN}`
+const isNew = async ($: EngineInterface) => cleared || await $.session.turns().catch(() => undefined) === 0
+async function noteStart($: EngineInterface): Promise<void> {
+  if (await isNew($)) await update($, fromStart, () => true).catch(() => undefined) // overwrite: only true is ever written
+  cleared = false
 }
 
 // Appends in one update, so two quick keeps cannot overwrite each other.
@@ -203,24 +223,29 @@ const without = (ids: readonly string[]) => (saved: readonly Saved[]) => saved.f
 // The lines are frozen when Send is pressed: the question and the snapshot
 // carry that one value, whatever the draft becomes meanwhile. The prompt
 // section reads the snapshot, so writing it is the Send.
-async function send($: EngineInterface): Promise<void> {
+async function send($: EngineInterface, withdraw = false): Promise<void> {
   const lines = entries(await read($, draft)).map(l => l.text)
-  if (!lines.length) return
-  const question = `Memory for Claude:\n${lines.map(l => `- ${l}`).join('\n')}\n\nGive Claude these ${lines.length} lines now?`
-  const answer = await $.ui.ask(question, [SEND, NOT_NOW]).catch(() => NOT_NOW)
-  if (answer !== SEND) return
-  const at = await $.clock.now()
-  const refusal = await update($, approved, previous => ({ lines, at: Math.max(at, (previous?.at ?? 0) + 1) })) // overwrite: the newest Send replaces what Claude reads
+  const prior = withdraw ? await read($, approved) : null
+  if (withdraw && !prior?.lines.length) return
+  if (!withdraw && !lines.length) return
+  const action = withdraw ? 'Withdraw' : SEND
+  const question = withdraw ? `Withdraw these instructions from future prompts? Your draft stays.\n\n${prior?.lines.join('\n')}` : `Memory for Claude:\n${lines.map(l => `- ${l}`).join('\n')}\n\nGive Claude ${lines.length === 1 ? 'this' : 'these'} ${counted(lines.length)} now?`
+  const answer = await $.ui.ask(question, [action, NOT_NOW]).catch(() => NOT_NOW)
+  if (answer !== action) return
+  const refusal = await $.clock.now()
+    .then(at => update($, approved, previous => ({ lines: withdraw ? [] : lines, at: Math.max(at, (previous?.at ?? 0) + 1) }))) // overwrite: the newest Send replaces what Claude reads
     .then(() => '', (err: unknown) => err instanceof Error ? err.message : String(err))
   // The engine caches a section answer for the thread; dropping it makes the next turn ask again.
   if (!refusal) $.ui.invalidate('prompt.section')
-  await update($, view, v => ({ ...v, failed: refusal, refusedLines: lines }))
+  await update($, view, v => ({ ...v, failed: refusal, refusedLines: withdraw ? prior?.lines : lines, refusedWithdraw: withdraw }))
+    .catch(() => { if (refusal) $.ui.toast(refusedText(withdraw, refusal)) })
 }
 
+// immediate: a queued /hud would leave the next thing typed in the prompt, where Enter sends it to Claude.
 const COMMANDS = [
-  { name: 'hud', description: 'Open the Binnacle HUD. /hud narrow hide|strip sets what it does without room to dock' },
-  { name: 'log', description: 'Keep a thought in the Binnacle Log, from any surface, the phone included' },
-]
+  { name: 'hud', immediate: true, description: 'Open the Binnacle HUD. /hud narrow hide|strip sets what it does without room to dock' },
+  { name: 'log', immediate: true, description: 'Keep a thought in the Binnacle Log, from any surface, the phone included' },
+] as const
 
 export const register: Register = (on, options) => {
   const noDock = narrowOf(options.narrow)
@@ -243,9 +268,15 @@ export const register: Register = (on, options) => {
     for (const command of COMMANDS) {
       await $.command.register(command).catch(() => $.ui.toast(`binnacle-hud could not register /${command.name}: Claude Code refused the name.`))
     }
+    await noteStart($)
     rowLines = await $.session.version().then(v => takesMaxLines(v.base ?? v.version) ? ROW_LINES : undefined, () => undefined)
     // The pane may have drawn before the version was known.
     if (rowLines) $.ui.invalidate('ui.render')
+    return next(e)
+  })
+
+  on('session.end', ($, e, next) => {
+    cleared = e.reason === 'clear'
     return next(e)
   })
 
@@ -285,6 +316,7 @@ export const register: Register = (on, options) => {
   // model turn, so it carries nothing. The notes are marked sent, and the turn freed, only once the message entered:
   // a message a hook beneath drops leaves them waiting. A message that changes nothing writes nothing.
   on('prompt.submit', async ($, e, next) => {
+    await noteStart($) // no session.start fires after /clear
     const from = e.origin?.kind
     if ((from !== 'composer' && from !== 'bridge') || e.text.startsWith('/')) return next(e)
     const now = await read($, notes)
@@ -309,6 +341,7 @@ export const register: Register = (on, options) => {
     const since = await $.clock.now()
     // A failed write must not fail the hook: a failed hook passes through and drops the lines.
     await update($, delivered, now => now && now.at >= snap.at ? now : { at: snap.at, since }).catch(() => undefined)
+    if (!snap.lines.length) return { ...out, breakPromptCache: true }
     return { text: [out.text, memoryText(snap)].filter(Boolean).join('\n\n'), breakPromptCache: true }
   })
 
@@ -362,14 +395,16 @@ export const register: Register = (on, options) => {
     const lines = rows.map(r => r.text)
     const last = rows.at(-1)?.id
     const snap = await read($, approved)
-    const said = statusOf(lines, snap, await read($, delivered))
+    const seen = await read($, fromStart) || await isNew($)
+    const drawn = statusOf(lines, snap, await read($, delivered))
+    const said: Status = seen ? drawn : { ...drawn, text: unseen(snap), tone: 'warning' }
     const room = lines.length < MEMORY_MAX
     const offered = (await read($, notes)).list
     const status = said.text
-    // A refusal is news only beside the lines it refused, and while they differ from the last Send.
-    const besideRefused = !!st.refusedLines && same(lines, st.refusedLines)
-    const sentThem = !said.send
-    const refused = besideRefused && !sentThem ? st.failed : ''
+    // A refusal is news only beside the lines it was about: the draft for a Send until a Send carries it, the approved lines for a withdrawal.
+    const besideRefused = !!st.refusedLines && same(st.refusedWithdraw ? snap?.lines ?? [] : lines, st.refusedLines)
+    const sentThem = !said.send && !st.refusedWithdraw
+    const refused = besideRefused && !sentThem && st.failed ? refusedText(st.refusedWithdraw, st.failed) : ''
 
     const focused = e.props.isFocused
     const inline = e.props.placement === 'inline'
@@ -402,9 +437,18 @@ export const register: Register = (on, options) => {
     // The status is its own wrapped line, so its words survive a narrow pane.
     const memory = (
       <Box flexDirection="column">
-        {header('Memory', lines.length ? `${lines.length} lines` : 'empty')}
-        {!(refused && !snap) && <Text wrap="wrap" color={said.tone ? TONE[said.tone] : undefined} dimColor={!said.tone}>{status}</Text>}
-        {refused && <Text wrap="wrap" color={TONE.warning}>{`Not sent. ${refused}`}</Text>}
+        {header('Memory', lines.length ? counted(lines.length) : 'empty')}
+        {!(refused && !snap && seen) && <Text wrap="wrap" color={said.tone ? TONE[said.tone] : undefined} dimColor={!said.tone}>{status}</Text>}
+        {refused && <Text wrap="wrap" color={TONE.warning}>{refused}</Text>}
+        {!!snap?.lines.length && !same(lines, snap.lines) && (
+          <Box flexDirection="column">
+            {quiet('Approved snapshot:')}
+            {snap.lines.map((line, i) => (
+              <Text key={`approved-${i}`} dimColor wrap={inline ? 'truncate-end' : 'wrap'} maxLines={inline ? undefined : rowLines}>{line}</Text>
+            ))}
+            {quiet('Working draft:')}
+          </Box>
+        )}
         {rows.map((r, i) => (
           <Text key={`mem-${r.id}`} wrap={inline ? 'truncate-end' : 'wrap'} maxLines={inline ? undefined : rowLines}><Text dimColor>{i + 1} </Text>{r.text}</Text>
         ))}
@@ -431,9 +475,15 @@ export const register: Register = (on, options) => {
     )
 
     // --- log ---------------------------------------------------------------
+    const loadThought = async (text: string) => {
+      const at = edits
+      await update($, typed, value => value === '' && edits === at ? text : value)
+        .catch(() => $.ui.toast('Could not copy the thought to the field. It is still in the Log.'))
+    }
     const thought = (t: Thought, i: number) => (
       <Box key={`log-${i}`} flexDirection="row" justifyContent="space-between">
         <Text wrap={inline ? 'truncate-end' : 'wrap'} maxLines={inline ? undefined : rowLines}><Text dimColor>{narrow ? '' : hhmm(t.at)}{t.from === 'phone' ? ' phone' : ''}  </Text>{t.text}</Text>
+        {focused && st.expand === 2 && !now && <Button key={`edit-log-${i}`} plain onPress={() => loadThought(t.text)}>edit copy</Button>}
       </Box>
     )
     const shown = w - 12 // the field's width less its frame, label and Enter hint
@@ -468,18 +518,21 @@ export const register: Register = (on, options) => {
     const newest = thoughts.at(-1)?.text
     const toggle = (n: number, k: string, label: string): Act => ({ k, label,
       run: () => void update($, view, v => ({ ...v, expand: v.expand === n ? 0 : n })) })
-    const press = () => {
+    const unadded = () => $.ui.toast('Memory save failed. No line was added.')
+    const press = (withdraw = false) => {
       if (sending) return
       sending = true
-      return send($).finally(() => { sending = false })
+      return send($, withdraw).finally(() => { sending = false })
     }
     const acts: Act[] = [
       ...(unsaved.some(f => f.id) ? [{ k: 'd', label: 'dismiss failed', run: () => void update($, failed, without(unsaved.flatMap(f => f.id ?? []))).catch(() => undefined) }] : []),
-      ...(inline ? [toggle(1, 'm', 'memory'), toggle(2, 'l', 'log')] : []),
+      ...(inline ? [toggle(1, 'm', 'memory')] : []),
+      ...(inline || thoughts.length ? [toggle(2, 'l', 'review log')] : []),
       ...(offered.length ? [toggle(4, 'h', 'heads-ups')] : []),
-      ...(writing && room ? [{ k: 'a', label: 'to memory', run: () => addLine($, now) }] : []),
-      ...(!writing && room && newest && lines.at(-1) !== newest ? [{ k: 'p', label: 'last thought to memory', run: () => void promote($, newest) }] : []),
-      ...(showsMemory && lines.length && said.send ? [{ k: 's', label: 'send', run: press, primary: true }] : []),
+      ...(writing && room ? [{ k: 'a', label: 'to memory', run: () => addLine($, now).catch(unadded) }] : []),
+      ...(!writing && room && newest && lines.at(-1) !== newest ? [{ k: 'p', label: 'last thought to memory', run: () => void promote($, newest).catch(unadded) }] : []),
+      ...(showsMemory && lines.length && said.send ? [{ k: 's', label: 'send', run: () => press(), primary: true }] : []),
+      ...(showsMemory && snap?.lines.length ? [{ k: 'w', label: 'withdraw approved memory', run: () => press(true) }] : []),
       // shortcut: lines past the ninth have only 0, which removes the last one; add paging if Memory grows that long.
       ...(showsMemory && !writing ? rows.slice(0, 9).flatMap(({ id }, i) => id ? [{ k: String(i + 1), label: 'remove', run: () => void update($, draft, without([id])).catch(() => undefined) }] : []) : []),
       ...(showsMemory && !writing && rows.length > 9 && last ? [{ k: '0', label: 'remove last', run: () => void update($, draft, without([last])).catch(() => undefined) }] : []),
@@ -505,7 +558,7 @@ export const register: Register = (on, options) => {
 
     // --- inline: summary, actions, the field -------------------------------
     if (inline) {
-      const parts = [`memory ${refused ? `Not sent. ${refused}` : status}`, `log ${thoughts.length}`, ...(offered.length ? [`heads-ups ${offered.length}`] : [])]
+      const parts = [`memory ${refused || status}`, `log ${thoughts.length}`, ...(offered.length ? [`heads-ups ${offered.length}`] : [])]
       const section = st.expand === 1 ? memory : st.expand === 2 ? log : opened ? headsUps : null
       const hasField = !section || st.expand === 2
       return (

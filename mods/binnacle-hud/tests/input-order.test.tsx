@@ -60,3 +60,31 @@ test('an older input write retried after later edits preserves the newest text',
   expect(writes.some(w => w.key === 'typed' && !w.isSet)).toBe(true)
   expect(store.typed).toBe('abc')
 })
+
+const reviewing = () => ({ typed: '', log: [{ text: 'kept', at: '2026-11-09T14:00:00.000Z', from: 'terminal' }], view: { ring: 2, expand: 2, failed: '' } })
+
+test('edit copy never replaces text that reached the field first', async ($, on) => {
+  const store: any = reviewing()
+  const { clock } = await start($, on, store)
+  const ui = await $.ui.mount(pane())
+  store.typed = 'newer text'
+  await ui.press({ key: 'edit-log-0' })
+  await clock.settle()
+  expect(store.typed).toBe('newer text')
+})
+
+test('edit copy does not refill a field typed in and cleared while it was saving', async ($, on) => {
+  const store: any = reviewing()
+  const gate = deferred(), entered = deferred()
+  const { clock, writes } = await start($, on, store, { gate: gate.promise, entered: entered.resolve })
+  const ui = await $.ui.mount(pane())
+  const copy = ui.press({ key: 'edit-log-0' })
+  await entered.promise
+  await ui.input({ key: 'thought', text: 'x', kind: 'change' })
+  await ui.input({ key: 'thought', text: '', kind: 'change' })
+  gate.resolve()
+  await copy
+  await clock.settle()
+  expect(writes.some(w => w.key === 'typed' && !w.isSet)).toBe(true)
+  expect(store.typed).toBe('')
+})

@@ -22,6 +22,7 @@ const start = async ($: any, on: any, store: Store, ask: Ask = () => 'Send', ask
   const versions: Record<string, number> = {}
   on('command.register', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.turns', () => ({ value: 0 }))
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   on('state.get', (_: unknown, e: { key: string }) => ({ value: { value: store[e.key], version: versions[e.key] ?? 0 } }))
   on('state.set', (_: unknown, e: { key: string; value: unknown }) => {
@@ -199,3 +200,145 @@ test('two approvals in the same clock tick cannot share a delivery receipt', asy
   expect(store.approved.at).toBeGreaterThan(store.delivered.at)
   expect(await shown(await redraw($, ui))).toContain("Not yet in Claude's instructions")
 })
+
+test('withdraw clears only HUD instructions and keeps the working draft', async ($, on) => {
+  const store: Store = { approved: { at: NOW - 1, lines: ['approved wording'] }, memory: ['later draft'] }
+  const asked: string[] = []
+  await start($, on, store, () => 'Withdraw', asked)
+  const ui = await $.ui.mount(pane())
+  await ui.press({ key: 'k-w' })
+  expect(asked[0]).toContain('approved wording')
+  expect(store.approved.lines).toEqual([])
+  expect(store.memory.map((r: any) => r.text)).toEqual(['later draft'])
+})
+
+test('editing an older Log thought leaves the original and approves only the edited wording', async ($, on) => {
+  const store: Store = {}
+  await start($, on, store)
+  let ui = await $.ui.mount(pane())
+  for (const text of ['original thought', 'newer thought']) {
+    await ui.input({ key: 'thought', text })
+    ui = await redraw($, ui)
+  }
+  await ui.press({ key: 'k-l' })
+  ui = await redraw($, ui)
+  await ui.press({ key: 'edit-log-0' })
+  expect(store.typed).toBe('original thought')
+  ui = await redraw($, ui)
+  await ui.input({ key: 'thought', text: 'edited instruction', kind: 'change' })
+  ui = await redraw($, ui)
+  await ui.press({ key: 'k-a' })
+  expect(store.approved ?? null).toBeNull()
+  ui = await redraw($, ui)
+  await ui.press({ key: 'k-s' })
+  expect(store.approved.lines).toEqual(['edited instruction'])
+  expect(store.log.map((row: any) => row.text)).toEqual(['original thought', 'newer thought'])
+})
+
+for (const memory of [['approved wording'], ['later draft']]) {
+  test(`a refused withdrawal stays on screen as not withdrawn, with the draft ${memory[0]}`, async ($, on) => {
+    const toasts: string[] = []
+    on('ui.toast', (_: unknown, e: { text: string }) => { toasts.push(e.text); return { value: undefined } })
+    const store: Store = { approved: { at: NOW, lines: ['approved wording'] }, delivered: { at: NOW, since: NOW }, memory }
+    await start($, on, store, () => 'Withdraw', [], 'policy says no')
+    let ui = await $.ui.mount(pane())
+    await ui.press({ key: 'k-w' })
+    expect(store.approved.lines).toEqual(['approved wording'])
+    ui = await redraw($, ui)
+    const text = await shown(ui)
+    expect(text).toContain('Not withdrawn. binnacle-hud: $.state.set: policy says no')
+    expect(text).not.toContain('Not sent.')
+    expect(text).toContain(memory[0] === 'approved wording' ? "In Claude's instructions since" : 'Changed since Send. Claude has')
+    expect(toasts).toEqual([])
+    store.approved = { at: NOW + 1, lines: ['a newer Send'] }
+    expect(await shown(await redraw($, ui))).not.toContain('Not withdrawn.')
+  })
+}
+
+test('the strip says a refused withdrawal was not withdrawn', { options: { narrow: 'strip' } }, async ($, on) => {
+  const store: Store = { approved: { at: NOW, lines: ['a'] }, memory: ['a'], view: { ring: 2, expand: 0, failed: 'policy says no', refusedLines: ['a'], refusedWithdraw: true } }
+  await start($, on, store)
+  expect(await shown(await $.ui.mount(pane('inline')))).toContain('memory Not withdrawn. policy says no')
+})
+
+test('a Send refused after a refused withdrawal says not sent', async ($, on) => {
+  const store: Store = { approved: { at: NOW, lines: ['a'] }, memory: ['b'], view: { ring: 2, expand: 0, failed: 'old', refusedLines: ['a'], refusedWithdraw: true } }
+  await start($, on, store, () => 'Send', [], 'policy says no')
+  const ui = await $.ui.mount(pane())
+  await ui.press({ key: 'k-s' })
+  const text = await shown(await redraw($, ui))
+  expect(text).toContain('Not sent. binnacle-hud: $.state.set: policy says no')
+  expect(text).not.toContain('Not withdrawn.')
+})
+
+test('a withdrawal reads as waiting, then as withdrawn, and the draft can be sent again', async ($, on) => {
+  const store: Store = { approved: { at: NOW, lines: [] }, memory: ['later draft'] }
+  on('prompt.section', (_: unknown, e: { text: string | null }) => ({ text: e.text }))
+  await start($, on, store)
+  let ui = await $.ui.mount(pane())
+  expect(await shown(ui)).toContain('Withdrawal saved. Waiting for the next instructions.')
+  expect(await shown(ui)).not.toContain('Approved snapshot:')
+  expect(await ui.find({ key: 'k-s' })).toBeDefined()
+  await $.prompt.section({ name: 'memory', text: 'the engine text' })
+  ui = await redraw($, ui)
+  expect(await shown(ui)).toContain("Withdrawn from Claude's instructions.")
+})
+
+test('the approved snapshot is drawn only beside a draft that differs from it', async ($, on) => {
+  const store: Store = { approved: { at: NOW, lines: ['approved wording'] }, memory: ['later draft'] }
+  await start($, on, store)
+  const ui = await $.ui.mount(pane())
+  expect(await shown(ui)).toMatch(/Approved snapshot:.*approved wording.*Working draft:.*later draft/)
+  store.memory = ['approved wording']
+  expect(await shown(await redraw($, ui))).not.toContain('Approved snapshot:')
+})
+
+test('withdraw works with an empty draft, and its question says the draft stays', async ($, on) => {
+  const store: Store = { approved: { at: NOW - 1, lines: ['approved wording'] }, memory: [] }
+  const asked: string[] = []
+  await start($, on, store, () => 'Withdraw', asked)
+  const ui = await $.ui.mount(pane())
+  await ui.press({ key: 'k-w' })
+  expect(asked).toEqual(['Withdraw these instructions from future prompts? Your draft stays.\n\napproved wording'])
+  expect(store.approved.lines).toEqual([])
+})
+
+test('a withdraw pressed after Memory was already withdrawn asks nothing', async ($, on) => {
+  const store: Store = { approved: { at: NOW - 1, lines: ['approved wording'] }, memory: [] }
+  const asked: string[] = []
+  await start($, on, store, () => 'Withdraw', asked)
+  const ui = await $.ui.mount(pane())
+  store.approved = { at: NOW, lines: [] }
+  await ui.press({ key: 'k-w' })
+  expect(asked).toEqual([])
+  expect(store.approved).toEqual({ at: NOW, lines: [] })
+})
+
+test('a withdrawal that was saved leaves no refusal beside the same lines sent again', async ($, on) => {
+  const store: Store = { approved: { at: NOW, lines: ['a'] }, memory: ['a'], view: { ring: 2, expand: 0, failed: '', refusedLines: ['a'], refusedWithdraw: true } }
+  await start($, on, store)
+  expect(await shown(await $.ui.mount(pane()))).not.toContain('Not withdrawn.')
+})
+
+test('the strip offers withdraw only while Memory is open', { options: { narrow: 'strip' } }, async ($, on) => {
+  const store: Store = { approved: { at: NOW, lines: ['a'] }, memory: ['a'], view: { ring: 2, expand: 0, failed: '' } }
+  await start($, on, store)
+  const ui = await $.ui.mount(pane('inline'))
+  expect(await ui.find({ key: 'k-w' })).toBeUndefined()
+  store.view = { ring: 2, expand: 1, failed: '' }
+  expect(await (await redraw($, ui, 'inline')).find({ key: 'k-w' })).toBeDefined()
+})
+
+const copyable = { typed: '', view: { ring: 2, expand: 2, failed: '' } }
+for (const [label, change, isFocused, offered] of [
+  ['an open Log and an empty field', {}, true, true],
+  ['no focus', {}, false, false],
+  ['a closed Log', { view: { ring: 2, expand: 0, failed: '' } }, true, false],
+  ['text in the field', { typed: 'typing' }, true, false],
+] as const) {
+  test(`edit copy with ${label} is ${offered ? 'offered' : 'not offered'}`, async ($, on) => {
+    await start($, on, { log: [thought('kept')], ...copyable, ...change })
+    const ui = await $.ui.mount({ ...pane(), props: { ...pane().props, isFocused } })
+    expect((await shown(ui)).includes('"edit-log-0"')).toBe(offered)
+  })
+}

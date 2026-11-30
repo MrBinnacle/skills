@@ -4,8 +4,8 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { grounded, newest, recordOf, OUTPUT_TOKENS, parseRecheck, parseReply, PROMPT_VERSION, quoted, RECHECK, recheckMessage, repeats, serialize, SYSTEM, TRANSCRIPT_CHARS, userMessage, Watch, type Msg } from "./observer";
-import { type Kit, openNotes, Panel } from "./panel";
-import { CLOSED, clip, fold, type How, type Mark, MEMORY_MAX, memoryText, type Note, type Rec, SECTION, same, type State, statusOf, TYPE } from "./state";
+import { type Kit, openNotes, Panel, Question } from "./panel";
+import { type Approved, CLOSED, clip, fold, type How, type Mark, MEMORY_MAX, memoryText, type Note, type Rec, requestText, SECTION, same, type State, statusOf, TYPE } from "./state";
 
 /** off: no looks. panel: notes stay with the person. forward: notes also reach the agent. */
 export type Mode = "off" | "panel" | "forward";
@@ -55,11 +55,16 @@ export default function (pi: ExtensionAPI) {
   let branchEpoch = 0;
   let menuEpoch: number | undefined;
   let confirming: symbol | undefined;
+  const dialogs = new Set<symbol>();
+  // The person's latest Send or Withdraw, held only here: in this window, for the session it was made
+  // in. No file holds it, so nothing read from a file can bring withdrawn Memory back.
+  let permit: { approved: Approved; delivered: State["delivered"]; session: string } | undefined;
   let prompts: number[] = []; // when the person sent each prompt this session
 
   const refold = () => {
     if (!ctx) return;
     state = fold(ctx.sessionManager.getEntries(), ctx.sessionManager.getBranch());
+    if (permit?.session === ctx.sessionManager.getSessionId()) Object.assign(state, { approved: permit.approved, delivered: permit.delivered });
     paint();
   };
   const add = (rec: Rec) => {
@@ -73,9 +78,8 @@ export default function (pi: ExtensionAPI) {
     const t = ctx.ui.theme;
     const fresh = state.notes.filter((n) => !n.mark && prompts.filter((p) => p > n.at).length < STRIP_PROMPTS).at(-1);
     const parts: string[] = [];
-    if (state.approved && !same(state.draft, state.approved.lines)) parts.push("Memory draft changed");
-    else if (state.approved) parts.push(state.delivered?.at === state.approved.at ? "Memory in instructions" : "Memory sent");
-    else if (state.draft.length) parts.push("Memory not sent");
+    const memory = statusOf(state).strip;
+    if (memory) parts.push(memory);
     const open = state.notes.filter((n) => !CLOSED.has(n.mark)).length;
     if (open) parts.push(`${open} heads-up${open === 1 ? "" : "s"}`);
     if (state.log.length) parts.push(`${state.log.length} kept`);
@@ -97,6 +101,19 @@ export default function (pi: ExtensionAPI) {
     return kit;
   }
 
+  // The panel is drawn over Pi's dialogs, so it hides while one of the HUD's is open: nobody
+  // should approve Memory they cannot read. Pi's ui_prompt events cannot say when, because the
+  // open panel counts as a prompt itself.
+  async function dialog<T>(ask: () => Promise<T>): Promise<T> {
+    const id = Symbol();
+    dialogs.add(id);
+    try {
+      return await ask();
+    } finally {
+      dialogs.delete(id);
+    }
+  }
+
   // The panel only displays; it never takes the keys, so the prompt stays the one place to type.
   async function show(c: ExtensionContext) {
     if (panel || c.mode !== "tui") return;
@@ -113,9 +130,10 @@ export default function (pi: ExtensionAPI) {
         overlay: true,
         overlayOptions: () => {
           const cols = process.stdout.columns ?? 120;
+          const visible = () => !dialogs.size;
           return cols >= 110
-            ? { anchor: "top-right", width: "36%", minWidth: 40, maxHeight: "85%", margin: { top: 1, right: 1 }, nonCapturing: true }
-            : { anchor: "top-center", width: "94%", maxHeight: "70%", margin: { top: 1 }, nonCapturing: true };
+            ? { visible, anchor: "top-right", width: "36%", minWidth: 40, maxHeight: "85%", margin: { top: 1, right: 1 }, nonCapturing: true }
+            : { visible, anchor: "top-center", width: "94%", maxHeight: "70%", margin: { top: 1 }, nonCapturing: true };
         },
       },
     ).finally(() => (panel = undefined));
@@ -131,7 +149,7 @@ export default function (pi: ExtensionAPI) {
     if (!c.hasUI || menuEpoch === branchEpoch) return;
     const epoch = (menuEpoch = branchEpoch);
     try {
-      await chooseAction(c, epoch);
+      await dialog(() => chooseAction(c, epoch));
     } finally {
       if (menuEpoch === epoch) menuEpoch = undefined;
     }
@@ -144,6 +162,21 @@ export default function (pi: ExtensionAPI) {
     const rows = new Map<string, () => Promise<unknown> | unknown>();
     notes.forEach((n, i) => rows.set(`${i + 1}. ${n.line}`, () => noteMenu(c, n)));
     rows.set("Keep a thought in the Log", () => logPrompt(c));
+    if (state.log.length) rows.set("Review Log and draft Memory", async () => {
+      if (state.draft.length >= MEMORY_MAX) return c.ui.notify(`Memory keeps at most ${MEMORY_MAX} lines.`, "warning");
+      const recent = [...state.log].reverse();
+      const options = recent.map((item, i) => `${i + 1}. ${item.text}`);
+      const pick = await c.ui.select("Choose a thought to edit into Memory", options);
+      if (!pick || epoch !== branchEpoch) return;
+      const selected = recent[options.indexOf(pick)];
+      if (!selected) return;
+      const text = clip((await c.ui.editor("Edit Memory draft · original thought stays in Log", selected.text)) ?? "");
+      if (!text || epoch !== branchEpoch) return;
+      if (state.draft.length >= MEMORY_MAX) return c.ui.notify("Memory filled while you were editing. Nothing added.", "warning");
+      add({ k: "draft", lines: [...state.draft, text] });
+      c.ui.notify("Added to the Memory draft. Send to approve.", "info");
+    });
+    if (state.approved?.lines.length) rows.set("Withdraw approved Memory", () => sendMemory(c, true));
     rows.set("Add a Memory line", async () => {
       if (state.draft.length >= MEMORY_MAX) return c.ui.notify(`Memory keeps at most ${MEMORY_MAX} lines.`, "warning");
       const text = clip((await c.ui.input("Add a Memory line", "a fact the agent should keep")) ?? "");
@@ -151,7 +184,7 @@ export default function (pi: ExtensionAPI) {
       if (state.draft.length >= MEMORY_MAX) return c.ui.notify("Memory filled while you were typing. Nothing added.", "warning");
       add({ k: "draft", lines: [...state.draft, text] });
     });
-    if (statusOf(state).send) rows.set("Send Memory to the agent", () => sendMemory(c));
+    if (state.draft.length && statusOf(state).send) rows.set("Send Memory to the agent", () => sendMemory(c));
     if (state.draft.length) rows.set("Remove a Memory line", async () => {
       const lines = [...state.draft];
       const options = lines.map((line, i) => `${i + 1}. ${line}`);
@@ -183,7 +216,8 @@ export default function (pi: ExtensionAPI) {
     if (!n.mark) markNote(n.key, "read");
     const head = [n.line, n.stakes && `Why it matters: ${n.stakes}`, n.decision && `Your call: ${n.decision}`].filter(Boolean);
     const body = [...head, "", n.details, n.evidence ? `\nFrom the record: “${n.evidence}”` : "", `\n${n.how}`].join("\n");
-    const options = [...(SENT.has(n.how) ? [] : [SEND]), COPY, ...NOTE_MARKS.map(([label]) => label)];
+    // Copy comes first: Enter makes the first choice even when the window is too short to show it.
+    const options = [COPY, ...(SENT.has(n.how) ? [] : [SEND]), ...NOTE_MARKS.map(([label]) => label)];
     const pick = await c.ui.select(body, options);
     if (epoch !== branchEpoch) return;
     const latest = current();
@@ -215,23 +249,53 @@ export default function (pi: ExtensionAPI) {
 
   async function logPrompt(c: ExtensionContext) {
     const epoch = branchEpoch;
-    const text = await c.ui.input("Keep a thought in the Log", "never reaches the model");
+    const text = await dialog(() => c.ui.input("Keep a thought in the Log", "never reaches the model"));
     if (epoch === branchEpoch && text && keep(text)) c.ui.notify("Kept in the Log.", "info");
   }
 
-  async function sendMemory(c: ExtensionContext) {
-    if (!state.draft.length && !state.approved) return c.ui.notify("Memory is empty.", "info");
+  // Undefined when Pi's dialog cannot be loaded.
+  async function loadDialog() {
+    try {
+      return (await import("@earendil-works/pi-coding-agent")).ExtensionSelectorComponent;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function sendMemory(c: ExtensionContext, withdraw = false) {
+    refold();
+    const approved = state.approved?.lines ?? [];
+    if (withdraw && !approved.length) return c.ui.notify("No Memory is approved in this window.", "info");
+    if (!state.draft.length && !approved.length) return c.ui.notify("Memory is empty.", "info");
     if (!c.hasUI || confirming) return;
-    const lines = [...state.draft];
+    const lines = withdraw ? [] : [...state.draft];
+    const session = c.sessionManager.getSessionId();
     const ticket = (confirming = Symbol());
     try {
+      const title = lines.length ? "Send Memory" : "Withdraw Memory";
       const question = lines.length
         ? `Give these lines to the agent’s instructions?\n\n${lines.map(l => `- ${l}`).join("\n")}`
-        : "Remove approved Memory from future prompts?";
-      if (!(await c.ui.confirm("Send Memory", question)) || confirming !== ticket) return;
-      const at = Math.max(Date.now(), (state.approved?.at ?? 0) + 1, (state.delivered?.at ?? 0) + 1);
-      add({ k: "approve", lines, at });
-      c.ui.notify(lines.length ? "Sent. Waiting for a request carrying these lines." : "Memory withdrawn from future prompts.", "info");
+        : `Stop adding approved Memory to this window's requests? Your draft stays.\n\n${state.approved?.lines.join("\n") ?? ""}`;
+      const n = state.approved?.lines.length;
+      const short = lines.length
+        ? "Not sent. This window is too short to show every line. Make it taller, or close this and shorten the draft."
+        : `Stop adding approved Memory${n ? ` (${n} ${n === 1 ? "line" : "lines"})` : ""} to this window's requests? Your draft stays.`;
+      const tui = c.mode === "tui";
+      const Dialog = tui ? await loadDialog() : undefined;
+      if (confirming !== ticket) return;
+      if (tui && !Dialog && lines.length) return c.ui.notify("Not sent. Pi's dialog did not load.", "error");
+      const yes = await dialog(() => Dialog
+        ? c.ui.custom<boolean>((host, _theme, _keys, done) => {
+          const view = (text: string, options: string[]) => new Dialog(`${title}\n${text}`, options, (o) => done(o === "Yes"), () => done(false));
+          return new Question(host.terminal, view(question, ["Yes", "No"]), view(short, lines.length ? ["Close"] : ["Yes", "No"]));
+        }, { overlay: true, overlayOptions: { anchor: "bottom-center", width: "100%" }, blocked: { kind: "permission", message: title } })
+        : c.ui.confirm(title, tui ? short : question));
+      if (!yes || confirming !== ticket) return;
+      permit = { approved: { lines, at: Date.now() }, delivered: null, session };
+      refold();
+      c.ui.notify(lines.length
+        ? "Approved for this window. The next request Pi prepares can include these lines. After a reload, or in a reopened or copied session or another window, Memory stays out until you Send again."
+        : "Withdrawn. This window adds no Memory to requests. Your draft stays.", "info");
     } finally {
       if (confirming === ticket) confirming = undefined;
     }
@@ -360,14 +424,18 @@ export default function (pi: ExtensionAPI) {
   function leaveBranch() {
     branchEpoch++;
     confirming = undefined;
+    dialogs.clear();
     cancelReview();
     watch = new Watch();
   }
-  pi.on("session_start", async (_e, c) => {
+  // Every way into a session ends the permission: a start, a reload, a reopened, copied, imported or
+  // switched session. The draft is read back from the file. The permission is not.
+  pi.on("session_start", async (_event, c) => {
     leaveBranch();
     ctx = c;
     prompts = [];
     mode = readMode();
+    permit = undefined;
     refold();
     void loadKit();
   });
@@ -379,14 +447,15 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_shutdown", async () => {
     leaveBranch();
     panel?.done();
+    permit = undefined;
     ctx = undefined;
   });
 
   pi.on("before_agent_start", async (event, c) => {
     ctx = c;
     const sections = event.systemPromptOptions.sections ?? (event.systemPromptOptions.sections = {});
-    if (state.approved?.lines.length) sections[SECTION] = memoryText(state.approved);
-    else delete sections[SECTION];
+    delete sections[SECTION]; // Memory is added to each request, never to the prompt that Pi saves
+    refold();
     if (event.messageType !== "user") return;
     prompts.push(Date.now());
     paint();
@@ -396,15 +465,44 @@ export default function (pi: ExtensionAPI) {
     return { message: { customType: TYPE, content: waiting.map(quoted).join("\n\n"), display: true, details: { keys: waiting.map((n) => n.key) } } };
   });
 
-  // Delivery is a fact about a request, not a Send: record it when a request carries the snapshot.
-  pi.on("context_with_system", async (event) => {
-    const snap = state.approved;
-    if (!snap || state.delivered?.at === snap.at) return;
-    let carried: string | null | undefined;
-    for (const m of event.messages as Array<{ role: string; sections?: Record<string, string | null> }>) {
-      if (m.role === "system" && m.sections && SECTION in m.sections) carried = m.sections[SECTION];
+  // Pi keeps each earlier value of a section, and models with supportsMidConvoSystemMessages are
+  // sent them all (1.7.0), so every copy is removed first: one an older HUD version saved, or
+  // another extension's. The removal runs before the guarded step, so an error there still
+  // returns messages without Memory. A later handler can change what this one returns.
+  pi.on("context_with_system", async (event, c) => {
+    type Message = { role?: string; sections?: Record<string, string | null> };
+    let changed = false;
+    const messages = (event.messages as Message[]).map((m) => {
+      if (typeof m?.sections !== "object" || !m.sections || !(SECTION in m.sections)) return m;
+      changed = true;
+      const sections = { ...m.sections };
+      delete sections[SECTION];
+      return { ...m, sections };
+    });
+    try {
+      const snap = permit?.session === c.sessionManager.getSessionId() ? permit.approved : undefined;
+      const head = messages[0];
+      if (snap?.lines.length && head?.role === "system" && head.sections && typeof head.sections === "object") {
+        messages[0] = { ...head, sections: { ...head.sections, [SECTION]: requestText(snap) } };
+        changed = true;
+      }
+    } catch {
+      // The request goes out without Memory, and the status keeps saying that no request had it.
     }
-    if (carried === memoryText(snap)) add({ k: "delivered", at: snap.at, since: Date.now() });
+    return changed ? { messages: messages as typeof event.messages } : undefined;
+  });
+
+  // The last hook before the provider call sees the body Pi built. The receipt records that this
+  // body held the approved lines. It does not show that the provider received it.
+  pi.on("before_provider_request", async (event, c) => {
+    try {
+      if (!permit?.approved.lines.length || permit.delivered || permit.session !== c.sessionManager.getSessionId()) return;
+      if (!JSON.stringify(event.payload).includes(JSON.stringify(memoryText(permit.approved)).slice(1, -1))) return;
+      permit.delivered = { at: permit.approved.at, since: Date.now() };
+      refold();
+    } catch {
+      // No receipt: the status keeps saying that no request with the lines is recorded.
+    }
   });
 
   pi.on("turn_end", async (_e, c) => {
@@ -446,8 +544,8 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.registerCommand("hud", {
-    description: "Binnacle panel: /hud, /hud add <Memory line>, /hud send, /hud observer off|panel|forward, /hud close",
-    getArgumentCompletions: (p) => ["add ", "send", "close", "observer off", "observer panel", "observer forward"].filter((x) => x.startsWith(p)).map((x) => ({ value: x, label: x.trim() })),
+    description: "Binnacle panel: /hud, /hud add <Memory line>, /hud send, /hud withdraw, /hud observer off|panel|forward, /hud close",
+    getArgumentCompletions: (p) => ["add ", "send", "withdraw", "close", "observer off", "observer panel", "observer forward"].filter((x) => x.startsWith(p) && x !== p).map((x) => ({ value: x, label: x.trim() })),
     handler: async (args, c) => {
       ctx = c;
       const [word = "", ...rest] = args.trim().split(/\s+/);
@@ -473,6 +571,7 @@ export default function (pi: ExtensionAPI) {
         add({ k: "draft", lines: [...state.draft, text] });
         return c.ui.notify(`Added to Memory. Not sent: /hud send gives it to the agent.`, "info");
       }
+      if (word === "withdraw") return sendMemory(c, true);
       if (word === "send") return sendMemory(c);
       return menu(c);
     },

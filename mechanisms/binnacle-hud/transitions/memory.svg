@@ -49,7 +49,7 @@
 <path fill="none" stroke="#5f614a" stroke-dasharray="5,2" d="M149.96,-195.84C143.98,-184.01 135.12,-168.26 125,-156 121.79,-152.11 118.09,-148.29 114.29,-144.72"/>
 <polygon fill="#5f614a" stroke="#5f614a" points="115.92,-142.89 109.08,-140.01 112.63,-146.52 115.92,-142.89"/>
 <text text-anchor="middle" x="209.5" y="-171.2" font-family="IBM Plex Sans" font-size="11.00" fill="#1e2020"> &#160;Claude Code: save refused</text>
-<text text-anchor="middle" x="209.5" y="-159.2" font-family="IBM Plex Sans" font-size="11.00" fill="#1e2020"> &#160;Pi: session or tree changes</text>
+<text text-anchor="middle" x="209.5" y="-159.2" font-family="IBM Plex Sans" font-size="11.00" fill="#1e2020"> &#160;Pi: tree changes</text>
 </g>
 <!-- sent -->
 <g id="node4" class="node">
@@ -62,7 +62,7 @@
 <title>preview&#45;&gt;sent</title>
 <path fill="none" stroke="#5f614a" d="M218.81,-205.55C240.71,-200.76 264.74,-192.9 284,-180 296.6,-171.56 306.98,-158.17 314.38,-146.48"/>
 <polygon fill="#5f614a" stroke="#5f614a" points="316.65,-147.47 318.18,-140.21 312.46,-144.93 316.65,-147.47"/>
-<text text-anchor="middle" x="352.5" y="-165.2" font-family="IBM Plex Sans" font-size="11.00" fill="#1e2020"> &#160;Confirm and save</text>
+<text text-anchor="middle" x="352.5" y="-165.2" font-family="IBM Plex Sans" font-size="11.00" fill="#1e2020"> &#160;Confirm</text>
 </g>
 <!-- cc -->
 <g id="node5" class="node">
@@ -83,7 +83,7 @@
 <title>pi</title>
 <polygon fill="#e6e9e2" stroke="#5f614a" points="533.5,-48 342.5,-48 342.5,0 533.5,0 533.5,-48"/>
 <text text-anchor="middle" x="438" y="-27.8" font-family="IBM Plex Sans" font-size="14.00">Pi</text>
-<text text-anchor="middle" x="438" y="-12.8" font-family="IBM Plex Sans" font-size="14.00">Effective section observed</text>
+<text text-anchor="middle" x="438" y="-12.8" font-family="IBM Plex Sans" font-size="14.00">Lines seen in request body</text>
 </g>
 <!-- sent&#45;&gt;pi -->
 <g id="edge6" class="edge">
@@ -91,7 +91,7 @@
 <path fill="none" stroke="#5f614a" d="M346.84,-103.84C363.12,-89.76 386.49,-69.55 405.49,-53.12"/>
 <polygon fill="#5f614a" stroke="#5f614a" points="407.54,-54.58 411.24,-48.15 404.34,-50.87 407.54,-54.58"/>
 <text text-anchor="middle" x="446.5" y="-79.2" font-family="IBM Plex Sans" font-size="11.00" fill="#1e2020"> &#160;context_with_system</text>
-<text text-anchor="middle" x="446.5" y="-67.2" font-family="IBM Plex Sans" font-size="11.00" fill="#1e2020"> &#160;exact section match</text>
+<text text-anchor="middle" x="446.5" y="-67.2" font-family="IBM Plex Sans" font-size="11.00" fill="#1e2020"> &#160;for this window only</text>
 </g>
 </g>
 </svg>

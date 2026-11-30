@@ -6,19 +6,22 @@ The Binnacle HUD for Pi. It is a rewrite for Pi of the Claude Code mod in
 [`mods/binnacle-hud/`](../../mods/binnacle-hud/README.md), not a port, and it has three parts:
 
 - **Log.** Thoughts you keep beside the session. They never reach a model request.
-- **Memory.** Lines you choose to give the agent. They go into its system prompt only after you
-  send them, and they stay there through `/compact`.
+- **Memory.** Lines you choose to give the agent. They reach its requests only after you send
+  them, and they stay through `/compact`. After v4.3.5, a Send lasts for one window, until its
+  session starts again.
 - **Observer.** A second model call that reads the new turns at natural pauses. It raises at most
   one note, and only when it can quote the line in the record that supports it.
 
 The consent rules are tested end to end. `consent.test.ts` runs Pi's real agent loop, session
 store and extension loader, with only the model's replies scripted. It captures every request the
 model receives. It checks that the Log and an unsent Memory draft never reach any request; that sent
-Memory reaches the agent, also after `/compact`, and never the observer; and that a note reaches
+Memory reaches the agent, also after `/compact`, and never the observer; that after a reload, a
+reopened file, a copy or a resume, Memory stays out until a new Send; and that a note reaches
 the agent only under the rule below, and not after you leave `forward`. With the unit tests beside
 it, it goes red on each of eleven faults planted in `index.ts` and `observer.ts` (checked
 2026-11-26, Pi 1.6.1). Both files changed after that run, including the code for sending Memory and
-checking that it arrived, and the run has not been repeated on this release. One of the faults found
+checking that it arrived, and the run has not been repeated on this release. On 2026-11-29, twelve
+faults planted in the code that holds the Memory approval each turned the tests red (Pi 1.7.0). One of the eleven faults found
 that a text search for the Memory line would pass after `/compact` even with Memory removed. Pi
 keeps the old system message and adds a patch that sets the section to null, so the test folds
 those patches the way a provider reads them.
@@ -31,15 +34,87 @@ those patches the way a provider reads them.
 | --- | --- |
 | `alt+h` or `/hud` | Shows the panel and opens one menu: each open heads-up, then keep a thought, add, send or remove a Memory line, forget a thought, hide the panel. |
 | `/log <text>`, `/log` | Keeps a thought in the Log; with no text, asks for it. |
-| `/hud add <line>`, `/hud send` | Adds a Memory line; sends Memory after you confirm the lines. Sending an empty Memory withdraws it. The last Send on the session's current branch applies when a run starts. A message steered or queued into a run already under way can still carry the old lines. Going back with `/tree`, or copying an earlier path, can bring back replaced or withdrawn lines, or leave out later ones, without asking. |
+| `/hud add <line>`, `/hud send` | Adds a Memory line; sends Memory after you confirm the lines. Sending an empty Memory withdraws it. **In v4.3.5**, the last Send on the session's current branch applies when a run starts. A message steered or queued into a run already under way can still carry the old lines. Going back with `/tree`, or copying an earlier path, can bring back replaced or withdrawn lines, or leave out later ones, without asking. |
+| **Review Log and draft Memory** in the menu (not in v4.3.5) | Select any retained thought and edit a copy. Saving adds it to the draft. The original stays in the Log. |
+| **Withdraw approved Memory** or `/hud withdraw` (not in v4.3.5) | Shows the approved lines, or only their number in a short window, and asks you to confirm. Your draft stays. See "Memory after v4.3.5" below. |
 | `/hud observer off\|panel\|forward` | Sets the observer for every session. `off` makes no call. `panel`, the default, keeps notes with you. `forward` also gives a note to the agent. Stored in `binnacle-hud.json` in Pi's agent directory; another running Pi reads it when its next session starts. Leaving `forward` keeps any note still waiting for your next message with you. |
 | `/hud close` | Closes the panel. |
 
-**Withdrawing Memory has limits.** On models that accept system messages mid-conversation, replaced
+**Withdrawing Memory in v4.3.5 has limits.** On models that accept system messages mid-conversation, replaced
 or withdrawn lines can stay in later requests, even after the HUD says Memory is withdrawn. If you
 run `/compact` before your next message, the old lines can stay after it too. If the same session is
 open in two Pi windows, a Send or withdrawal in one does not change the other, and reopening the
 session can bring back the old lines.
+
+**Memory after v4.3.5** (not in v4.3.5). Memory is a draft until you Send it. When you confirm the
+lines shown, the HUD adds them to each agent request that Pi builds in this window, for the session
+that is loaded. Editing the draft does not change the approved lines. Withdraw stops the HUD adding
+them in this window, and your draft stays. A Send or a Withdraw applies from the next request that
+Pi builds, even during a run. A request already being sent does not change.
+
+**The approval is held only in this window, and no file holds it.** It ends each time the session
+starts again: after `/reload`, a new session, `/resume`, `/fork`, `/clone` or `/import`, and when
+you close Pi and open the session again. Your saved draft comes back. The approval does not, so
+Memory stays out of requests until you Send again. The HUD shows no notice when this happens. The
+line above the editor says "Memory not sent". `/tree` and `/compact` keep this window's Send, and
+they keep its Withdraw. A Send or a Withdraw saves nothing, so a failed or half-written save cannot
+change either one.
+
+**Each window has its own approval.** If the same session is open in two Pi windows, a Send in one
+adds nothing in the other, and a Withdraw in one does not stop the other. Withdraw in each window
+where you sent.
+
+The panel and the line above the editor use the same status, and it describes this window only.
+"Approved" means that you confirmed the lines here. "Added to a request" means that the HUD saw the
+lines in a request body that Pi built, at that time. It does not mean that a provider received them,
+or that a later request has them. "No request with these lines is recorded yet" does not mean that
+no request had them.
+
+The HUD does not save its Memory section in the prompt that Pi records. It adds the lines to each
+request as Pi builds it, and it first removes every copy of the section that the session already
+holds. Your draft and your Log stay in the session file, so the text of a line you sent can still be
+there as a draft.
+
+These limits remain:
+
+- An extension that runs later can still change the request. Earlier chat messages that repeat a
+  line stay as they are, and requests already sent are not recalled.
+- If another extension replaces the system prompt, the HUD may find no place for the lines. It then
+  adds none, and the status keeps saying that no request with them is recorded.
+
+**Sessions from v4.3.5 or earlier, and removing the HUD.** Earlier versions saved approvals and the
+Memory section itself in the session file. This version reads no saved approval, and while it is
+loaded it removes the saved section from each request. It does not change the file. If you open
+such a session with the HUD disabled or uninstalled, or with v4.3.5 or earlier, Pi can send the old
+lines again without asking. In a test on Pi 1.7.0 with the HUD removed, three of six request bodies
+had them: the three built for models that accept system messages mid-conversation. Before you
+disable, uninstall or downgrade the HUD, start a new session for any work that must not get those
+lines. Do not resume, copy or import the old session for that work. A session that only ever ran
+this version had none of the lines in its requests after the HUD was removed. The HUD does not
+rewrite or erase old session files, exports or copies.
+
+In v4.3.5 the panel can cover the HUD's own dialogs. At 80 columns by 24 rows it covered the
+question in the Send dialog, and it can cover the lines you are about to approve. Run `/hud close`
+before `/hud send`. In v4.3.5, each needs a second Enter, because the first accepts the completion.
+After v4.3.5 the panel hides while a HUD dialog is open, and one Enter is enough.
+
+Pi's dialog does not scroll, and Enter still chooses Yes when Yes is off the screen. In v4.3.5, a long
+Memory list can be approved without all of it being shown, so use a window tall enough to show every
+line and both choices.
+
+After v4.3.5, Send and Withdraw ask in an overlay as wide as the window, drawn on top of the chat.
+Output from a pending `!` command, or a list of queued messages, cannot push the choices off the
+screen. If the window is too short for the whole question, Send says so and offers only Close, and
+the draft stays. Withdraw still asks, and gives the number of approved lines instead of listing
+them. The HUD checks the window each time it draws the question. If the size changes, a key does
+nothing until the right version of the question is drawn. If Pi's dialog does not load, Send is
+refused, and Withdraw asks the short question in the place Pi uses for other dialogs.
+
+Another extension's overlay, or a short notice from Pi, can still cover the question. The HUD's
+menus are not overlays, so a long note, pending output or queued messages can still hide their
+choices, and Enter still makes a choice you cannot see. In v4.3.5, the first choice for an unsent
+note is "Send to the agent now". After v4.3.5 it is "Copy to the clipboard", so Enter alone does not
+send the note. If you cannot read a question or a menu in full, press Esc.
 
 The panel only displays. It never takes the keyboard, so the prompt is the one place you type,
 and every line wraps inside the panel. Pick a heads-up in the menu to read it: the line, why it
@@ -110,12 +185,15 @@ shown; an unreadable answer keeps the note, which already passed the quote check
 arrive during that call it reads again, up to 3 times, then shows the note as last read.
 
 [`model/HudNote.tla`](model/HudNote.tla) is the lifecycle as a TLA+ model, checked with TLC and
-drawn by pstack's `statechart` skill (0.9.147, 2026-11-27). Three rules: a note is never shown
-after the agent already fixed it; a note reaches the agent at most once; a dropped note was
-really settled. With the recheck off (`off.cfg`) TLC breaks the first rule in 3 steps (the
-observer looks, the agent fixes it, the reply arrives), which is the county note. With it on
-(`on.cfg`) all three hold over 20 states. The model leaves out `forward` mode, the 3-read cap
-and more than one problem at a time. `index.test.ts` replays each path on the real code.
+drawn by pstack's `statechart` skill (0.9.147, 2026-11-27). It covers one problem and one note in
+`panel` mode, and checks three rules about that model: no note is shown after the agent already
+fixed the problem; the Send step happens at most once; a dropped note was really settled. With
+the recheck off (`off.cfg`) TLC breaks the first rule in 3 steps (the observer looks, the agent
+fixes it, the reply arrives), which is the county note. With it on (`on.cfg`) all three hold
+over 20 states. The model leaves out `forward` mode, the 3-read cap and more than one problem at
+a time. Its Send step counts the choice to send, not a request to the model. So it does not show
+that a real note reached the agent, or that a real note cannot be out of date.
+`index.test.ts` replays each path on the real code.
 
 ```mermaid
 stateDiagram-v2
@@ -208,7 +286,9 @@ record is refused. Transcripts hold private work: keep `<out>` outside every rep
 
 ## Not checked
 
-The overlay and the menu were not driven in a live terminal; `panel.test.ts` renders the panel
-with a stand-in kit and `index.test.ts` answers the menu with scripted picks. The recheck prompt
+The overlay and the menu were driven in a live terminal only on Windows with Pi 1.7.0, inside a
+terminal multiplexer, with scripted model replies and made-up text. No real model was used. That run
+does not show that the notes are useful. `panel.test.ts` renders the panel with a stand-in kit and
+`index.test.ts` answers the menu with scripted picks. The recheck prompt
 was not measured on recorded sessions; one county note is its only evidence.
 `bun test mechanisms` passed on Linux in a Debian container (`oven/bun:1`, bun 1.4.5, 2026-11-27): 350 pass, 0 fail; the consent test skips there because Pi's dist is not installed. Nothing ran on macOS.

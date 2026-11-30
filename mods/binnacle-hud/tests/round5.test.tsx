@@ -19,6 +19,7 @@ async function start($: any, on: any, seed: Record<string, unknown> = {}, answer
   on('command.register', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.focus', () => ({ value: {} }))
+  on('session.turns', () => ({ value: 0 }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('state.get', (_: any, e: any) => ({ value: { ...cell(e.key) } }))
   on('state.set', (_: any, e: any) => {
@@ -49,7 +50,7 @@ test('round5: a cleared prompt draft is not copied into session state or shown i
   await s.type('a long careful prompt')
   await s.change('clear')
   await s.settle()
-  expect(s.sets).toEqual([])
+  expect(s.sets).toEqual(['fromStart'])
   const d = await s.drawn()
   expect(d).not.toContain('a long careful prompt')
   expect(d).not.toContain('Last cleared draft')
