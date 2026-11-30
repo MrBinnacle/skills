@@ -13,7 +13,7 @@ export const NOTES_MAX = 50;
 
 export type Thought = { text: string; at: number };
 export type Approved = { lines: string[]; at: number };
-/** How a note reached the agent, or why it has not. "delivery unconfirmed": Pi was given it, and the HUD has seen no model reply to a request that holds it. */
+/** How a note reached the agent, or why it has not. "delivery unconfirmed": Pi may hold it, and the HUD has seen no model reply to a request that holds it. */
 export type How = "for you only" | "delivery unconfirmed" | "steered into the run" | "waits for your next message" | "sent with your message" | "you sent it";
 export type Mark = "known" | "dismissed" | "read" | "wrong" | "useful";
 export type Note = { key: string; tag: Tag; line: string; details: string; evidence?: string; agentKnows: boolean; at: number; how: How; mark?: Mark; version?: string; stakes?: string; decision?: string };
