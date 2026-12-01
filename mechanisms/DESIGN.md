@@ -8,7 +8,7 @@ loaded as extensions; tests (`*.test.ts`) live inside subdirectories so Pi never
 
 | Extension | Directory | Pi surface |
 |---|---|---|
-| Verification gate | `verify-gate/` | `session_start` (config load), `before_agent_start`, `tool_result`, `agent_before_settle` |
+| Verification gate | `verify-gate/` | `session_start` (config load; registers `run_check` when checks are declared), `before_agent_start`, `tool_execution_start`, `tool_result`, `agent_before_settle`, `ctx.executeTool` (`run_check`) |
 | Line-ending guard | `eol-guard/` | `session_start` (repo root via `pi.exec git`), `before_agent_start`, `tool_result` (appends to the result `content`) |
 | In-process reviewer | `reviewer/` | `/review` command, `review_diff` tool, `createAgentSession()` |
 | Session-boundary packet | `session-packet/` | `/packet-close`, `/packet-open` commands, `agent_before_settle` (fill validation) |
@@ -39,7 +39,7 @@ One file per project, read directly by the extensions (`shared/config.ts`). It i
 The file is part of the repository, so in a cloned project its author writes it, not the
 operator. `/packet-close` and `/packet-open` run `sessionPacket.receiverChecks` through a shell (`sh -c`, or Git Bash on Windows), and
 `/packet-open` runs a `trustedProbeCommands` entry when a packet's probe names it. `sessionPacket.store.worktree` is passed to
-`git worktree add`, at any path. `checkCommands` decides what the gate counts as a check. So the
+`git worktree add`, at any path. `checks` and `checkCommands` decide what the gate counts as a check. So the
 extensions honour the file only when Pi trusts the project (`ctx.isProjectTrusted()`) **and**
 `.pi/settings.json` exists. Pi asks about trust only when the project holds something Pi gates: one of
 `.pi/settings.json`, `mcp.json`, `extensions`, `skills`, `prompts`, `themes`, `SYSTEM.md`,
@@ -75,6 +75,46 @@ segment. A matching segment counts as a passing check only when no `||` comes be
 or `npm test || true` exits 0 when the tests fail. The default patterns start with `^`, so the
 tool must be the segment's command word and `echo npm test` is not a check. A pattern in the
 file without `^` matches anywhere in a segment; anchoring it is the file author's job.
+
+Cutting a command into segments is still inference from text: the gate cannot see what the
+shell actually ran, so a pattern can credit a check that never ran or did not pass. A SoL-Pi
+`then_run` receipt does not change that on its own. It records the command string and the
+shell's exit status, and the gate runs the same patterns over that string.
+
+### Declared checks: credit from an observed run
+
+A project that declares `checks` (name to exact command) turns the inference off:
+
+```json
+{ "checks": { "test": "npm test", "lint": "npm run lint" } }
+```
+
+`checks` and `checkCommands` together are a config error. With `checks`, the gate parses no
+command text. It credits a check only when all of these hold:
+
+- Pi emitted `tool_execution_start` for a `bash` or `powershell` call whose `command` is exactly
+  a declared command, and the same call's `tool_result` reports no error. A non-zero exit, a
+  timeout and an abort all reach the result as an error. The `tool_result` input is compared
+  again, because a `tool_call` hook may rewrite the command after the call started.
+- The credit covers only the edits the gate recorded before that call started. Each recorded
+  edit takes the next sequence number, and a passing check clears the paths numbered at or below
+  its start. An edit that lands while the check runs, including one in the same parallel batch,
+  stays pending. The run boundary drops calls still in flight.
+- A SoL-Pi fused `then_run` covers its own edit when its receipt says the follow-up succeeded
+  with a declared command **and** the gate saw that nested call pass under the edit's call id
+  (`parentToolCallId`). The receipt supplies the order (mutation, then command), and the gate's own
+  observation supplies the outcome. A receipt with no observed nested call counts for nothing.
+
+Declared checks also register the `run_check` tool. It takes a check name, runs the declared
+command through `ctx.executeTool("bash")`, and so goes through Pi's validation, `tool_call`
+hooks and permission checks. The gate credits the nested bash call, not `run_check`. Typing the
+exact command into the shell gets the same credit. Every other shell command still runs
+normally; it just does not count as a check. The one nudge per run is unchanged, and it names `run_check`
+and the declared checks. A project without `checks` keeps the pattern behaviour above, limits included. `node mechanisms/verify-gate/host-check.mjs` runs these cases on Pi's
+real agent loop with scripted replies: pass, failure, timeout, an edit during and after
+the check, a hidden exit status, a rewritten command, a forged receipt, an unknown name, an
+untrusted project and the pattern mode. It also checks that an aborted run is not nudged, which was already the rule. Set `SOLPI_ACTION_FUSION` to SoL-Pi's
+`action-fusion/index.ts` to add the fused cases.
 
 ## Observed Pi 1.1.0 behavior these extensions rely on
 
