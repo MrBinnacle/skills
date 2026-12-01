@@ -240,3 +240,117 @@ describe("verification gate", () => {
     }
   });
 });
+
+describe("declared checks: credit comes from an observed run, never from command text", () => {
+  const CHECK = "npm test";
+  const DECLARED = { test: CHECK };
+  const fused = (command: string, status: "succeeded" | "failed") =>
+    ({ solPiFusion: { version: 1, mutation: "succeeded", followUp: { command, status } } });
+
+  function declaredGate() {
+    const gate = createGate(DEFAULT_CHECK_COMMANDS, undefined, DECLARED);
+    gate.runStarted();
+    return gate;
+  }
+  /** Pi starts a shell call, then it finishes. */
+  function shell(gate: ReturnType<typeof createGate>, id: string, command: string, isError: boolean, parentToolCallId?: string) {
+    gate.toolStarted("bash", { command }, { toolCallId: id, parentToolCallId });
+    gate.toolFinished("bash", { command }, isError, undefined, { toolCallId: id, parentToolCallId });
+  }
+
+  test("a passing run of the exact declared command clears the edits before it", () => {
+    const gate = declaredGate();
+    gate.toolFinished("edit", { path: "a.ts" }, false, undefined, { toolCallId: "e1" });
+    shell(gate, "c1", CHECK, false);
+    expect(gate.beforeSettle("completed")).toBeUndefined();
+  });
+
+  test("a failing or killed run of the declared command leaves the edit pending", () => {
+    const gate = declaredGate();
+    gate.toolFinished("edit", { path: "a.ts" }, false);
+    shell(gate, "c1", CHECK, true);
+    expect(gate.beforeSettle("completed")).toContain("a.ts");
+  });
+
+  test.each(["npm test || true", "true # npm test", "npm test 2>&1", " npm test", "npm run test"])(
+    "%j is not the declared command, so it counts for nothing even when it passes", (command) => {
+      const gate = declaredGate();
+      gate.toolFinished("edit", { path: "a.ts" }, false);
+      shell(gate, "c1", command, false);
+      expect(gate.beforeSettle("completed")).toContain("a.ts");
+    });
+
+  test("a result with no observed start is not credit", () => {
+    const gate = declaredGate();
+    gate.toolFinished("edit", { path: "a.ts" }, false);
+    gate.toolFinished("bash", { command: CHECK }, false, undefined, { toolCallId: "never-started" });
+    gate.toolFinished("bash", { command: CHECK }, false);
+    expect(gate.beforeSettle("completed")).toContain("a.ts");
+  });
+
+  test("a call rewritten after it started counts for nothing: the input that ran is checked again", () => {
+    const gate = declaredGate();
+    gate.toolFinished("edit", { path: "a.ts" }, false);
+    gate.toolStarted("bash", { command: CHECK }, { toolCallId: "c1" });
+    gate.toolFinished("bash", { command: "true" }, false, undefined, { toolCallId: "c1" });
+    expect(gate.beforeSettle("completed")).toContain("a.ts");
+  });
+
+  test("an edit recorded while the check ran stays pending; edits before it are cleared", () => {
+    const gate = declaredGate();
+    gate.toolFinished("edit", { path: "a.ts" }, false);
+    gate.toolStarted("bash", { command: CHECK }, { toolCallId: "c1" });
+    gate.toolFinished("edit", { path: "b.ts" }, false);
+    gate.toolFinished("edit", { path: "a.ts" }, false);
+    gate.toolFinished("bash", { command: CHECK }, false, undefined, { toolCallId: "c1" });
+    const nudge = gate.beforeSettle("completed");
+    expect(nudge).toContain("b.ts");
+    expect(nudge).toContain("a.ts");
+  });
+
+  test("a check that started in an earlier run is stale and clears nothing", () => {
+    const gate = declaredGate();
+    gate.toolStarted("bash", { command: CHECK }, { toolCallId: "c1" });
+    gate.runStarted();
+    gate.toolFinished("edit", { path: "a.ts" }, false);
+    gate.toolFinished("bash", { command: CHECK }, false, undefined, { toolCallId: "c1" });
+    expect(gate.beforeSettle("completed")).toContain("a.ts");
+  });
+
+  test("a SoL-Pi fused follow-up counts only when its receipt and an observed nested pass agree", () => {
+    const run = (receipt: unknown, nestedPasses: boolean | undefined) => {
+      const gate = declaredGate();
+      if (nestedPasses !== undefined) shell(gate, "e1/1", CHECK, !nestedPasses, "e1");
+      gate.toolFinished("edit", { path: "a.ts" }, !nestedPasses, receipt, { toolCallId: "e1" });
+      return gate.beforeSettle("completed");
+    };
+    expect(run(fused(CHECK, "succeeded"), true)).toBeUndefined();
+    expect(run(fused(CHECK, "succeeded"), undefined)).toContain("a.ts"); // forged: nothing observed
+    expect(run(fused(CHECK, "failed"), false)).toContain("a.ts");
+    expect(run(fused("bun test", "succeeded"), true)).toContain("a.ts"); // receipt names another command
+  });
+
+  test("a fused pass does not cover another edit of the same file recorded after its check started", () => {
+    const gate = declaredGate();
+    gate.toolStarted("bash", { command: CHECK }, { toolCallId: "e1/1", parentToolCallId: "e1" });
+    gate.toolFinished("edit", { path: "a.ts" }, false, undefined, { toolCallId: "e2" });
+    gate.toolFinished("bash", { command: CHECK }, false, undefined, { toolCallId: "e1/1", parentToolCallId: "e1" });
+    gate.toolFinished("edit", { path: "a.ts" }, false, fused(CHECK, "succeeded"), { toolCallId: "e1" });
+    expect(gate.beforeSettle("completed")).toContain("a.ts");
+  });
+
+  test("a fused pass is used once: a later call reusing the parent id does not inherit it", () => {
+    const gate = declaredGate();
+    shell(gate, "e1/1", CHECK, false, "e1");
+    gate.toolFinished("edit", { path: "a.ts" }, false, fused(CHECK, "succeeded"), { toolCallId: "e1" });
+    gate.toolFinished("edit", { path: "b.ts" }, false, fused(CHECK, "succeeded"), { toolCallId: "e1" });
+    expect(gate.beforeSettle("completed")).toContain("b.ts");
+  });
+
+  test("the nudge names the declared checks and the run_check tool, and fires once", () => {
+    const gate = declaredGate();
+    gate.toolFinished("edit", { path: "a.ts" }, false);
+    expect(gate.beforeSettle("completed")).toContain("run_check (test)");
+    expect(gate.beforeSettle("completed")).toBeUndefined();
+  });
+});

@@ -20,6 +20,11 @@ export const DEFAULT_CHECK_COMMANDS: readonly string[] = [
 
 export interface Config {
   checkCommands: readonly string[];
+  /**
+   * Declared checks, name to exact shell command. When present, the gate credits only an
+   * observed run of one of these commands and ignores `checkCommands`.
+   */
+  checks?: Readonly<Record<string, string>>;
   /** Owned and validated by the session-packet extension. */
   sessionPacket?: Record<string, unknown>;
 }
@@ -66,6 +71,18 @@ export function loadConfig(projectRoot: string, piTrusted: boolean): ConfigResul
   }
 
   const config: Config = { checkCommands };
+  if (obj.checks !== undefined) {
+    if (obj.checkCommands !== undefined) return fail("declare checks or checkCommands, not both");
+    const c = obj.checks;
+    if (typeof c !== "object" || c === null || Array.isArray(c)) return fail("checks must be an object of name to command");
+    const entries = Object.entries(c);
+    if (entries.length === 0) return fail("checks must declare at least one check");
+    for (const [name, command] of entries) {
+      if (!/^[\w.-]+$/.test(name)) return fail(`checks name ${JSON.stringify(name)} must be letters, digits, '_', '.' or '-'`);
+      if (typeof command !== "string" || command.trim() === "") return fail(`checks.${name} must be a non-empty command string`);
+    }
+    config.checks = c as Record<string, string>;
+  }
   if (obj.sessionPacket !== undefined) {
     const sp = obj.sessionPacket;
     if (typeof sp !== "object" || sp === null || Array.isArray(sp)) return fail("sessionPacket must be an object");

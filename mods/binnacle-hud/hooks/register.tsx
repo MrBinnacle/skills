@@ -158,7 +158,7 @@ export const statusOf = (lines: readonly string[], snap: Approved | null, seen: 
     ? { text: `Changed since Send. Claude has the ${hhmm(snap.at)} version.`, tone: 'claude', send: true }
     : { text: `Changed since Send. The ${hhmm(snap.at)} version is not yet in Claude's instructions.`, tone: 'claude', send: true }
   return arrived
-    ? { text: `In Claude's instructions since ${hhmm(seen.since)}.`, tone: 'remember', send: false }
+    ? { text: `In Claude's instructions since ${hhmm(seen.since)}.`, tone: 'remember', send: true }
     : { text: `Sent at ${hhmm(snap.at)}. Not yet in Claude's instructions.`, tone: null, send: false }
 }
 

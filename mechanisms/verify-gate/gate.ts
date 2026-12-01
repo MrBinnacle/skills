@@ -2,12 +2,23 @@ import { realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fusionReceipt } from "./fusion";
 
+/** The tool that runs a declared check; registered by index.ts when the project declares checks. */
+export const RUN_CHECK_TOOL = "run_check";
+
 export type RunOutcome = "completed" | "aborted" | "error";
+
+/** Pi's ids for one tool call; `parentToolCallId` is set when another tool issued it. */
+export interface CallIds {
+  toolCallId?: string;
+  parentToolCallId?: string;
+}
 
 export interface Gate {
   /** A user prompt started a run. Continuations the gate requested are part of the same run. */
   runStarted(): void;
-  toolFinished(toolName: string, input: Record<string, unknown>, isError: boolean, details?: unknown): void;
+  /** Pi began executing a call (`tool_execution_start`). Only declared checks use it. */
+  toolStarted(toolName: string, args: unknown, ids: CallIds): void;
+  toolFinished(toolName: string, input: Record<string, unknown>, isError: boolean, details?: unknown, ids?: CallIds): void;
   /** The continuation prompt to send, or undefined to let the run settle. */
   beforeSettle(outcome: RunOutcome): string | undefined;
 }
@@ -60,35 +71,92 @@ function ranCheck(command: string, patterns: readonly RegExp[]): boolean {
  * file the project does not contain. Measured 2026-10-10 over the first day's sessions, 7 of
  * 8 nudges named files under the operator's handoff directory, outside every repository.
  */
-export function createGate(checkCommands: readonly string[], projectRoot?: string): Gate {
+const SHELLS = new Set(["bash", "powershell"]);
+const commandOf = (args: unknown) => (args as { command?: unknown } | undefined)?.command;
+
+/**
+ * `checks` (name to exact command) switches the gate from inferring checks out of command
+ * text to observing them. A declared check counts only when Pi itself started a shell
+ * call whose command is exactly a declared one and that call finished without error. The
+ * credit covers the mutations recorded before the call started, so an edit that lands while
+ * the check runs stays pending. No command text is parsed in this mode.
+ */
+export function createGate(
+  checkCommands: readonly string[],
+  projectRoot?: string,
+  checks?: Readonly<Record<string, string>>,
+): Gate {
   const patterns = checkCommands.map((p) => new RegExp(p));
-  const unchecked = new Set<string>();
+  const declared = checks ? new Set(Object.values(checks)) : undefined;
+  /** Path to the sequence number of its latest recorded mutation. */
+  const unchecked = new Map<string, number>();
+  /** Declared check calls in flight: call id to the mutation sequence number when Pi started it. */
+  const started = new Map<string, number>();
+  /** Calls that issued a declared check which passed: issuing call's id to the check's start number. */
+  const passedUnder = new Map<string, number>();
+  let seq = 0;
   let nudged = false;
+
+  const isDeclared = (toolName: string, args: unknown) =>
+    SHELLS.has(toolName) && declared!.has(commandOf(args) as string);
+  const clearThrough = (limit: number) => {
+    for (const [path, at] of unchecked) if (at <= limit) unchecked.delete(path);
+  };
 
   return {
     runStarted() {
       unchecked.clear();
+      started.clear();
+      passedUnder.clear();
       nudged = false;
     },
-    toolFinished(toolName, input, isError, details) {
+    toolStarted(toolName, args, ids) {
+      if (declared && ids.toolCallId && isDeclared(toolName, args)) started.set(ids.toolCallId, seq);
+    },
+    toolFinished(toolName, input, isError, details, ids = {}) {
       const receipt = toolName === "edit" || toolName === "write" ? fusionReceipt(details) : undefined;
       if ((toolName === "edit" || toolName === "write") && (!isError || receipt)) {
         const path = String(input.path);
-        if (projectRoot === undefined || underRoot(projectRoot, path)) unchecked.add(path);
+        if (projectRoot === undefined || underRoot(projectRoot, path)) {
+          const prior = unchecked.get(path);
+          unchecked.set(path, ++seq);
+          // SoL-Pi runs a fused follow-up after its mutation, inside the mutation's call. Its
+          // receipt gives that order; the gate's own observation of the nested call gives the
+          // outcome. Another edit of the path recorded after that check started stays pending.
+          const checkedAt = ids.toolCallId === undefined ? undefined : passedUnder.get(ids.toolCallId);
+          if (ids.toolCallId !== undefined) passedUnder.delete(ids.toolCallId); // one use per call
+          if (declared && checkedAt !== undefined && receipt?.followUp.status === "succeeded" &&
+            declared.has(receipt.followUp.command) && (prior === undefined || prior <= checkedAt)) {
+            unchecked.delete(path);
+          }
+        }
+      }
+      if (declared) {
+        const at = ids.toolCallId === undefined ? undefined : started.get(ids.toolCallId);
+        if (at === undefined) return;
+        started.delete(ids.toolCallId!);
+        // The input a tool_call hook may have rewritten is the one that ran: it must still match.
+        if (isError || !isDeclared(toolName, input)) return;
+        clearThrough(at);
+        if (ids.parentToolCallId) passedUnder.set(ids.parentToolCallId, at);
+        return;
       }
       // Nested Bash was observed before the parent mutation result. Replay only
       // a successful follow-up after recording that mutation; failures stay pending.
       if (receipt?.followUp.status === "succeeded" && ranCheck(receipt.followUp.command, patterns)) unchecked.clear();
-      if ((toolName === "bash" || toolName === "powershell") && !isError && ranCheck(String(input.command), patterns)) {
+      if (SHELLS.has(toolName) && !isError && ranCheck(String(input.command), patterns)) {
         unchecked.clear();
       }
     },
     beforeSettle(outcome) {
       if (outcome !== "completed" || unchecked.size === 0 || nudged) return undefined;
       nudged = true;
+      const run = checks
+        ? `Run one of the project's declared checks now with ${RUN_CHECK_TOOL} (${Object.keys(checks).join(", ")}) and report the result.`
+        : "Run the project's test or check command now and report the result.";
       return [
-        `Verification gate: these files changed after the last check command in this run: ${[...unchecked].join(", ")}.`,
-        "Run the project's test or check command now and report the result.",
+        `Verification gate: these files changed after the last check command in this run: ${[...unchecked.keys()].join(", ")}.`,
+        run,
         "If no check applies to this change, say so in one sentence and why.",
       ].join(" ");
     },
