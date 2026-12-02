@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import {
   createAgentSession,
@@ -155,7 +155,7 @@ const samePath = (a: string, b: string) => realpathSync.native(a) === realpathSy
  * The reviewer policy for the repository being exported. It is read at the repository root and
  * used only when Pi runs at that root, so a subproject's policy never governs its siblings.
  */
-function loadRole(ctx: ExtensionContext, root: string): { role?: ReviewerConfig; note?: string } {
+function loadRole(ctx: ExtensionContext, root: string): { role?: ReviewerConfig; note?: string; refused?: string } {
   if (!samePath(ctx.cwd, root)) {
     // Nothing is sent: the root policy may restrict who sees this repository, and it cannot be applied from here.
     if (existsSync(join(root, CONFIG_PATH))) {
@@ -165,7 +165,18 @@ function loadRole(ctx: ExtensionContext, root: string): { role?: ReviewerConfig;
   }
   const loaded = loadConfig(root, ctx.isProjectTrusted());
   if (!loaded.ok) throw new Error(loaded.error);
-  if (loaded.ignored) return { note: loaded.ignored };
+  if (loaded.ignored) {
+    // The ignored file may restrict which models see this repository, and the default reviewer
+    // honours none of its limits. Reading it can only make the review stricter, never looser.
+    let raw: unknown;
+    try {
+      raw = JSON.parse(readFileSync(join(root, CONFIG_PATH), "utf-8"));
+    } catch {
+      raw = undefined;
+    }
+    const noReviewer = typeof raw === "object" && raw !== null && !Array.isArray(raw) && !Object.hasOwn(raw, "reviewer");
+    return noReviewer ? { note: loaded.ignored } : { refused: `${loaded.ignored} It may configure a reviewer, so no other reviewer stands in for it.` };
+  }
   if (loaded.config.reviewer === undefined) return {};
   const parsed = parseReviewerConfig(loaded.config.reviewer);
   if (!parsed.ok) throw new Error(`${CONFIG_PATH}: ${parsed.error}`);
@@ -189,7 +200,7 @@ async function runReview(
     if (JSON.stringify(loadRole(ctx, root)) !== JSON.stringify(policy)) {
       throw new Error(`${CONFIG_PATH} or the project's trust changed while the review copy was made; nothing was sent. Run the review again.`);
     }
-    const { role, note } = policy;
+    const { role, note, refused } = policy;
     const { receipt } = snapshot;
     const head = receipt.head.slice(0, 7);
     const brief = buildBrief({ task: request.task, base, head, tree: receipt.tree, diff: snapshot.diff, context: request.context });
@@ -210,6 +221,7 @@ async function runReview(
     let model;
     let thinking: string;
     let selection: Selection;
+    if (refused) return blocked(refused);
     if (!role) {
       model = ctx.modelRegistry.find(REVIEWER_MODEL.provider, REVIEWER_MODEL.id);
       const why = note ?? `${CONFIG_PATH} configures no reviewer`;

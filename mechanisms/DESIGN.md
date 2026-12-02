@@ -94,14 +94,15 @@ command text. It credits a check only when all of these hold:
 
 - Pi emitted `tool_execution_start` for a `bash` or `powershell` call whose `command` is exactly
   a declared command, and the same call's `tool_result` reports no error. A non-zero exit, a
-  timeout and an abort all reach the result as an error. The `tool_result` input is compared
-  again, because a `tool_call` hook may rewrite the command after the call started.
+  timeout and an abort all reach the result as an error. The `tool_result` input must be the
+  same command the call started with, because a `tool_call` hook may rewrite the command after
+  the call started; a rewrite into another declared check counts for nothing too.
 - The credit covers only the edits the gate recorded before that call started. Each recorded
   edit takes the next sequence number, and a passing check clears the paths numbered at or below
   its start. An edit that lands while the check runs, including one in the same parallel batch,
   stays pending. The run boundary drops calls still in flight.
 - A SoL-Pi fused `then_run` covers its own edit when its receipt says the follow-up succeeded
-  with a declared command **and** the gate saw that nested call pass under the edit's call id
+  with the command the gate saw that nested call run **and** the gate saw it pass under the edit's call id
   (`parentToolCallId`). The receipt supplies the order (mutation, then command), and the gate's own
   observation supplies the outcome. A receipt with no observed nested call counts for nothing.
 
@@ -173,7 +174,9 @@ buffered whole, up to 256 MB.
 
 Without a `reviewer` key, `anthropic/claude-opus-5-5` reviews at `high`, as before. The result
 then says why: no key is set, or the file was ignored (an untrusted project or no
-`.pi/settings.json`). The file is read at the repository root, because the copy covers the whole
+`.pi/settings.json`). An ignored file that has a `reviewer` key, or cannot be read as a JSON
+object, blocks the review instead: its candidates may restrict which models see the repository,
+and the default reviewer honours none of its limits. The file is read at the repository root, because the copy covers the whole
 repository. When Pi runs in a subdirectory and the root has the file, the review is refused
 before anything is copied or sent. With a
 `reviewer` key, the key lists candidates in order. Each has a `model` (`<provider>/<id>`),
