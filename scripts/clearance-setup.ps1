@@ -2,33 +2,37 @@
 Sets up the merge-clearance issuer (scripts/clearance.py) on one Windows host, under its own
 account, for one repository. MRB-309; first used on the disposable lab repository.
 
-No file on disk is run. The owner pastes a command (New-OwnerCommand) into an ordinary 64-bit
-PowerShell window. It starts System32 Windows PowerShell elevated with -NoProfile; the loader
-resets the module path before anything else, downloads this file from GitHub at the reviewed
+No file on disk is run elevated. The owner pastes a command (New-OwnerCommand) into an ordinary
+64-bit PowerShell window. It starts System32 Windows PowerShell elevated with -NoProfile in
+System32; the loader resets the module path, downloads this file from GitHub at the reviewed
 commit into memory, refuses it unless its SHA-256 is the reviewed one, and runs those bytes.
 
 The elevated part does only what needs an administrator, with OS components only:
-  - records what it creates under HKLM\SOFTWARE\skills-clearance (a nonce, the account SID,
-    the directory and the task folder), and refuses an account, directory or task folder of
-    the same name that it did not create;
-  - creates the local account skills-clearance (through ADSI, so no password reaches a cmdlet);
-  - creates, owned by Administrators with protected ACLs, secret\ (the account reads),
-    run\ and receipts\ (the account writes) under Program Files\skills-clearance;
-  - asks for the code GitHub shows after creating the App from clearance-app.html, redeems it
-    with .NET (no cmdlet sees it), refuses an App with other permissions, and writes the key;
-  - registers \skills-clearance\issue as that account, with an exact owner and DACL read back
-    (SYSTEM and Administrators full; the owner's account read and start); runs it once.
+  - Program Files\skills-clearance, which only administrators can create, anchors everything:
+    it holds account.sid, and a local account or task folder with this setup's names that is
+    not tied to it is refused, never adopted;
+  - the local account skills-clearance, created through ADSI so no password reaches a cmdlet;
+  - secret\ (the account reads), run\ and receipts\ (the account writes), each owned by
+    Administrators with a protected ACL compared exactly after writing;
+  - the App: asks for the code GitHub shows after creating it from clearance-app.html, redeems
+    it with .NET, refuses other permissions, and writes the key with its final ACL;
+  - the task \skills-clearance\issue, registered disabled with an exact owner and DACL
+    (Administrators owner; SYSTEM and Administrators full; the owner's account read and start),
+    enabled only after both descriptors read back; then one run, checked.
 
-The task runs the same loader as the issuer account (-Service): it unpacks hash-pinned Python
-(embeddable) and MinGit into run\, fetches the issuer at the reviewed commit with that Git,
-and runs clearance.py. Only that account and administrators can write run\, so nothing the
-ordinary account can change is executed by the account that reads the key.
+The task runs the same loader as the issuer account (-Service), which refuses any other token.
+It unpacks hash-pinned Python (embeddable) and MinGit into run\, fetches the issuer at the
+reviewed commit with that Git, and runs clearance.py with an allowlisted environment and a
+private temporary directory. Nothing the ordinary account can write is run by the account that
+reads the key.
 
 Tear down: the -Remove owner command, then delete the App on GitHub.
 
 Limits: the owner's account is a UAC split-token administrator, and UAC is not a security
-boundary; a process running as that account can hijack an elevation and read the key. A
-repository administrator can still change the repository's rules.
+boundary. The elevated process inherits that account's environment and starts from its
+session, so a process already running as that account can subvert the elevation (for example
+through a .NET profiler variable) and then read the key. A repository administrator can still
+change the repository's rules.
 #>
 param(
   [ValidatePattern('^[0-9a-f]{40}$')][string]$IssuerSha,
@@ -54,32 +58,32 @@ $Raw      = 'https://raw.githubusercontent.com/MrBinnacle/skills'
 $Svc      = 'skills-clearance'
 $Folder   = 'skills-clearance'
 $TaskName = 'issue'
-$RegPath  = 'SOFTWARE\skills-clearance'
 $SY = 'S-1-5-18'; $BA = 'S-1-5-32-544'; $BU = 'S-1-5-32-545'
 
-function New-Loader([string]$Sha, [string]$Hash, [switch]$Remove, [switch]$Service) {
+function New-Loader([string]$Sha, [string]$Hash, [string]$Repo, [switch]$Remove, [switch]$Service) {
   # PowerShell source that runs the reviewed installer bytes and nothing else.
-  if ($Sha -notmatch '^[0-9a-f]{40}$' -or $Hash -notmatch '^[0-9a-f]{64}$') { throw 'a commit is 40 hex digits and a SHA-256 is 64' }
+  if ($Sha -notmatch '^[0-9a-f]{40}$' -or $Hash -notmatch '^[0-9a-f]{64}$' -or $Repo -notmatch '^[\w.-]+/[\w.-]+$') {
+    throw 'a commit is 40 hex digits, a SHA-256 is 64, and a repository is OWNER/NAME'
+  }
   $mode = if ($Remove) { ' -Remove' } elseif ($Service) { ' -Service' } else { '' }
   $close = if ($Service) { '' } else { " finally { [void](Read-Host 'Press Enter to close') }" }
   @"
 `$env:PSModulePath = [Environment]::GetFolderPath('System') + '\WindowsPowerShell\v1.0\Modules'
 try {
   `$ErrorActionPreference = 'Stop'
-  if (@([Environment]::GetEnvironmentVariables().Keys) -match '^(COR_|COMPLUS_|DOTNET_)') { throw 'refusing: a .NET runtime variable is set' }
   [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
   `$b = (New-Object Net.WebClient).DownloadData('$Raw/$Sha/scripts/clearance-setup.ps1')
   `$h = -join ([Security.Cryptography.SHA256]::Create().ComputeHash(`$b) | ForEach-Object { `$_.ToString('x2') })
   if (`$h -ne '$Hash') { throw "refusing: the installer's SHA-256 is `$h, not the reviewed one" }
-  & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString(`$b))) -IssuerSha '$Sha' -InstallerSha256 '$Hash'$mode
+  & ([scriptblock]::Create([Text.Encoding]::UTF8.GetString(`$b))) -IssuerSha '$Sha' -InstallerSha256 '$Hash' -Repo '$Repo'$mode
 } catch { [Console]::Error.WriteLine(`$_.Exception.Message); exit 1 }$close
 "@
 }
 
-function New-OwnerCommand([string]$Sha, [string]$Hash, [switch]$Remove) {
+function New-OwnerCommand([string]$Sha, [string]$Hash, [string]$Repo = 'MrBinnacle/skills-clearance-lab', [switch]$Remove) {
   # The one line the owner pastes into an ordinary 64-bit PowerShell window.
-  $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((New-Loader $Sha $Hash -Remove:$Remove)))
-  "if (-not [Environment]::Is64BitProcess) { 'Use 64-bit Windows PowerShell' } else { Start-Process ([Environment]::GetFolderPath('System') + '\WindowsPowerShell\v1.0\powershell.exe') -Verb RunAs -ArgumentList '-NoProfile -EncodedCommand $enc' }"
+  $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((New-Loader $Sha $Hash $Repo -Remove:$Remove)))
+  "if (-not [Environment]::Is64BitProcess) { 'Use 64-bit Windows PowerShell' } else { `$s = [Environment]::GetFolderPath('System'); Start-Process `"`$s\WindowsPowerShell\v1.0\powershell.exe`" -Verb RunAs -WorkingDirectory `$s -ArgumentList '-NoProfile -EncodedCommand $enc' }"
 }
 
 function New-Security([bool]$dir, [string]$owner, [string[]]$grants) {
@@ -96,25 +100,26 @@ function New-Security([bool]$dir, [string]$owner, [string[]]$grants) {
 }
 
 function Get-SdForm($sec) {
-  # Owner, protection and every ACE with its rights and flags, as one comparable string.
-  $sidType = [Security.Principal.SecurityIdentifier]
-  $aces = @($sec.GetAccessRules($true, $true, $sidType) | ForEach-Object {
-    '{0}:{1}={2:x}/{3}/{4}/{5}' -f $_.AccessControlType, $_.IdentityReference.Value, [int64]$_.FileSystemRights,
-      [int]$_.InheritanceFlags, [int]$_.PropagationFlags, $_.IsInherited })
-  "owner=$($sec.GetOwner($sidType).Value);protected=$($sec.AreAccessRulesProtected);" + ($aces -join ';')
+  # The owner and the raw DACL in SDDL, every ACE included; auto-inheritance flags dropped.
+  $sec.GetSecurityDescriptorSddlForm('Owner, Access') -replace 'D:P(AI|AR)+', 'D:P'
+}
+
+function Read-Sd([string]$path) {
+  $a = [IO.File]::GetAttributes($path)
+  if ($a -band [IO.FileAttributes]::ReparsePoint) { throw "$path is a reparse point" }
+  if ($a -band [IO.FileAttributes]::Directory) { [IO.Directory]::GetAccessControl($path, 'Owner, Access') }
+  else { [IO.File]::GetAccessControl($path, 'Owner, Access') }
 }
 
 function Assert-Sd([string]$path, $want) {
-  $item = Get-Item -LiteralPath $path -Force
-  if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$path is a reparse point" }
-  $have = Get-SdForm (Get-Acl -LiteralPath $path)
+  $have = Get-SdForm (Read-Sd $path)
   if ($have -ne (Get-SdForm $want)) { throw "$path does not carry the expected owner and ACL: $have" }
 }
 
 function Set-Dir([string]$path, $sec) {
-  # Created with its final descriptor in one call, or (only when this setup created it) reset.
+  # Created with its final descriptor in one call, or reset; then compared exactly.
   if (Test-Path -LiteralPath $path) {
-    if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$path is a reparse point" }
+    [void](Read-Sd $path)   # refuses a reparse point before anything is written through it
     # A fresh copy each time: .NET writes only sections it marks modified, and a written object
     # is no longer marked. SetAccessControl writes owner and DACL; Set-Acl also wants the SACL.
     $copy = New-Object Security.AccessControl.DirectorySecurity
@@ -135,17 +140,27 @@ function Write-Secret([string]$path, [byte[]]$bytes, $sec) {
   Assert-Sd $path $sec
 }
 
+function Remove-Tree([string]$path) {
+  # Deletes a directory tree without following any link: a junction or symlink inside is
+  # removed as a link, and its target is left alone.
+  $a = [IO.File]::GetAttributes($path)
+  if ($a -band [IO.FileAttributes]::ReparsePoint) { if ($a -band [IO.FileAttributes]::Directory) { [IO.Directory]::Delete($path) } else { [IO.File]::Delete($path) }; return }
+  if (-not ($a -band [IO.FileAttributes]::Directory)) { [IO.File]::SetAttributes($path, 'Normal'); [IO.File]::Delete($path); return }
+  foreach ($c in [IO.Directory]::GetFileSystemEntries($path)) { Remove-Tree $c }
+  [IO.Directory]::Delete($path)
+}
+
 function Test-TaskSd([string]$sddl, [string]$agentSid) {
-  # $null when the descriptor is exactly: owner SYSTEM or Administrators; protected DACL;
-  # SYSTEM and Administrators full; the agent read and execute (generic or mapped form).
+  # $null when the descriptor is exactly: owner Administrators; protected DACL of plain allow
+  # ACEs: SYSTEM and Administrators full, the agent read and execute (generic or mapped form).
   $sd = New-Object Security.AccessControl.RawSecurityDescriptor($sddl)
-  if (-not $sd.Owner -or $sd.Owner.Value -notin $SY, $BA) { return "owner is $($sd.Owner)" }
+  if (-not $sd.Owner -or $sd.Owner.Value -ne $BA) { return "owner is $($sd.Owner)" }
   if (-not $sd.DiscretionaryAcl) { return 'no DACL' }
   if (-not ($sd.ControlFlags -band [Security.AccessControl.ControlFlags]::DiscretionaryAclProtected)) { return 'DACL is not protected' }
-  $want = @{ $SY = @(0x1F01FF, 0x10000000); $BA = @(0x1F01FF, 0x10000000); $agentSid = @(0x1200A9L, 0xA0000000L) }
+  $want = @{ $SY = @(0x1F01FFL, 0x10000000L); $BA = @(0x1F01FFL, 0x10000000L); $agentSid = @(0x1200A9L, 0xA0000000L) }
   $seen = @{}
   foreach ($ace in $sd.DiscretionaryAcl) {
-    if ($ace -isnot [Security.AccessControl.CommonAce] -or $ace.AceQualifier -ne 'AccessAllowed') { return "unexpected ACE $($ace.AceType)" }
+    if ($ace.AceType -ne 'AccessAllowed' -or $ace -isnot [Security.AccessControl.CommonAce]) { return "unexpected ACE $($ace.AceType)" }
     if ($ace.AceFlags -ne 'None') { return "ACE flags $($ace.AceFlags)" }
     $sid = $ace.SecurityIdentifier.Value
     $mask = [int64]$ace.AccessMask -band 0xFFFFFFFFL
@@ -156,15 +171,14 @@ function Test-TaskSd([string]$sddl, [string]$agentSid) {
   return $null
 }
 
-function Invoke-Exe([string]$exe, [string]$arguments, [string]$log) {
-  # Runs with an allowlisted environment: no user Git, Python or PATH settings reach it.
-  $p = New-Object Diagnostics.ProcessStartInfo($exe, $arguments)
+function Invoke-Exe([string]$exe, [string]$arguments, [string]$temp, [string]$log) {
+  # Runs with an allowlisted environment and a given temporary directory.
+  $p = New-Object Diagnostics.ProcessStartInfo
+  $p.FileName = $exe; $p.Arguments = $arguments
   $p.UseShellExecute = $false; $p.RedirectStandardOutput = $true; $p.RedirectStandardError = $true
   $p.WorkingDirectory = Split-Path $exe
-  $system = [Environment]::GetFolderPath('System')
   $p.EnvironmentVariables.Clear()
-  $tmp = [IO.Path]::GetTempPath()
-  foreach ($kv in @{ SystemRoot = [Environment]::GetFolderPath('Windows'); PATH = $system; TEMP = $tmp; TMP = $tmp
+  foreach ($kv in @{ SystemRoot = [Environment]::GetFolderPath('Windows'); PATH = [Environment]::GetFolderPath('System'); TEMP = $temp; TMP = $temp
                      GIT_CONFIG_NOSYSTEM = '1'; GIT_CONFIG_GLOBAL = 'NUL'; GIT_ATTR_NOSYSTEM = '1'; GIT_TERMINAL_PROMPT = '0' }.GetEnumerator()) {
     $p.EnvironmentVariables[$kv.Key] = $kv.Value
   }
@@ -176,16 +190,15 @@ function Invoke-Exe([string]$exe, [string]$arguments, [string]$log) {
   [pscustomobject]@{ Code = $proc.ExitCode; Out = $out; Err = $err.Result }
 }
 
-function Get-Pinned([hashtable]$pin, [string]$parent) {
-  # A complete copy of the pinned archive under $parent: downloaded into memory, refused unless
-  # it matches the pin, unpacked into a temporary directory and renamed into place.
-  $dest = Join-Path $parent $pin.Dir
+function Get-Pinned([hashtable]$pin, [string]$parent, [string]$temp) {
+  # The pinned archive under $parent, in a directory named for its digest: downloaded into
+  # memory, refused unless it matches, unpacked into a temporary directory, renamed into place.
+  $dest = Join-Path $parent "$($pin.Dir)-$($pin.Sha256.Substring(0, 16))"
   if (Test-Path -LiteralPath $dest) { return $dest }
   $b = (New-Object Net.WebClient).DownloadData($pin.Url)
   $h = -join ([Security.Cryptography.SHA256]::Create().ComputeHash($b) | ForEach-Object { $_.ToString('x2') })
   if ($h -ne $pin.Sha256) { throw "$($pin.Url) has SHA-256 $h, not the pinned $($pin.Sha256)" }
-  $tmp = "$dest.partial"
-  if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
+  $tmp = Join-Path $temp ([guid]::NewGuid().ToString('N'))
   Add-Type -AssemblyName System.IO.Compression
   $zip = New-Object IO.Compression.ZipArchive((New-Object IO.MemoryStream(, $b)))
   try {
@@ -203,22 +216,28 @@ function Get-Pinned([hashtable]$pin, [string]$parent) {
   $dest
 }
 
-function Get-Issuer([string]$git, [string]$sha, [string]$source, [string]$parent) {
-  # A complete checkout of exactly $sha, Git checking every object against it, renamed into place.
+function Get-Issuer([string]$git, [string]$sha, [string]$source, [string]$parent, [string]$temp) {
+  # A complete checkout of exactly $sha, Git checking every object, renamed into place.
   $dest = Join-Path $parent $sha
   if (Test-Path -LiteralPath $dest) { return $dest }
-  $tmp = "$dest.partial"
-  if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
+  $tmp = Join-Path $temp ([guid]::NewGuid().ToString('N'))
   $q = "`"$tmp`""
   $c = "-c safe.directory=* -c core.autocrlf=false -c core.attributesFile=NUL -c advice.detachedHead=false -C $q"
   foreach ($a in "init -q $q", "$c fetch -q --depth 1 --no-tags $source $sha", "$c checkout -q $sha",
                  "$c fsck --full --strict --no-dangling", "$c rev-parse HEAD") {
-    $r = Invoke-Exe $git $a
+    $r = Invoke-Exe $git $a $temp
     if ($r.Code) { throw "git $a failed ($($r.Code)): $($r.Err)" }
   }
   if ($r.Out.Trim() -ne $sha) { throw "checked out $($r.Out.Trim()), not $sha" }
   [IO.Directory]::Move($tmp, $dest)
   $dest
+}
+
+function Test-NotFound($err) {
+  # Task Scheduler reports a missing folder or task as HRESULT 0x80070002 or 0x80070003.
+  $e = $err.Exception
+  while ($e) { if ($e.HResult -in -2147024894, -2147024893) { return $true }; $e = $e.InnerException }
+  $false
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -234,40 +253,50 @@ $RunDir   = "$Root\run"
 $Receipts = "$Root\receipts"
 $Config   = "$Secret\app.json"
 $Status   = "$Receipts\last-run.json"
+$Machine  = [Environment]::MachineName
+$Identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$IsAdmin  = ([Security.Principal.WindowsPrincipal]$Identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
 if ($Service) {
-  # As the issuer account, from the task.
+  # As the issuer account, from the task; any other token is refused before anything is run.
+  if ($Identity.Name -ne "$Machine\$Svc" -or $IsAdmin -or $Identity.Groups.Value -contains $BA) {
+    throw "service mode runs only as $Machine\$Svc without administrator rights, not as $($Identity.Name)"
+  }
   $started = (Get-Date).ToUniversalTime().ToString('o')
   $log = "$Receipts\last-run.log"
-  [IO.File]::WriteAllText($log, "run $started, issuer $IssuerSha`r`n")
-  $py  = Get-Pinned $Pins.Python $RunDir
-  $git = Get-Pinned $Pins.Git $RunDir
-  [void][IO.Directory]::CreateDirectory("$RunDir\issuer")
-  $dir = Get-Issuer "$git\cmd\git.exe" $IssuerSha $Source "$RunDir\issuer"
-  $r = Invoke-Exe "$py\python.exe" "-I -S `"$dir\scripts\clearance.py`" --git `"$git\cmd\git.exe`" issue --repo $Repo --all --issuer app --app-config `"$Config`" --receipts `"$Receipts`"" $log
-  [IO.File]::WriteAllText($Status, (@{ started = $started; issuer = $IssuerSha; exit = $r.Code } | ConvertTo-Json))
-  exit $r.Code
+  [IO.File]::WriteAllText($log, "run $started, issuer $IssuerSha, $Repo`r`n")
+  $temp = "$RunDir\tmp-$([guid]::NewGuid().ToString('N'))"
+  [void][IO.Directory]::CreateDirectory($temp)
+  $code = 2
+  try {
+    $py  = Get-Pinned $Pins.Python $RunDir $temp
+    $git = Get-Pinned $Pins.Git $RunDir $temp
+    [void][IO.Directory]::CreateDirectory("$RunDir\issuer")
+    $dir = Get-Issuer "$git\cmd\git.exe" $IssuerSha $Source "$RunDir\issuer" $temp
+    $code = (Invoke-Exe "$py\python.exe" "-I -S `"$dir\scripts\clearance.py`" --git `"$git\cmd\git.exe`" issue --repo $Repo --all --issuer app --app-config `"$Config`" --receipts `"$Receipts`"" $temp $log).Code
+  } catch { [IO.File]::AppendAllText($log, "service failed: $($_.Exception.Message)`r`n") }
+  finally {
+    [IO.File]::WriteAllText($Status, (@{ started = $started; issuer = $IssuerSha; repo = $Repo; exit = $code } | ConvertTo-Json))
+    Remove-Tree $temp
+  }
+  exit $code
 }
 
-if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-  throw 'run this elevated, through the owner command'
-}
-$Me      = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$Machine = [Environment]::MachineName
-$HideKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList'
+if (-not $IsAdmin) { throw 'run this elevated, through the owner command' }
+$Me = $Identity.User.Value
 $sched = New-Object -ComObject Schedule.Service
 $sched.Connect()
-$hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64')
-$reg = $hklm.OpenSubKey($RegPath, $true)
-function Get-Rec([string]$name) { if ($reg) { $reg.GetValue($name) } }
-function Get-Account { try { $u = [ADSI]"WinNT://$Machine/$Svc,user"; [void]$u.Name; $u } catch { $null } }
-function Get-TaskFolder { try { $sched.GetFolder("\$Folder") } catch [Runtime.InteropServices.COMException] { if ($_.Exception.HResult -in -2147024894, -2147024893) { $null } else { throw } } }
-function Get-Task($f) { if (-not $f) { return $null }; try { $f.GetTask($TaskName) } catch [Runtime.InteropServices.COMException] { if ($_.Exception.HResult -eq -2147024894) { $null } else { throw } } }
-function Test-Ours($acct) { $acct -and (Get-Rec 'Nonce') -and ([string]$acct.Description -eq "Merge-clearance issuer $(Get-Rec 'Nonce')") }
+function Get-Account { try { Get-LocalUser -Name $Svc } catch [Microsoft.PowerShell.Commands.UserNotFoundException] { $null } }
+function Get-TaskFolder { try { $sched.GetFolder("\$Folder") } catch { if (Test-NotFound $_) { $null } else { throw } } }
+function Get-Task($f) { try { $f.GetTask($TaskName) } catch { if (Test-NotFound $_) { $null } else { throw } } }
+$SidFile = "$Root\account.sid"
+$RootSd  = New-Security $true $BA "$SY=FullControl", "$BA=FullControl", "$BU=ReadAndExecute"
+$SidSd   = New-Security $false $BA "$SY=FullControl", "$BA=FullControl", "$BU=Read"
 
-function Stop-Issuer {
-  # No new start, the running instance stopped, and nothing left running from run\.
-  $t = Get-Task (Get-TaskFolder)
+function Stop-Issuer([string]$svcSid) {
+  # No new start, the running instance stopped, and no process of the issuer account left.
+  $f = Get-TaskFolder
+  $t = if ($f) { Get-Task $f }
   if ($t) {
     $t.Enabled = $false
     $t.Stop(0)
@@ -275,79 +304,81 @@ function Stop-Issuer {
     while ($t.GetInstances(0).Count -and (Get-Date) -lt $deadline) { Start-Sleep 1 }
     if ($t.GetInstances(0).Count) { throw 'the issuer task did not stop' }
   }
-  foreach ($p in Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$RunDir\", [StringComparison]::OrdinalIgnoreCase) }) {
-    $r = Invoke-CimMethod -InputObject $p -MethodName Terminate
-    if ($r.ReturnValue) { throw "could not stop $($p.ExecutablePath) (pid $($p.ProcessId))" }
+  if (-not $svcSid) { return }
+  foreach ($p in Get-CimInstance Win32_Process) {
+    $o = Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -ErrorAction SilentlyContinue
+    if ($o -and $o.Sid -eq $svcSid) {
+      $r = Invoke-CimMethod -InputObject $p -MethodName Terminate
+      if ($r.ReturnValue) { throw "could not stop issuer process $($p.Name) (pid $($p.ProcessId))" }
+    }
   }
 }
 
-# What exists, and whether this setup created it.
+# What exists, and whether it is tied to this setup's anchor.
+$recorded = $null
+if ((Test-Path -LiteralPath $Root) -and (Test-Path -LiteralPath $SidFile)) {
+  Assert-Sd $SidFile $SidSd
+  $recorded = [IO.File]::ReadAllText($SidFile).Trim()
+}
 $acct = Get-Account
-if ($acct -and -not (Test-Ours $acct)) { throw "a local account named $Svc exists that this setup did not create; nothing was changed" }
-if ((Get-TaskFolder) -and (Get-Rec 'Folder') -ne 1) { throw "a task folder \$Folder exists that this setup did not create; nothing was changed" }
-if ((Test-Path -LiteralPath $Root) -and (Get-Rec 'Root') -ne 1) { throw "$Root exists but this setup did not create it; nothing was changed" }
+if ($acct -and $acct.SID.Value -ne $recorded) {
+  throw "a local account named $Svc exists that this setup has not recorded; nothing was changed. If an earlier setup stopped right after creating it, delete it (Remove-LocalUser $Svc) and run again."
+}
+$folder = Get-TaskFolder
+if ($folder) {
+  $bad = Test-TaskSd $folder.GetSecurityDescriptor(5) $Me
+  if ($bad) { throw "a task folder \$Folder exists that this setup did not create ($bad); nothing was changed" }
+}
 
 if ($Remove) {
-  if (-not $reg) { 'This setup has recorded nothing on this machine; nothing was removed.'; return }
-  Stop-Issuer
-  $f = Get-TaskFolder
-  if ($f) { if (Get-Task $f) { $f.DeleteTask($TaskName, 0) }; $sched.GetFolder('\').DeleteFolder($Folder, 0) }
-  if ($acct) {
-    $sid = (New-Object Security.Principal.SecurityIdentifier($acct.objectSid.Value, 0)).Value
-    Get-CimInstance Win32_UserProfile | Where-Object SID -eq $sid | Remove-CimInstance
-    ([ADSI]"WinNT://$Machine").Delete('user', $Svc)
+  Stop-Issuer $recorded
+  if ($folder) {
+    if (Get-Task $folder) { $folder.DeleteTask($TaskName, 0) }
+    $sched.GetFolder('\').DeleteFolder($Folder, 0)
   }
-  Remove-ItemProperty -Path $HideKey -Name $Svc -ErrorAction SilentlyContinue
-  if (Test-Path -LiteralPath $Root) { Remove-Item -LiteralPath $Root -Recurse -Force }
-  $reg.Dispose(); $hklm.DeleteSubKeyTree($RegPath)
+  if ($acct) {
+    Get-CimInstance Win32_UserProfile | Where-Object SID -eq $acct.SID.Value | Remove-CimInstance
+    Remove-LocalUser -SID $acct.SID
+  }
+  # Renamed first, so an interrupted removal leaves no half-deleted tree at the live name.
+  if (Test-Path -LiteralPath $Root) { [IO.Directory]::Move($Root, "$Root.removing-$([guid]::NewGuid().ToString('N'))") }
+  foreach ($d in [IO.Directory]::GetDirectories((Split-Path $Root), 'skills-clearance.removing-*')) { Remove-Tree $d }
   if ((Get-TaskFolder) -or (Get-Account) -or (Test-Path -LiteralPath $Root)) { throw 'removal is incomplete; run it again' }
   'Removed the task, the account and its profile, and the directory with the App key.'
   'Now delete the App on GitHub: Settings > Developer settings > GitHub Apps > the App > Advanced > Delete GitHub App.'
   return
 }
 
-# 1. The provenance record, before anything it records is created.
-if (-not $reg) {
-  $rs = New-Object Security.AccessControl.RegistrySecurity
-  $rs.SetAccessRuleProtection($true, $false)
-  $rs.SetOwner((New-Object Security.Principal.SecurityIdentifier($BA)))
-  foreach ($sid in $SY, $BA) {
-    $rs.AddAccessRule((New-Object Security.AccessControl.RegistryAccessRule((New-Object Security.Principal.SecurityIdentifier($sid)),
-      'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
-  }
-  $reg = $hklm.CreateSubKey($RegPath, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, $rs)
-}
-if (-not (Get-Rec 'Nonce')) { $reg.SetValue('Nonce', [guid]::NewGuid().ToString('N')) }
+# 1. The anchor directory.
+Set-Dir $Root $RootSd
 
-# 2. The issuer account, identified by the recorded nonce in its description.
+# 2. The issuer account, recorded by SID in the anchor.
 $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
 $bytes = New-Object byte[] 24
 $rng.GetBytes($bytes)
 $plain = [Convert]::ToBase64String($bytes) + 'aA1!'
-if (-not $acct) {
-  $acct = ([ADSI]"WinNT://$Machine").Create('user', $Svc)
-  $acct.SetPassword($plain)
-  $acct.Put('Description', "Merge-clearance issuer $(Get-Rec 'Nonce')")
-  $acct.Put('UserFlags', 0x10000 -bor 0x40 -bor 0x200)   # password never expires, cannot change, normal account
-  $acct.SetInfo()
-} else { $acct.SetPassword($plain); $acct.SetInfo() }
-$SvcSid = (New-Object Security.Principal.SecurityIdentifier($acct.objectSid.Value, 0)).Value
-$reg.SetValue('AccountSid', $SvcSid)
-if (-not (Test-Path $HideKey)) { New-Item -Path $HideKey -Force | Out-Null }
-Set-ItemProperty -Path $HideKey -Name $Svc -Value 0 -Type DWord
+if ($acct) { $u = [ADSI]"WinNT://$Machine/$Svc,user"; $u.SetPassword($plain); $u.SetInfo() }
+else {
+  $u = ([ADSI]"WinNT://$Machine").Create('user', $Svc)
+  $u.SetPassword($plain)
+  $u.Put('Description', 'Merge-clearance issuer: the only account that reads the GitHub App key')
+  $u.Put('UserFlags', 0x10000 -bor 0x40 -bor 0x200)   # password never expires, cannot change, normal account
+  $u.SetInfo()
+  $acct = Get-Account
+  if (Test-Path -LiteralPath $SidFile) { [IO.File]::Delete($SidFile) }
+  Write-Secret $SidFile ([Text.Encoding]::ASCII.GetBytes($acct.SID.Value)) $SidSd
+}
+$SvcSid = $acct.SID.Value
 
-# 3. Directories, each owned by Administrators with a protected ACL, checked exactly.
-Stop-Issuer
-$reg.SetValue('Root', 1, 'DWord')
-Set-Dir $Root (New-Security $true $BA "$SY=FullControl", "$BA=FullControl", "$BU=ReadAndExecute")
-$SecretSd = New-Security $true $BA "$SY=FullControl", "$BA=FullControl", "$SvcSid=Read"
-$FileSd   = New-Security $false $BA "$SY=FullControl", "$BA=FullControl", "$SvcSid=Read"
-Set-Dir $Secret $SecretSd
+# 3. Directories, each owned by Administrators with a protected ACL, compared exactly.
+Stop-Issuer $SvcSid
+$FileSd = New-Security $false $BA "$SY=FullControl", "$BA=FullControl", "$SvcSid=Read"
+Set-Dir $Secret (New-Security $true $BA "$SY=FullControl", "$BA=FullControl", "$SvcSid=Read")
 Set-Dir $RunDir (New-Security $true $BA "$SY=FullControl", "$BA=FullControl", "$SvcSid=Modify", "$BU=ReadAndExecute")
 Set-Dir $Receipts (New-Security $true $BA "$SY=FullControl", "$BA=FullControl", "$SvcSid=Modify", "$BU=ReadAndExecute")
 
 # 4. The App key. app.json is written last, so it marks a finished enrollment; leftovers of an
-#    interrupted one are discarded.
+#    interrupted one are discarded. Nothing from GitHub's answer reaches an error message.
 if (-not (Test-Path -LiteralPath $Config)) {
   foreach ($f in [IO.Directory]::GetFiles($Secret)) { [IO.File]::Delete($f) }
   'Open scripts\clearance-app.html (from the repository) in your browser, press Continue, then'
@@ -357,34 +388,38 @@ if (-not (Test-Path -LiteralPath $Config)) {
   $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($codeSec)
   try { $code = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
   if ($code -notmatch '^[0-9A-Za-z_-]{1,100}$') { throw 'that is not a manifest code' }
-  $req = [Net.HttpWebRequest]::Create("https://api.github.com/app-manifests/$code/conversions")
-  Remove-Variable code
-  $req.Method = 'POST'; $req.Accept = 'application/vnd.github+json'; $req.UserAgent = 'skills-clearance-setup'; $req.ContentLength = 0
-  try { $resp = $req.GetResponse() } catch { throw 'GitHub refused the code (it is single-use and expires after an hour)' }
-  $reader = New-Object IO.StreamReader($resp.GetResponseStream())
-  Add-Type -AssemblyName System.Web.Extensions
-  $app = (New-Object Web.Script.Serialization.JavaScriptSerializer).DeserializeObject($reader.ReadToEnd())
-  $reader.Dispose(); $resp.Dispose()
-  $perms = (@($app['permissions'].Keys | Sort-Object | ForEach-Object { "$_=$($app['permissions'][$_])" })) -join ','
+  try {
+    $req = [Net.HttpWebRequest]::Create("https://api.github.com/app-manifests/$code/conversions")
+    $req.Method = 'POST'; $req.Accept = 'application/vnd.github+json'; $req.UserAgent = 'skills-clearance-setup'; $req.ContentLength = 0
+    $resp = $req.GetResponse()
+    $reader = New-Object IO.StreamReader($resp.GetResponseStream())
+    try { $body = $reader.ReadToEnd() } finally { $reader.Dispose(); $resp.Dispose() }
+    Add-Type -AssemblyName System.Web.Extensions
+    $app = (New-Object Web.Script.Serialization.JavaScriptSerializer).DeserializeObject($body)
+    $perms = (@($app['permissions'].Keys | Sort-Object | ForEach-Object { "$_=$($app['permissions'][$_])" })) -join ','
+    $summary = "App $($app['slug']) (id $($app['id'])), owner $($app['owner']['login']), permissions [$perms], events [$(@($app['events']) -join ',')]"
+    $pem = [string]$app['pem']
+  } catch { throw 'GitHub did not return a usable App for that code (it is single-use and expires after an hour); no details are shown because the answer may hold the key' }
+  finally { Remove-Variable code, body -ErrorAction SilentlyContinue }
   if ($perms -ne 'metadata=read,pull_requests=read,statuses=write' -or @($app['events']).Count -or $app['owner']['login'] -ne $Repo.Split('/')[0]) {
-    throw "App $($app['slug']) has permissions [$perms], events [$(@($app['events']) -join ',')], owner $($app['owner']['login']); not stored. Delete it on GitHub."
+    throw "$summary is not the App this setup expects; nothing was stored. Delete it on GitHub."
   }
-  Write-Secret "$Secret\app.pem" ([Text.Encoding]::ASCII.GetBytes($app['pem'])) $FileSd
+  Write-Secret "$Secret\app.pem" ([Text.Encoding]::ASCII.GetBytes($pem)) $FileSd
   Write-Secret $Config ([Text.Encoding]::UTF8.GetBytes((@{ app_id = $app['id']; slug = $app['slug']; key = "$Secret\app.pem" } | ConvertTo-Json))) $FileSd
-  "Created App $($app['slug']) (id $($app['id'])) with $perms and no events."
-  "Now open https://github.com/apps/$($app['slug'])/installations/new, choose 'Only select repositories', pick $($Repo.Split('/')[1]), and Install."
-  Remove-Variable app
+  Remove-Variable pem, app
+  "Created $summary."
+  "Now open https://github.com/apps/$(($summary -split ' ')[1])/installations/new, choose 'Only select repositories', pick $($Repo.Split('/')[1]), and Install."
   [void](Read-Host 'Press Enter once it is installed')
 }
 foreach ($f in [IO.Directory]::GetFiles($Secret)) { Assert-Sd $f $FileSd }
 
-# 5. The task: the service loader as the issuer account, least privilege.
+# 5. The task, registered disabled and enabled only after both descriptors read back.
 $TaskSddl = "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FRFX;;;$Me)"
-$reg.SetValue('Folder', 1, 'DWord')
 $f = Get-TaskFolder
-if (-not $f) { $f = $sched.GetFolder('\').CreateFolder($Folder, $TaskSddl) }
-$f.SetSecurityDescriptor($TaskSddl, 0)
+if ($f) { $bad = Test-TaskSd $f.GetSecurityDescriptor(5) $Me; if ($bad) { throw "the task folder changed during setup ($bad)" } }
+else { $f = $sched.GetFolder('\').CreateFolder($Folder, $TaskSddl) }
 $def = $sched.NewTask(0)
+$def.Settings.Enabled = $false
 $def.Settings.ExecutionTimeLimit = 'PT30M'
 $def.Settings.MultipleInstances = 2   # ignore a new start while one runs
 $def.Settings.DisallowStartIfOnBatteries = $false
@@ -392,7 +427,7 @@ $def.Settings.StopIfGoingOnBatteries = $false
 $def.Principal.RunLevel = 0
 $action = $def.Actions.Create(0)
 $action.Path = "$System\WindowsPowerShell\v1.0\powershell.exe"
-$action.Arguments = '-NoProfile -NonInteractive -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((New-Loader $IssuerSha $InstallerSha256 -Service)))
+$action.Arguments = '-NoProfile -NonInteractive -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((New-Loader $IssuerSha $InstallerSha256 $Repo -Service)))
 $action.WorkingDirectory = $System
 # 0x16: create or update, and do not add an entry for the run-as account.
 [void]$f.RegisterTaskDefinition($TaskName, $def, 0x16, "$Machine\$Svc", $plain, 1, $TaskSddl)
@@ -400,23 +435,24 @@ Remove-Variable plain, bytes
 $task = Get-Task $f
 foreach ($o in $f, $task) {
   $bad = Test-TaskSd $o.GetSecurityDescriptor(5) $Me
-  if ($bad) { $task.Enabled = $false; throw "the task's security descriptor: $bad; the task is disabled and was not run" }
+  if ($bad) { throw "the task's security descriptor: $bad; the task stays disabled" }
 }
+$task.Enabled = $true
 
-# 6. One run, observed to its end.
+# 6. One run, observed to its end; only evidence written by this run counts.
+foreach ($p in $Status, "$Receipts\app-readback.json") { if (Test-Path -LiteralPath $p) { [IO.File]::Delete($p) } }
 $start = Get-Date
 [void]$task.Run($null)
 $deadline = $start.AddMinutes(35)
-while ((Get-Date) -lt $deadline -and ($task.GetInstances(0).Count -or $task.LastRunTime -lt $start.AddSeconds(-1))) { Start-Sleep 3 }
+do { Start-Sleep 3 } while ((Get-Date) -lt $deadline -and ($task.GetInstances(0).Count -or -not (Test-Path -LiteralPath $Status)))
 if ($task.GetInstances(0).Count) { throw 'the first run did not finish within 35 minutes; see the log' }
-$readback = "$Receipts\app-readback.json"
-$st = if (Test-Path $Status) { Get-Content $Status -Raw | ConvertFrom-Json }
 ''
 "Task \$Folder\$TaskName (issuer $IssuerSha, $Repo): result $($task.LastTaskResult); startable by your account."
 "Receipts and log: $Receipts"
 if (Test-Path "$Receipts\last-run.log") { Get-Content -Tail 8 "$Receipts\last-run.log" }
-$fresh = $st -and [datetime]$st.started -ge $start.ToUniversalTime().AddSeconds(-5) -and (Test-Path $readback) -and (Get-Item $readback).LastWriteTime -ge $start.AddSeconds(-5)
-if (-not $fresh) { throw 'SETUP INCOMPLETE: the first run did not reach the App scope readback' }
-if ((Get-Content $readback -Raw | ConvertFrom-Json).problems) { throw 'SETUP INCOMPLETE: the App scope readback found problems (above)' }
-if ($st.exit -eq 2) { throw 'SETUP INCOMPLETE: the issuer failed on a pull request (exit 2; see the log)' }
+$st = if (Test-Path -LiteralPath $Status) { Get-Content $Status -Raw | ConvertFrom-Json }
+if (-not $st -or $st.issuer -ne $IssuerSha -or $st.repo -ne $Repo) { throw 'SETUP INCOMPLETE: no status from this run' }
+if (-not (Test-Path "$Receipts\app-readback.json")) { throw 'SETUP INCOMPLETE: the run did not reach the App scope readback' }
+if ((Get-Content "$Receipts\app-readback.json" -Raw | ConvertFrom-Json).problems) { throw 'SETUP INCOMPLETE: the App scope readback found problems' }
+if ($st.exit -notin 0, 1, 3) { throw "SETUP INCOMPLETE: the issuer failed (exit $($st.exit); see the log)" }
 "SETUP OK: the App reads back as scoped; issuer exit $($st.exit) (0 all cleared, 1 some refused, 3 some moved)."

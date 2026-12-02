@@ -48,6 +48,10 @@ Usage:
   python -I scripts/clearance.py issue --repo OWNER/NAME (--pr N | --all) [--issuer app|gh]
          [--app-config FILE] [--receipts DIR] [--dry-run]
   python -I scripts/clearance.py merge --repo OWNER/NAME --pr N --receipt FILE
+
+`issue` exits 0 when every pull request was cleared, 1 when any was refused, 3 when any moved
+while it was checked, and 2 on any operational failure (no App token, no pull-request list, an
+exception on one pull request), which outranks the others.
 """
 
 import argparse
@@ -561,23 +565,28 @@ def issue_one(api, repo, pr, policy_path, args, state=None):
 def issue(args):
     if args.receipts:
         Path(args.receipts).mkdir(parents=True, exist_ok=True)
-    api = (app_api(Path(args.app_config), args.repo, Path(args.receipts) if args.receipts else None)
-           if args.issuer == "app" else gh_api())
-    api.login = (api.principal.split(":", 1)[1] + "[bot]") if args.issuer == "app" else api.principal[3:]
-    prs = [p["number"] for p in api.pages(f"/repos/{args.repo}/pulls?state=open")] if args.all else [args.pr]
-    code = 0
+    try:
+        api = (app_api(Path(args.app_config), args.repo, Path(args.receipts) if args.receipts else None)
+               if args.issuer == "app" else gh_api())
+        api.login = (api.principal.split(":", 1)[1] + "[bot]") if args.issuer == "app" else api.principal[3:]
+        prs = [p["number"] for p in api.pages(f"/repos/{args.repo}/pulls?state=open")] if args.all else [args.pr]
+    except (Exception, SystemExit) as e:  # no issuer or no list: an operational failure, never a refusal
+        print(f"issuer could not start: {e}\n{traceback.format_exc()}", file=sys.stderr)
+        return 2
+    outcomes = set()
     for n in prs:
         state = {}
         try:
             r = issue_one(api, args.repo, n, DEFAULT_POLICY, args, state)
-            code = max(code, 0 if r["result"] == "pass" else 3 if r["result"] == "moved" else 1)
+            outcomes.add(0 if r["result"] == "pass" else 3 if r["result"] == "moved" else 1)
         except Exception:  # one pull request's failure does not stop the others, and is never a pass
             what = ("status posted, but the receipt was not saved" if state.get("posted")
                     else "issuance state UNKNOWN: a status may have been posted" if state.get("posting")
                     else "evaluation failed, nothing posted")
             print(f"PR {n}: {what}\n{traceback.format_exc()}", file=sys.stderr)
-            code = max(code, 2)
-    return code
+            outcomes.add(2)
+    # 2 (an operational failure) outranks 1 (a refusal), which outranks 3 (moved) and 0.
+    return next((c for c in (2, 1, 3) if c in outcomes), 0)
 
 
 def merge(args):

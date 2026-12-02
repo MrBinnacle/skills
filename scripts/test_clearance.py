@@ -268,6 +268,42 @@ def merge_readback_cases(t: Path, receipt):
         clearance.gh_api = saved
 
 
+def exit_code_cases():
+    """`issue` reports an operational failure as 2, whatever else happened in the batch."""
+    saved_gh, saved_one = clearance.gh_api, clearance.issue_one
+
+    class Listing(FakeApi):
+        def __init__(self, prs):
+            self.principal, self.prs = "gh:t", prs
+
+        def pages(self, path):
+            if self.prs is None:
+                raise clearance.ApiError(502, "bad gateway")
+            return [{"number": n} for n in self.prs]
+
+    def one(results):
+        def f(api, repo, n, policy, args, state):
+            if results[n] == "boom":
+                raise RuntimeError("evaluation failed")
+            return {"result": results[n]}
+        return f
+    args = type("A", (), {"repo": "o/r", "all": True, "pr": None, "issuer": "gh", "receipts": None})()
+    try:
+        for name, prs, results, want in (
+                ("a failed pull-request listing", None, {}, 2),
+                ("a moved pull request and an evaluation error", [1, 2], {1: "moved", 2: "boom"}, 2),
+                ("a refusal and a moved pull request", [1, 2], {1: "fail", 2: "moved"}, 1),
+                ("only moved pull requests", [1], {1: "moved"}, 3),
+                ("only cleared pull requests", [1, 2], {1: "pass", 2: "pass"}, 0)):
+            clearance.gh_api = lambda prs=prs: Listing(prs)
+            clearance.issue_one = one(results)
+            with contextlib.redirect_stderr(io.StringIO()):
+                got = clearance.issue(args)
+            yield f"issue exits {want} after {name}", got == want
+    finally:
+        clearance.gh_api, clearance.issue_one = saved_gh, saved_one
+
+
 def signing_cases(t: Path):
     """The App JWT signature: RS256 in the standard library, checked against OpenSSL."""
     openssl = shutil.which("openssl")
@@ -422,7 +458,7 @@ def main() -> int:
         t = Path(t)
         for name, ok in [*decision_cases(t), *tree_cases(t), *identity_cases(t), *merge_cases(),
                          *issuance_cases(t), *obligation_protocol_cases(t),
-                         *signing_cases(t), *setup_cases()]:
+                         *signing_cases(t), *exit_code_cases(), *setup_cases()]:
             print(("PASS " if ok else "FAIL ") + name)
             failed += not ok
     return 1 if failed else 0
