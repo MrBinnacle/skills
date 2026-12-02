@@ -1,11 +1,16 @@
 """Offline tests for scripts/clearance.py: trusted obligation code, exact candidate bytes,
-issuer identity, and the test-merge binding.
+issuer identity, the test-merge binding, and issuance end to end against a local Git remote
+and a fake GitHub API.
 
-The GitHub half (App issuance, ruleset refusal, merge readback) is exercised live in the
-disposable lab; see MRB-309 for those receipts.
+Not covered here: App issuance, the App scope readback against GitHub, and the ruleset's
+refusals. Those run live in the disposable lab and are recorded on MRB-309; until the App
+receipts exist there, they are pending.
 """
 
+import contextlib
+import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -13,7 +18,8 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from clearance import DEFAULT_POLICY, decide, identity, materialize, test_merge  # noqa: E402
+import clearance  # noqa: E402
+from clearance import DEFAULT_POLICY, decide, identity, materialize, test_merge, unsafe_path  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 POLICY = json.loads(DEFAULT_POLICY.read_text(encoding="utf-8"))
@@ -40,6 +46,10 @@ def git(g, *args, input=None):
                           check=True).stdout.decode().strip()
 
 
+def stub_checker(mark: Path) -> str:
+    return f"from pathlib import Path\ndef check(root):\n    Path({str(mark)!r}).touch()\n    return []\n"
+
+
 def decision_cases(t: Path):
     base = copy_tree(t / "base")
 
@@ -55,12 +65,13 @@ def decision_cases(t: Path):
     yield "missing pi-package is refused", any("lacks pi-package" in x for x in r)
     r = cand("ext", lambda c: edit_manifest(c, lambda m: m["pi"].pop("extensions")), ["package.json"])
     yield "missing pi.extensions is refused", any("pi.extensions" in x for x in r)
+    r = cand("esc", lambda c: edit_manifest(c, lambda m: m["pi"]["skills"].append("../outside")), ["package.json"])
+    yield "a manifest path that leaves the package is refused", any("leave the package" in x for x in r)
 
     # The candidate replaces its own checker with an unconditional pass that also leaves a mark.
     mark = t / "candidate-code-ran"
     def cheat(c):
-        (c / "scripts/test_pi_manifest.py").write_text(
-            f"from pathlib import Path\ndef check(root):\n    Path({str(mark)!r}).touch()\n    return []\n")
+        (c / "scripts/test_pi_manifest.py").write_text(stub_checker(mark))
         edit_manifest(c, lambda m: m["keywords"].remove("pi-package"))
     r = cand("cheat", cheat, ["scripts/test_pi_manifest.py", "package.json"])
     yield "checker swap is refused as self-verification", any("changes its own verification" in x for x in r)
@@ -68,8 +79,9 @@ def decision_cases(t: Path):
     yield "the candidate's checker is never executed", not mark.exists()
     r = cand("del", lambda c: (c / "scripts/test_pi_manifest.py").unlink(), ["scripts/test_pi_manifest.py"])
     yield "deleting the checker is refused", any("changes its own verification" in x for x in r)
-    r = cand("help", None, ["scripts/validate_scoreboard.py"])
-    yield "changing a trusted helper is refused", any("validate_scoreboard.py" in x for x in r)
+    for i, rel in enumerate(("scripts/validate_scoreboard.py", "scripts/clearance.py", "scripts/clearance-policy.json")):
+        r = cand(f"prot{i}", None, [rel])
+        yield f"changing {rel} is refused", any(rel in x for x in r)
     r = cand("wf", None, [".github/workflows/x.yml"])
     yield "adding a workflow is refused", any(".github/workflows/x.yml" in x for x in r)
     nobase = t / "nobase"
@@ -112,15 +124,28 @@ def tree_cases(t: Path):
         "a reserved device name": f"100644 blob {ignored}\tcon.txt\n",
         "a stream-name colon": f"100644 blob {ignored}\tx:y\n",
         "a trailing dot": f"100644 blob {ignored}\tx.\n",
+        "a short-name alias": f"100644 blob {ignored}\tSKILLS~1\n",
     }
-    for name, line in hostile.items():
+    for i, (name, line) in enumerate(hostile.items()):
         try:
             c = commit([line])
-        except subprocess.CalledProcessError:
-            yield f"{name} cannot even be built here (git refused it)", True
+        except subprocess.CalledProcessError as e:
+            yield f"{name}: fixture could not be built ({e.stderr!r})", False
             continue
-        r = materialize(g, c, t / f"h{len(name)}{name[2:5]}")
+        r = materialize(g, c, t / f"hostile{i}")
         yield f"{name} is refused", len(r) == 1 and "unsupported tree entry" in r[0]
+    empty = git(g, "mktree", input=b"")
+    r = materialize(g, commit([f"040000 tree {empty}\tvoid\n"]), t / "void")
+    yield "an empty directory is refused", any("empty directory" in x for x in r)
+    saved = clearance.MAX_BYTES
+    clearance.MAX_BYTES = 5
+    r = materialize(g, good, t / "big")
+    clearance.MAX_BYTES = saved
+    yield "a tree over the byte limit is refused before writing", \
+        any("too large" in x for x in r) and not (t / "big").exists()
+    for name in ("COM\u00b9", "conin$", "CONOUT$.txt", "PROGRA~1", "a/LPT\u00b3.log"):
+        yield f"{name!r} is refused by name", unsafe_path(name) is not None
+    yield "an ordinary path is accepted", unsafe_path("skills/meta/x/SKILL.md") is None
     r = materialize(g, commit([f"100644 blob {ignored}\tA\n", f"100644 blob {ignored}\ta\n"]), t / "fold")
     yield "names that fold together are refused", any("folds onto" in x for x in r)
     yield "a refused tree writes nothing", not (t / "fold").exists()
@@ -142,33 +167,136 @@ def identity_cases(t: Path):
     with open(root / "scripts/validate_scoreboard.py", "a", encoding="utf-8") as f:
         f.write("\n# weakened\n")
     yield "a trusted-code change rotates the context", identity(pol, root)[1] != id1
+    pol.write_text(json.dumps({**POLICY, "trusted": ["../outside.py"]}), encoding="utf-8")
+    try:
+        identity(pol, root)
+        yield "a trusted path outside scripts/ is refused", False
+    except ValueError:
+        yield "a trusted path outside scripts/ is refused", True
 
 
 def merge_cases():
-    B, H, T = "b" * 40, "h" * 40, "t" * 40
+    B, H, T, M = "b" * 40, "h" * 40, "t" * 40, "m" * 40
+    pr = {"mergeable": True, "merge_commit_sha": M}
 
-    def fake(parents, tree, mergeable=True, head=H):
-        pulls = {"mergeable": mergeable, "merge_commit_sha": "m" * 40, "head": {"sha": head}}
-        commit = {"parents": [{"sha": s} for s in parents], "commit": {"tree": {"sha": tree}}}
-        return lambda path: commit if "/commits/" in path else pulls
+    def tm(parents=(B, H), tree=T, p=pr, ref=M):
+        return test_merge(p, ref, lambda sha: (list(parents), tree), B, H, T)
 
-    yield "a test merge of [base, head] with the verified tree passes", \
-        test_merge(fake([B, H], T), "o/r", 1, B, H, T, tries=1, wait=0) == []
-    yield "other parents are refused", \
-        any("parents" in x for x in test_merge(fake([H, B], T), "o/r", 1, B, H, T, tries=1, wait=0))
-    yield "another tree is refused", \
-        any("tree" in x for x in test_merge(fake([B, H], "u" * 40), "o/r", 1, B, H, T, tries=1, wait=0))
-    yield "no test merge is refused", \
-        any("no clean" in x for x in test_merge(fake([B, H], T, None), "o/r", 1, B, H, T, tries=1, wait=0))
-    yield "a moved head is refused", \
-        any("moved" in x for x in test_merge(fake([B, H], T, head="x" * 40), "o/r", 1, B, H, T, tries=1, wait=0))
+    yield "a test merge of [base, head] with the verified tree passes", tm() == []
+    yield "other parents are refused", any("parents" in x for x in tm(parents=(H, B)))
+    yield "another tree is refused", any("tree" in x for x in tm(tree="u" * 40))
+    yield "no test merge is refused", any("no clean" in x for x in tm(p={**pr, "mergeable": None}))
+    yield "a moved test merge ref is refused", any("moved" in x for x in tm(ref="x" * 40))
+
+
+class FakeApi:
+    """GitHub as the issuer sees it: one pull request, and a record of posted statuses."""
+
+    def __init__(self, pr):
+        self.pr, self.posted, self.principal, self.login = pr, [], "fake", "fake"
+
+    def __call__(self, method, path, body=None):
+        if method == "POST":
+            self.posted.append(body)
+            return {}
+        if "/statuses" in path:
+            return []
+        return self.pr
+
+    def pages(self, path):
+        return [self.pr]
+
+
+def issuance_cases(t: Path):
+    """issue_one end to end: real Git objects in a local remote, a fake API, the real ROOT."""
+    remote = t / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    work = copy_tree(t / "work")
+    w = lambda *a: git(work, *a)  # noqa: E731
+    w("init", "-q", "-b", "main")
+    w("add", "-A")
+    w("commit", "-q", "-m", "base")
+    base = w("rev-parse", "HEAD")
+    w("push", "-q", str(remote), "main")
+    mark = t / "e2e-candidate-code-ran"
+
+    def candidate(n, change, merge_tree=None):
+        w("checkout", "-q", "-B", f"c{n}", base)
+        change(work)
+        w("add", "-A")
+        w("commit", "-q", "-m", f"c{n}")
+        head = w("rev-parse", "HEAD")
+        merge = w("commit-tree", merge_tree or w("rev-parse", "HEAD^{tree}"), "-p", base, "-p", head, "-m", "m")
+        w("push", "-q", "-f", str(remote), f"{head}:refs/heads/c{n}", f"{merge}:refs/pull/{n}/merge")
+        return head, merge
+
+    def issue(n, head, merge, base_ref="main"):
+        api = FakeApi({"state": "open", "head": {"sha": head, "repo": {"full_name": "o/r"}},
+                       "base": {"ref": base_ref}, "mergeable": True, "merge_commit_sha": merge})
+        args = type("A", (), {"dry_run": False, "receipts": None})()
+        with contextlib.redirect_stdout(io.StringIO()):
+            return clearance.issue_one(api, "o/r", n, DEFAULT_POLICY, args), api.posted
+
+    saved, clearance.REMOTE = clearance.REMOTE, str(remote)
+    try:
+        context = identity(DEFAULT_POLICY)[2]
+        h, m = candidate(1, lambda c: (c / "README.md").write_text("ok\n"))
+        r, posted = issue(1, h, m)
+        yield "e2e: a legit candidate gets success under the identity context", \
+            r["result"] == "pass" and posted == [{"state": "success", "context": context,
+                                                 "description": "pass: all obligations passed"}]
+
+        def cheat(c):
+            (c / "scripts/test_pi_manifest.py").write_text(stub_checker(mark))
+            (c / ".github").mkdir(exist_ok=True)
+            (c / ".github/x.yml").write_text("on: push\n")
+        h, m = candidate(2, cheat)
+        r, posted = issue(2, h, m)
+        yield "e2e: checker and workflow changes are found in the real diff and refused", \
+            [p["state"] for p in posted] == ["failure"] and \
+            {"changes its own verification: .github/x.yml",
+             "changes its own verification: scripts/test_pi_manifest.py"} <= set(r["reasons"])
+        yield "e2e: the candidate's checker never runs", not mark.exists()
+        h, m = candidate(3, lambda c: (c / "scripts/clearance-policy.json").write_text("{}"))
+        r, posted = issue(3, h, m)
+        yield "e2e: a change to the issuer's policy is refused", \
+            any("clearance-policy.json" in x for x in r["reasons"]) and posted[0]["state"] == "failure"
+        h, m = candidate(4, lambda c: (c / "README.md").write_text("other base\n"))
+        r, posted = issue(4, h, m, base_ref="release")
+        yield "e2e: a pull request outside the policy gets no status", r["result"] == "ineligible" and posted == []
+        empty_tree = git(remote, "mktree", input=b"")
+        h, m = candidate(5, lambda c: (c / "README.md").write_text("five\n"), merge_tree=empty_tree)
+        r, posted = issue(5, h, m)
+        yield "e2e: a test merge with another tree is refused", \
+            any("test merge tree" in x for x in r["reasons"]) and posted[0]["state"] == "failure"
+    finally:
+        clearance.REMOTE = saved
+
+
+def obligation_protocol_cases(t: Path):
+    root = t / "proto"
+    (root / "scripts").mkdir(parents=True)
+    (root / "scripts/empty.py").write_text("def check(root):\n    return ''\n")
+    pol = {**POLICY, "obligations": [{"name": "e", "module": "scripts/empty.py", "function": "check"}],
+           "trusted": []}
+    yield "an obligation that returns a non-list is refused", \
+        any("did not complete" in x for x in decide(root, root, [], pol))
+    (root / "scripts/sibling.py").write_text("OK = True\n")
+    (root / "scripts/imp.py").write_text("import sibling\ndef check(root):\n    return []\n")
+    pol = {**pol, "obligations": [{"name": "i", "module": "scripts/imp.py", "function": "check"}]}
+    yield "an unhashed sibling module cannot be imported", \
+        any("did not complete" in x for x in decide(root, root, [], pol))
 
 
 def main() -> int:
+    os.environ.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+                      GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid",
+                      GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
     failed = 0
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
-        for name, ok in [*decision_cases(t), *tree_cases(t), *identity_cases(t), *merge_cases()]:
+        for name, ok in [*decision_cases(t), *tree_cases(t), *identity_cases(t), *merge_cases(),
+                         *issuance_cases(t), *obligation_protocol_cases(t)]:
             print(("PASS " if ok else "FAIL ") + name)
             failed += not ok
     return 1 if failed else 0
