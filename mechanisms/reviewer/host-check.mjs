@@ -2,7 +2,7 @@
 // model replies from faux providers, and a temp git repository per scenario. No network, no key.
 // Usage: node mechanisms/reviewer/host-check.mjs
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -256,11 +256,51 @@ for (const [name, project] of [
   ["untrusted project", repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")), trusted: false })],
   ["no .pi/settings.json", repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")), settings: false })],
   ["untrusted project, unparsable policy file", repo({ env: "{not json", trusted: false })],
+  ["untrusted project, policy parses to an array", repo({ env: "[]", trusted: false })],
+  ["untrusted project, policy parses to null", repo({ env: "null", trusted: false })],
 ]) {
   await scenario(`${name}: an ignored reviewer policy blocks the review; no model is called`, project,
     { "claude-opus-5-5": honest(), "openai/rev": honest() }, {},
     (r) => want([one(r)?.status === "blocked", `blocked (${one(r)?.status})`], [!r.calls["openai/rev"] && !r.calls["claude-opus-5-5"], "no reviewer call"],
       [one(r)?.statusReason?.includes("ignored"), `reason surfaced: ${one(r)?.statusReason}`]));
+}
+
+{
+  // A directory stands in for a broken link or special file: Windows refuses unprivileged symlinks.
+  const p = repo({});
+  mkdirSync(join(p.cwd, ".pi", "engineering-env.json"));
+  await scenario("trusted project, policy path is not a regular file: blocked, no model called", p,
+    { "claude-opus-5-5": honest() }, {},
+    (r) => want([one(r)?.status === "blocked", `blocked (${one(r)?.status})`], [!r.calls["claude-opus-5-5"], "no reviewer call"],
+      [one(r)?.statusReason?.includes("not a regular file"), `reason surfaced: ${one(r)?.statusReason}`]));
+}
+
+// A dangling junction: lstat succeeds, stat finds no target. Windows creates junctions unprivileged.
+function danglingPolicy(p) {
+  const gone = join(p.cwd, "gone");
+  mkdirSync(gone);
+  symlinkSync(gone, join(p.cwd, ".pi", "engineering-env.json"), "junction");
+  rmSync(gone, { recursive: true });
+  return p;
+}
+await scenario("trusted project, policy path is a dangling link: blocked, no model called", danglingPolicy(repo({})),
+  { "claude-opus-5-5": honest() }, {},
+  (r) => want([one(r)?.status === "blocked", `blocked (${one(r)?.status})`], [!r.calls["claude-opus-5-5"], "no reviewer call"],
+    [one(r)?.statusReason?.includes("target cannot be read"), `reason surfaced: ${one(r)?.statusReason}`]));
+{
+  const p = danglingPolicy(repo({}));
+  mkdirSync(join(p.cwd, "pkg"));
+  await scenario("Pi started in a subdirectory under a dangling root policy: refused before anything is sent", p, { "claude-opus-5-5": honest() }, { sub: "pkg" },
+    (r) => want([r.errors.length === 1 && r.errors[0].includes("subdirectory"), `error: ${r.errors[0]}`], [!r.calls["claude-opus-5-5"], "no reviewer call"]));
+}
+
+{
+  const p = repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")), trusted: false });
+  git(p.cwd, "config", "core.sparseCheckout", "true");
+  await scenario("refused policy and a failing review copy: the error still gives the refusal", p,
+    { "claude-opus-5-5": honest(), "openai/rev": honest() }, {},
+    (r) => want([r.errors.length === 1 && r.errors[0].includes("ignored") && r.errors[0].includes("sparse") && r.errors[0].includes("No model was called"), `error: ${r.errors[0]}`],
+      [!r.calls["openai/rev"] && !r.calls["claude-opus-5-5"], "no reviewer call"]));
 }
 
 await scenario("untrusted project whose policy file configures no reviewer: default model reviews, reason surfaced",

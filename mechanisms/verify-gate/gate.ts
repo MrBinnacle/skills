@@ -91,11 +91,15 @@ export function createGate(
   /** Path to the sequence number of its latest recorded mutation. */
   const unchecked = new Map<string, number>();
   /** A declared check run: its exact command and the mutation sequence number when Pi started it. */
-  type Run = { command: string; at: number };
+  type Run = { command: string; at: number; parentGen: number };
   /** Declared check calls in flight, by call id. */
   const started = new Map<string, Run>();
   /** Calls that issued a declared check which passed: issuing call's id to that check run. */
   const passedUnder = new Map<string, Run>();
+  /** Calls that finished in this run: a nested pass arriving after its parent is not lent to the parent's id. */
+  const finished = new Set<string>();
+  /** How many calls have started under each id: a nested pass is lent only to the parent instance it started under. */
+  const generation = new Map<string, number>();
   let seq = 0;
   let nudged = false;
 
@@ -110,12 +114,27 @@ export function createGate(
       unchecked.clear();
       started.clear();
       passedUnder.clear();
+      finished.clear();
+      generation.clear();
       nudged = false;
     },
     toolStarted(toolName, args, ids) {
-      if (declared && ids.toolCallId && isDeclared(toolName, args)) started.set(ids.toolCallId, { command: commandOf(args) as string, at: seq });
+      if (ids.toolCallId) {
+        finished.delete(ids.toolCallId); // a new call reusing an id starts fresh
+        generation.set(ids.toolCallId, (generation.get(ids.toolCallId) ?? 0) + 1);
+      }
+      if (declared && ids.toolCallId && isDeclared(toolName, args)) {
+        const parentGen = ids.parentToolCallId ? generation.get(ids.parentToolCallId) ?? 0 : 0;
+        started.set(ids.toolCallId, { command: commandOf(args) as string, at: seq, parentGen });
+      }
     },
     toolFinished(toolName, input, isError, details, ids = {}) {
+      // A nested pass is evidence for its parent call only; it expires when any parent finishes.
+      const checked = ids.toolCallId === undefined ? undefined : passedUnder.get(ids.toolCallId);
+      if (ids.toolCallId !== undefined) {
+        passedUnder.delete(ids.toolCallId);
+        finished.add(ids.toolCallId);
+      }
       const receipt = toolName === "edit" || toolName === "write" ? fusionReceipt(details) : undefined;
       if ((toolName === "edit" || toolName === "write") && (!isError || receipt)) {
         const path = String(input.path);
@@ -125,8 +144,6 @@ export function createGate(
           // SoL-Pi runs a fused follow-up after its mutation, inside the mutation's call. Its
           // receipt gives that order; the gate's own observation of the nested call gives the
           // outcome. Another edit of the path recorded after that check started stays pending.
-          const checked = ids.toolCallId === undefined ? undefined : passedUnder.get(ids.toolCallId);
-          if (ids.toolCallId !== undefined) passedUnder.delete(ids.toolCallId); // one use per call
           // The receipt must name the very command the gate saw pass, not merely another declared one.
           if (declared && checked !== undefined && receipt?.followUp.status === "succeeded" &&
             receipt.followUp.command === checked.command && (prior === undefined || prior <= checked.at)) {
@@ -142,7 +159,8 @@ export function createGate(
         // command Pi started, not another declared one.
         if (isError || !SHELLS.has(toolName) || commandOf(input) !== run.command) return;
         clearThrough(run.at);
-        if (ids.parentToolCallId) passedUnder.set(ids.parentToolCallId, run);
+        const parent = ids.parentToolCallId;
+        if (parent && !finished.has(parent) && (generation.get(parent) ?? 0) === run.parentGen) passedUnder.set(parent, run);
         return;
       }
       // Nested Bash was observed before the parent mutation result. Replay only

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import {
   createAgentSession,
@@ -16,7 +16,7 @@ import {
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { CONFIG_PATH, loadConfig } from "../shared/config";
+import { CONFIG_PATH, inspectPolicy, loadConfig, readRegularFile } from "../shared/config";
 import { buildBrief, DEFAULT_MAX_DIFF_CHARS, REVIEWER_SYSTEM_PROMPT } from "./brief";
 import { insideRoot } from "./confine";
 import {
@@ -156,12 +156,17 @@ const samePath = (a: string, b: string) => realpathSync.native(a) === realpathSy
  * used only when Pi runs at that root, so a subproject's policy never governs its siblings.
  */
 function loadRole(ctx: ExtensionContext, root: string): { role?: ReviewerConfig; note?: string; refused?: string } {
+  const entry = inspectPolicy(join(root, CONFIG_PATH));
   if (!samePath(ctx.cwd, root)) {
     // Nothing is sent: the root policy may restrict who sees this repository, and it cannot be applied from here.
-    if (existsSync(join(root, CONFIG_PATH))) {
+    if (entry !== "absent") {
       throw new Error(`${CONFIG_PATH} at the repository root cannot be applied: Pi runs in a subdirectory, and the review copies the whole repository. Start Pi at the root.`);
     }
     return {};
+  }
+  // A broken link, directory or special file (a FIFO could block the read) is a policy that cannot be read.
+  if (entry !== "file" && entry !== "absent") {
+    return { refused: `${CONFIG_PATH} ${entry}, so its reviewer policy cannot be read, and no other reviewer stands in for it.` };
   }
   const loaded = loadConfig(root, ctx.isProjectTrusted());
   if (!loaded.ok) throw new Error(loaded.error);
@@ -170,7 +175,7 @@ function loadRole(ctx: ExtensionContext, root: string): { role?: ReviewerConfig;
     // honours none of its limits. Reading it can only make the review stricter, never looser.
     let raw: unknown;
     try {
-      raw = JSON.parse(readFileSync(join(root, CONFIG_PATH), "utf-8"));
+      raw = JSON.parse(readRegularFile(join(root, CONFIG_PATH)));
     } catch {
       raw = undefined;
     }
@@ -194,7 +199,10 @@ async function runReview(
   const root = (await git(pi, ctx.cwd, ["rev-parse", "--show-toplevel"], signal)).trim();
   const policy = loadRole(ctx, root); // fails before anything is copied
 
-  const snapshot = await takeSnapshot(root, base, signal);
+  const snapshot = await takeSnapshot(root, base, signal).catch((e: Error) => {
+    // A refusal already decided must not be hidden behind a snapshot failure.
+    throw policy.refused ? new Error(`${policy.refused} No model was called. (The review copy also failed: ${e.message})`) : e;
+  });
   try {
     // The policy must be the same after the copy, so it governs the content that was frozen.
     if (JSON.stringify(loadRole(ctx, root)) !== JSON.stringify(policy)) {

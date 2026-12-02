@@ -347,6 +347,45 @@ describe("declared checks: credit comes from an observed run, never from command
     expect(gate.beforeSettle("completed")).toContain("b.ts");
   });
 
+  test("a pass nested under a run_check call expires with that call: a later edit reusing its id inherits nothing", () => {
+    const gate = declaredGate();
+    gate.toolStarted("run_check", { check: "test" }, { toolCallId: "r1" });
+    shell(gate, "r1/1", CHECK, false, "r1");
+    gate.toolFinished("run_check", { check: "test" }, false, undefined, { toolCallId: "r1" });
+    gate.toolFinished("edit", { path: "a.ts" }, false, fused(CHECK, "succeeded"), { toolCallId: "r1" });
+    expect(gate.beforeSettle("completed")).toContain("a.ts");
+  });
+
+  test("a nested pass whose result arrives after its parent finished is not kept for a later call reusing the id", () => {
+    const gate = declaredGate();
+    gate.toolStarted("bash", { command: CHECK }, { toolCallId: "e1/1", parentToolCallId: "e1" });
+    gate.toolFinished("edit", { path: "b.ts" }, false, undefined, { toolCallId: "e1" });
+    gate.toolFinished("bash", { command: CHECK }, false, undefined, { toolCallId: "e1/1", parentToolCallId: "e1" });
+    gate.toolFinished("edit", { path: "a.ts" }, false, fused(CHECK, "succeeded"), { toolCallId: "e1" });
+    expect(gate.beforeSettle("completed")).toContain("a.ts");
+  });
+
+  test("a call that reuses a finished call's id starts fresh: its own nested pass still counts", () => {
+    const gate = declaredGate();
+    gate.toolStarted("edit", { path: "b.ts" }, { toolCallId: "e1" });
+    gate.toolFinished("edit", { path: "b.ts" }, false, undefined, { toolCallId: "e1" });
+    gate.toolStarted("edit", { path: "a.ts" }, { toolCallId: "e1" });
+    shell(gate, "e1/1", CHECK, false, "e1");
+    gate.toolFinished("edit", { path: "a.ts" }, false, fused(CHECK, "succeeded"), { toolCallId: "e1" });
+    expect(gate.beforeSettle("completed")).toBeUndefined();
+  });
+
+  test("a late nested pass from a finished call is not lent to a new call that reuses its id", () => {
+    const gate = declaredGate();
+    gate.toolStarted("edit", { path: "b.ts" }, { toolCallId: "e1" });
+    gate.toolStarted("bash", { command: CHECK }, { toolCallId: "e1/1", parentToolCallId: "e1" });
+    gate.toolFinished("edit", { path: "b.ts" }, false, undefined, { toolCallId: "e1" });
+    gate.toolStarted("edit", { path: "a.ts" }, { toolCallId: "e1" });
+    gate.toolFinished("bash", { command: CHECK }, false, undefined, { toolCallId: "e1/1", parentToolCallId: "e1" });
+    gate.toolFinished("edit", { path: "a.ts" }, false, fused(CHECK, "succeeded"), { toolCallId: "e1" });
+    expect(gate.beforeSettle("completed")).toContain("a.ts");
+  });
+
   describe("two declared checks: credit binds to the command Pi observed", () => {
     const OTHER = "bun test";
     const twoGate = () => {
