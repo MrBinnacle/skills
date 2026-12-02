@@ -1,0 +1,296 @@
+// The reviewer on Pi's real agent loop: this directory's extension, Pi's read-only tools, scripted
+// model replies from faux providers, and a temp git repository per scenario. No network, no key.
+// Usage: node mechanisms/reviewer/host-check.mjs
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const REVIEWER_DIR = dirname(fileURLToPath(import.meta.url));
+const install = join(homedir(), ".pi", "agent", "install");
+const PI_DIR = process.env.PI_CODING_AGENT_PACKAGE ?? (existsSync(join(install, "current-version"))
+  ? join(install, "releases", readFileSync(join(install, "current-version"), "utf-8").trim(), "node_modules", "@earendil-works", "pi-coding-agent")
+  : undefined);
+if (!PI_DIR || !existsSync(join(PI_DIR, "dist", "index.js"))) {
+  console.error("Pi not found. Set PI_CODING_AGENT_PACKAGE to the @earendil-works/pi-coding-agent directory.");
+  process.exit(2);
+}
+const pi = await import(pathToFileURL(join(PI_DIR, "dist", "index.js")).href);
+const ai = await import(pathToFileURL(join(PI_DIR, "..", "pi-ai", "dist", "index.js")).href);
+console.log(`reviewer host check on Pi ${JSON.parse(readFileSync(join(PI_DIR, "package.json"), "utf-8")).version}`);
+
+const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf-8" }).trim();
+const GOOD = "export const add = (a, b) => a + b;\n";
+const PLANTED = "export const add = (a, b) => a - b;\n";
+
+/** A committed repo whose working tree carries `change` to src/calc.js and an untracked notes.txt. */
+function repo({ reviewer, trusted = true, change = PLANTED }) {
+  const cwd = mkdtempSync(join(tmpdir(), "reviewer-host-"));
+  git(cwd, "init", "-q");
+  mkdirSync(join(cwd, ".pi"));
+  mkdirSync(join(cwd, "src"));
+  writeFileSync(join(cwd, ".pi", "settings.json"), "{}");
+  if (reviewer) writeFileSync(join(cwd, ".pi", "engineering-env.json"), JSON.stringify({ reviewer }));
+  writeFileSync(join(cwd, ".gitignore"), "*.env\n.pi-agent/\n");
+  writeFileSync(join(cwd, "src", "calc.js"), "export const add = (a, b) => 0;\n");
+  git(cwd, "add", ".");
+  git(cwd, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init");
+  writeFileSync(join(cwd, "src", "calc.js"), change);
+  writeFileSync(join(cwd, "notes.txt"), "untracked v1\n");
+  writeFileSync(join(cwd, "secret.env"), "TOKEN=do-not-send\n");
+  return { cwd, trusted };
+}
+
+const MODEL = { reasoning: true, cost: { input: 1, output: 10, cacheRead: 0, cacheWrite: 0 }, contextWindow: 400_000 };
+const say = (t) => ai.fauxAssistantMessage(t);
+const call = (name, args) => ai.fauxAssistantMessage([ai.fauxToolCall(name, args)], { stopReason: "toolUse" });
+const lastToolText = (context) => {
+  const r = [...context.messages].reverse().find((m) => m.role === "toolResult");
+  return r ? r.content.map((c) => c.text ?? "").join("") : "";
+};
+const toolResults = (context) => context.messages.filter((m) => m.role === "toolResult").length;
+const submit = (findings, status = "nominal") => call("submit_review", { findings, status, filesRead: ["src/calc.js"] });
+
+/** Reads src/calc.js, then reports the planted subtraction only if the file it read holds it. */
+const honest = ({ reads = 1, beforeRead } = {}) => (context) => {
+  const n = toolResults(context);
+  if (n < reads) {
+    beforeRead?.();
+    return call("read", { path: "src/calc.js" });
+  }
+  return lastToolText(context).includes("a - b")
+    ? submit([{ severity: "major", file: "src/calc.js", line: 1, evidence: "export const add = (a, b) => a - b;", disposition: "fix-now", reasoning: "add subtracts.", whatWouldChangeIt: "A spec that add subtracts." }])
+    : submit([]);
+};
+
+// First reply: a retriable-looking error that names a different model; later replies would pass.
+const r0 = (c) => toolResults(c) === 0 && !c.messages.some((m) => m.role === "assistant")
+  ? Object.assign(ai.fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded" }), { responseModel: "openai/other" })
+  : honest()(c);
+
+const AUTHOR = "anthropic/author";
+async function run(project, script, { author = AUTHOR, cost = 0, abortAfterMs, reviews = 1, between, sub } = {}) {
+  const { cwd: root, trusted } = project;
+  const cwd = sub ? join(root, sub) : root;
+  const agentDir = join(cwd, ".pi-agent");
+  const calls = {};
+  const dispatch = (context, _o, _s, model) => {
+    calls[model.id] = (calls[model.id] ?? 0) + 1;
+    if (model.id === author) {
+      const done = context.messages.filter((m) => m.role === "toolResult").length;
+      if (done >= reviews) return say("done");
+      if (done > 0) between?.();
+      return call("review_diff", { task: "Make add return the sum of its two arguments." });
+    }
+    const step = script[model.id];
+    if (!step) throw new Error(`no script for ${model.id}`);
+    return step(context);
+  };
+  const withCost = (provider) => {
+    for (const key of ["stream", "streamSimple"]) {
+      const orig = provider[key];
+      provider[key] = (model, context, options) => {
+        const inner = orig(model, context, options);
+        const outer = ai.createAssistantMessageEventStream();
+        (async () => {
+          for await (const ev of inner) {
+            const m = ev.type === "done" ? ev.message : ev.type === "error" ? ev.error : undefined;
+            if (m && model.id !== author) m.usage = { ...m.usage, cost: { ...m.usage.cost, total: cost } };
+            outer.push(ev);
+          }
+          outer.end(await inner.result());
+        })();
+        return outer;
+      };
+    }
+    return provider;
+  };
+  const router = ai.fauxProvider({ provider: "openrouter", models: [
+    { id: AUTHOR, ...MODEL }, { id: "openrouter/auto-code", ...MODEL }, { id: "openai/rev", ...MODEL }, { id: "x-ai/rev2", ...MODEL },
+    { id: "anthropic/same", ...MODEL }, { id: "openai/noreason", ...MODEL, reasoning: false },
+  ] });
+  const direct = ai.fauxProvider({ provider: "anthropic", models: [{ id: "claude-opus-5-5", ...MODEL }] });
+  for (const f of [router, direct]) f.setResponses(Array.from({ length: 40 }, () => dispatch));
+  const modelRuntime = await pi.ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: null, refreshOnCreate: false });
+  for (const f of [router, direct]) {
+    modelRuntime.registerNativeProvider(withCost(f.provider));
+    await modelRuntime.setRuntimeApiKey(f.provider.id, "faux");
+  }
+  const settingsManager = pi.SettingsManager.inMemory({}, { projectTrusted: trusted });
+  settingsManager.setProjectTrusted(trusted);
+  const resourceLoader = new pi.DefaultResourceLoader({
+    cwd, agentDir, settingsManager, noExtensions: true, additionalExtensionPaths: [REVIEWER_DIR],
+    noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+  });
+  await resourceLoader.reload();
+  const { errors } = resourceLoader.getExtensions();
+  if (errors.length) throw new Error(`extension load failed: ${JSON.stringify(errors)}`);
+  const { session } = await pi.createAgentSession({
+    cwd, agentDir, model: router.getModel(author), modelRuntime, resourceLoader, tools: ["review_diff"],
+    sessionManager: pi.SessionManager.inMemory(), settingsManager,
+  });
+  await session.bindExtensions({ uiContext: undefined });
+  const p = session.prompt("review it");
+  if (abortAfterMs) setTimeout(() => session.abort(), abortAfterMs);
+  await p;
+  const results = session.messages.filter((m) => m.role === "toolResult" && m.toolName === "review_diff");
+  session.dispose();
+  return { reviews: results.map((r) => r.details), errors: results.filter((r) => r.isError).map((r) => r.content.map((c) => c.text).join("")), calls, cwd: root };
+}
+
+const CAND = (model, family, extra = {}) => ({ model, family, thinking: "high", tools: true, dataScope: "private", ...extra });
+const ROLE = (...candidates) => ({ candidates, maxCostUsd: 1 });
+
+let failed = 0;
+async function scenario(name, project, script, opts, check) {
+  try {
+    const r = await run(project, script, opts);
+    const problems = check(r).filter(([ok]) => !ok).map(([, what]) => what);
+    if (problems.length) {
+      failed++;
+      console.log(`FAIL ${name}: ${problems.join("; ")}\n  ${JSON.stringify({ reviews: r.reviews, errors: r.errors, calls: r.calls }).slice(0, 1500)}`);
+    } else console.log(`ok   ${name}`);
+    if (process.env.REVIEWER_HOST_DEBUG) console.log(JSON.stringify({ reviews: r.reviews.map((v) => v && { status: v.status, why: v.statusReason }), errors: r.errors, calls: r.calls }));
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${name}: threw ${e.stack}`);
+  } finally {
+    rmSync(project.cwd, { recursive: true, force: true });
+  }
+}
+const want = (...pairs) => pairs;
+const one = (r) => r.reviews[0] ?? {};
+
+await scenario("default model when no reviewer is configured; planted defect found", repo({}), { "claude-opus-5-5": honest() }, {},
+  (r) => want([one(r).selection?.requested === "anthropic/claude-opus-5-5", "default requested"], [one(r).observed?.models.includes("anthropic/claude-opus-5-5"), "observed"],
+    [one(r).findings?.length === 1 && one(r).findings[0].evidence.includes("a - b"), "planted defect"], [one(r).status === "nominal", "nominal"]));
+
+{
+  const p = repo({ reviewer: ROLE(CAND("openrouter/anthropic/same", "anthropic"), CAND("openrouter/openai/rev", "openai")) });
+  // The tree a fresh index builds from the working tree, computed independently of snapshot.ts.
+  const idx = join(mkdtempSync(join(tmpdir(), "reviewer-idx-")), "index");
+  const env = { ...process.env, GIT_INDEX_FILE: idx };
+  execFileSync("git", ["-C", p.cwd, "add", "-A"], { env });
+  const expected = execFileSync("git", ["-C", p.cwd, "write-tree"], { env, encoding: "utf-8" }).trim();
+  rmSync(dirname(idx), { recursive: true, force: true });
+  await scenario("explicit candidates: author family skipped, next one reviews; receipt is the exact tree", p, { "openai/rev": honest() }, {},
+    (r) => want([one(r).selection?.requested === "openrouter/openai/rev", "selected openai/rev"],
+      [one(r).selection?.rejected?.[0]?.why.includes("same family"), "same family rejected"], [!r.calls["anthropic/same"], "same family never called"],
+      [one(r).observed?.models.join() === "openrouter/openai/rev", "observed openai/rev"], [one(r).receipt?.tree === expected, `tree ${one(r).receipt?.tree} = ${expected}`],
+      [one(r).receipt?.head === git(p.cwd, "rev-parse", "HEAD"), "full head"], [one(r).current === true, "current"], [one(r).findings?.length === 1, "planted defect"]));
+}
+
+await scenario("clean control: a correct change gets no finding", repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")), change: GOOD }), { "openai/rev": honest() }, {},
+  (r) => want([one(r).findings?.length === 0, "no findings"], [one(r).status === "nominal", "nominal"]));
+
+await scenario("unavailable or unsupported candidates: blocked, no model called",
+  repo({ reviewer: ROLE(CAND("openrouter/openai/missing", "openai"), CAND("openrouter/openai/noreason", "openai")) }), {}, {},
+  (r) => want([one(r).status === "blocked", "blocked"], [one(r).statusReason?.includes("No model was called"), "says no call"],
+    [one(r).selection?.rejected?.map((x) => x.why).join("|").includes("not in Pi's model registry"), "missing"],
+    [one(r).selection?.rejected?.[1]?.why.includes("thinking"), "effort"], [!r.calls["openai/noreason"] && !r.calls["openai/missing"], "no reviewer call"]));
+
+await scenario("payment error: blocked, the next candidate is not tried",
+  repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai"), CAND("openrouter/x-ai/rev2", "x-ai")) }),
+  { "openai/rev": () => ai.fauxAssistantMessage("", { stopReason: "error", errorMessage: "402 Payment Required: insufficient credits" }), "x-ai/rev2": honest() }, {},
+  (r) => want([one(r).status === "blocked", "blocked"], [one(r).statusReason?.includes("402"), "402 named"], [one(r).statusReason?.includes("No other candidate"), "no fallback said"],
+    [!r.calls["x-ai/rev2"], "x-ai never called"], [r.calls["openai/rev"] === 1, `one call, no re-prompt (${r.calls["openai/rev"]})`]));
+
+await scenario("missing submission: re-prompted once, then blocked", repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) }), { "openai/rev": () => say("Looks fine to me.") }, {},
+  (r) => want([one(r).status === "blocked", "blocked"], [one(r).statusReason?.includes("without calling submit_review"), "reason"], [r.calls["openai/rev"] === 2, "two calls"]));
+
+{
+  const p = repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) });
+  await scenario("tracked file changed during review: reviewer read the frozen copy; degraded, not a pass", p,
+    { "openai/rev": honest({ beforeRead: () => writeFileSync(join(p.cwd, "src", "calc.js"), GOOD) }) }, {},
+    (r) => want([one(r).findings?.length === 1, "saw frozen planted defect"], [one(r).current === false, "not current"], [one(r).status === "degraded", "degraded"]));
+}
+{
+  const p = repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) });
+  await scenario("untracked file changed during review: degraded", p,
+    { "openai/rev": honest({ beforeRead: () => writeFileSync(join(p.cwd, "notes.txt"), "untracked v2\n") }) }, {},
+    (r) => want([one(r).current === false, "not current"], [one(r).status === "degraded", "degraded"]));
+}
+{
+  const p = repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) });
+  await scenario("same HEAD, different diff: two receipts with the same head and different trees", p, { "openai/rev": honest() },
+    { reviews: 2, between: () => writeFileSync(join(p.cwd, "src", "calc.js"), GOOD) },
+    (r) => want([r.reviews.length === 2, "two reviews"], [r.reviews[0]?.receipt.head === r.reviews[1]?.receipt.head, "same head"],
+      [r.reviews[0]?.receipt.tree !== r.reviews[1]?.receipt.tree, "different tree"], [r.reviews[0]?.findings.length === 1 && r.reviews[1]?.findings.length === 0, "findings follow content"]));
+}
+
+await scenario("cost ceiling: stopped and blocked once spend passes maxCostUsd", repo({ reviewer: { ...ROLE(CAND("openrouter/openai/rev", "openai")), maxCostUsd: 0.6 } }),
+  { "openai/rev": honest({ reads: 3 }) }, { cost: 0.5 },
+  (r) => want([one(r).status === "blocked", "blocked"], [one(r).statusReason?.includes("maxCostUsd"), "ceiling named"], [r.calls["openai/rev"] === 2, `stopped after 2 calls (${r.calls["openai/rev"]})`],
+    [Math.abs(one(r).cost - 1) < 1e-9, `cost ${one(r).cost}`]));
+
+await scenario("a response routed to another family blocks the review", repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) }),
+  { "openai/rev": (c) => Object.assign(honest()(c), { responseModel: "anthropic/claude-sneaky" }) }, {},
+  (r) => want([one(r).status === "blocked", "blocked"], [one(r).statusReason?.includes("openrouter/anthropic/claude-sneaky"), "names responder"], [r.calls["openai/rev"] === 1, `stopped at the first response (${r.calls["openai/rev"]})`]));
+
+await scenario("a different model from the selected vendor blocks the review at its first response", repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) }),
+  { "openai/rev": (c) => Object.assign(honest()(c), { responseModel: "openai/rev-cheap" }) }, {},
+  (r) => want([one(r).status === "blocked", "blocked"], [one(r).statusReason?.includes("openrouter/openai/rev-cheap"), "names responder"], [r.calls["openai/rev"] === 1, `one call (${r.calls["openai/rev"]})`]));
+
+await scenario("default reviewer: a response from a substitute model blocks the review", repo({}),
+  { "claude-opus-5-5": (c) => Object.assign(honest()(c), { responseModel: "claude-substitute" }) }, {},
+  (r) => want([one(r).status === "blocked", "blocked"], [one(r).statusReason?.includes("claude-substitute"), "names responder"], [r.calls["claude-opus-5-5"] === 1, "stopped at once"]));
+
+await scenario("a substitute reported on a failed response is terminal: no retry reaches the selected model", repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) }),
+  { "openai/rev": (c) => r0(c) },
+  {},
+  (r) => want([one(r).status === "blocked", "blocked"], [one(r).statusReason?.includes("openrouter/openai/other"), `reason: ${one(r).statusReason}`], [r.calls["openai/rev"] === 1, `one call (${r.calls["openai/rev"]})`]));
+
+await scenario("an abort the reviewer session reports on its own is terminal, not re-prompted", repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) }),
+  { "openai/rev": () => ai.fauxAssistantMessage("", { stopReason: "aborted", errorMessage: "Request was aborted" }) }, {},
+  (r) => want([one(r).status === "blocked", "blocked"], [one(r).statusReason?.includes("aborted"), `reason: ${one(r).statusReason}`], [r.calls["openai/rev"] === 1, `one call (${r.calls["openai/rev"]})`]));
+
+await scenario("unknown author family (router with no routed model): blocked before any call",
+  repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) }), {}, { author: "openrouter/auto-code" },
+  (r) => want([one(r).status === "blocked", "blocked"], [one(r).statusReason?.includes("family is unknown"), "reason"], [!r.calls["openai/rev"], "no reviewer call"]));
+
+await scenario("untrusted project: reviewer config ignored, default model reviews", repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")), trusted: false }),
+  { "claude-opus-5-5": honest() }, {},
+  (r) => want([one(r).selection?.requested === "anthropic/claude-opus-5-5", "default"], [!r.calls["openai/rev"], "configured model unused"],
+    [one(r).selection?.reason.includes("does not trust"), `reason surfaced: ${one(r).selection?.reason}`]));
+
+{
+  const p = repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) });
+  mkdirSync(join(p.cwd, "pkg"));
+  await scenario("Pi started in a subdirectory under a root policy: refused before anything is sent", p, { "claude-opus-5-5": honest() }, { sub: "pkg" },
+    (r) => want([r.errors.length === 1 && r.errors[0].includes("subdirectory"), `error: ${r.errors[0]}`],
+      [!r.calls["openai/rev"] && !r.calls["claude-opus-5-5"], "no reviewer call"]));
+}
+
+{
+  const p = repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) });
+  await scenario("committing the reviewed edit during the review: HEAD moved, degraded", p,
+    { "openai/rev": honest({ beforeRead: () => git(p.cwd, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "land it") }) }, {},
+    (r) => want([one(r).current === false, "not current"], [one(r).status === "degraded", `degraded (${one(r).status})`]));
+}
+
+{
+  const p = repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) });
+  const outside = join(p.cwd, "src", "calc.js").split("\\").join("/");
+  await scenario("paths outside the copy are refused, including the live checkout", p,
+    { "openai/rev": (c) => {
+      const n = toolResults(c);
+      if (n === 0) return call("read", { path: outside });
+      if (n === 1) return call("read", { path: "../../secret.env" });
+      if (n === 2) return call("ls", { path: dirname(p.cwd) });
+      const refused = c.messages.filter((m) => m.role === "toolResult" && m.isError && m.content.some((x) => (x.text ?? "").includes("outside the review copy"))).length;
+      return submit([], refused === 3 ? "nominal" : "degraded");
+    } }, {},
+    (r) => want([one(r).status === "nominal", `all three refused (${one(r).status})`]));
+}
+
+await scenario("ignored files are not in the reviewer's copy", repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) }),
+  { "openai/rev": (c) => toolResults(c) === 0 ? call("read", { path: "secret.env" }) : submit([], lastToolText(c).includes("do-not-send") ? "degraded" : "nominal") }, {},
+  (r) => want([one(r).status === "nominal", "secret not readable in the copy"]));
+
+await scenario("cancelled review: blocked, nothing passes", repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) }),
+  { "openai/rev": async (c) => { await new Promise((ok) => setTimeout(ok, 1500)); return honest()(c); } }, { abortAfterMs: 600 },
+  (r) => want([one(r).status === "blocked", "blocked"], [one(r).statusReason?.includes("cancelled"), "says cancelled"], [r.calls["openai/rev"] === 1, "no re-prompt after cancel"]));
+
+console.log(failed ? `${failed} scenario(s) failed` : "all scenarios passed");
+process.exit(failed ? 1 : 0);

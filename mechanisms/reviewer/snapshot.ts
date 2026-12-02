@@ -1,0 +1,172 @@
+import { spawn } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+
+/**
+ * What a review covers. `tree` is the git tree of the working tree as `git add -A` sees it:
+ * tracked edits, deletions and untracked files that are not ignored, as git stores them. The
+ * reviewer's copy holds exactly those stored blobs, so the tree id identifies the bytes it read.
+ */
+export interface Receipt {
+  base: string;
+  head: string;
+  tree: string;
+}
+
+export interface Snapshot {
+  /** The tree's stored blobs as files, with no `.git`. The reviewer reads this, not the live checkout. */
+  dir: string;
+  receipt: Receipt;
+  /** `git diff <base> <tree>` with no external diff or textconv: new untracked files appear as additions. */
+  diff: string;
+  dispose(): void;
+}
+
+type Env = Record<string, string>;
+const MAX_OUTPUT = 256 * 1024 * 1024; // shortcut: whole outputs are buffered; stream them if a repository outgrows this
+const TIMEOUT_MS = 10 * 60 * 1000;
+
+function gitRaw(cwd: string, args: string[], env: Env | undefined, signal: AbortSignal | undefined, input?: string | Buffer): Promise<Buffer> {
+  return new Promise((done, fail) => {
+    // No repository hook or filesystem monitor runs while the snapshot is built.
+    const hooks = env?.PI_REVIEW_HOOKS ? ["-c", `core.hooksPath=${env.PI_REVIEW_HOOKS}`, "-c", "core.fsmonitor=false"] : [];
+    const child = spawn("git", ["-C", cwd, ...hooks, ...args], {
+      env: { ...process.env, ...env }, signal, timeout: TIMEOUT_MS, windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
+    });
+    const out: Buffer[] = [];
+    let size = 0;
+    let err = "";
+    child.stdout.on("data", (b: Buffer) => {
+      size += b.length;
+      if (size > MAX_OUTPUT) child.kill();
+      else out.push(b);
+    });
+    child.stderr.on("data", (b: Buffer) => (err += b.toString()));
+    child.on("error", fail);
+    child.stdin.on("error", () => {}); // a killed child closes the pipe; its exit code reports the failure
+    child.on("close", (code) => {
+      if (size > MAX_OUTPUT) fail(new Error(`git ${args[0]} produced more than ${MAX_OUTPUT} bytes`));
+      else if (code === 0) done(Buffer.concat(out));
+      else fail(new Error(`git ${args[0]} failed: ${err.trim() || `exit ${code}`}`));
+    });
+    child.stdin.end(input ?? "");
+  });
+}
+
+const git = async (cwd: string, args: string[], env?: Env, signal?: AbortSignal) => (await gitRaw(cwd, args, env, signal)).toString("utf-8");
+
+/**
+ * An index and an object directory under `dir`, so building the tree writes nothing to the live
+ * repository: new blobs go to `dir`, and existing objects are read from the repository.
+ */
+async function privateEnv(root: string, dir: string, signal?: AbortSignal): Promise<Env> {
+  const objects = resolve(root, (await git(root, ["rev-parse", "--git-path", "objects"], undefined, signal)).trim());
+  const hooks = join(dir, "hooks");
+  mkdirSync(join(dir, "objects"), { recursive: true });
+  mkdirSync(hooks, { recursive: true });
+  return {
+    GIT_INDEX_FILE: join(dir, "index"),
+    GIT_OBJECT_DIRECTORY: join(dir, "objects"),
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: objects,
+    GIT_NO_REPLACE_OBJECTS: "1", // a replacement ref must not swap the bytes a tree id names
+    PI_REVIEW_HOOKS: hooks,
+  };
+}
+
+/**
+ * The working tree's git tree. The private index starts with the live index's paths and modes,
+ * so what is tracked is what the developer tracks (a `git rm --cached` file stays out, a
+ * force-added one stays in), but with none of its flags or stat data: assume-unchanged and
+ * skip-worktree cannot hide an edit, and every file is hashed again.
+ */
+async function writeWorkingTree(root: string, env: Env, signal?: AbortSignal): Promise<string> {
+  const staged = await gitRaw(root, ["ls-files", "-s", "-z"], undefined, signal);
+  await gitRaw(root, ["update-index", "-z", "--index-info"], env, signal, staged);
+  await git(root, ["add", "-A"], env, signal);
+  return (await git(root, ["write-tree"], env, signal)).trim();
+}
+
+const revParse = async (root: string, rev: string, signal?: AbortSignal) =>
+  (await git(root, ["rev-parse", "--verify", "--end-of-options", rev], undefined, signal)).trim();
+
+async function refs(root: string, base: string, signal?: AbortSignal) {
+  return { base: await revParse(root, `${base}^{commit}`, signal), head: await revParse(root, "HEAD", signal) };
+}
+
+/**
+ * Base, HEAD and tree of the live repository now, for comparing with a receipt after the review.
+ * Throws when a ref moved while the tree was being built, since no single state was observed.
+ */
+export async function currentReceipt(root: string, base: string, signal?: AbortSignal): Promise<Receipt> {
+  const dir = mkdtempSync(join(tmpdir(), "pi-review-check-"));
+  try {
+    const before = await refs(root, base, signal);
+    const tree = await writeWorkingTree(root, await privateEnv(root, dir, signal), signal);
+    const after = await refs(root, base, signal);
+    if (after.base !== before.base || after.head !== before.head) throw new Error("a ref moved while the working tree was being read");
+    return { ...before, tree };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+export const sameReceipt = (a: Receipt, b: Receipt) => a.base === b.base && a.head === b.head && a.tree === b.tree;
+
+/** Write every blob of `tree` under `dir` as git stored it: no smudge filter, no line-ending conversion. */
+async function exportTree(root: string, env: Env, tree: string, dir: string, signal?: AbortSignal): Promise<void> {
+  const entries = (await git(root, ["ls-tree", "-r", "-z", "--full-tree", tree], env, signal))
+    .split("\0")
+    .filter(Boolean)
+    .map((line) => {
+      const tab = line.indexOf("\t");
+      const [mode, type, sha] = line.slice(0, tab).split(" ");
+      return { mode, type, sha, path: line.slice(tab + 1) };
+    })
+    .filter((e) => e.type === "blob"); // a submodule is a commit id, not files
+  const bad = entries.find((e) => e.path.includes("\uFFFD"));
+  if (bad) throw new Error(`A path name is not valid UTF-8 (${bad.path}); the reviewer cannot copy it faithfully.`);
+  if (entries.length === 0) return;
+  const batch = await gitRaw(root, ["cat-file", "--batch"], env, signal, `${entries.map((e) => e.sha).join("\n")}\n`);
+  let at = 0;
+  for (const e of entries) {
+    const eol = batch.indexOf(10, at);
+    const [sha, , size] = batch.subarray(at, eol).toString("utf-8").split(" ");
+    if (sha !== e.sha) throw new Error(`git cat-file returned ${sha} where ${e.sha} was expected`);
+    const start = eol + 1;
+    const end = start + Number(size);
+    const file = join(dir, e.path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, batch.subarray(start, end)); // a symlink (120000) becomes a file holding its target
+    if (e.mode === "100755") chmodSync(file, 0o755);
+    at = end + 1;
+  }
+}
+
+/**
+ * Freeze the change under review. `base` comes from the model, so it is resolved with
+ * `--end-of-options` and must name a commit. Throws when there is nothing to review or the
+ * checkout is sparse (files outside the cone would look deleted).
+ * Limits: clean filters (such as Git LFS) run while the tree is built, as they do for `git add`;
+ * a change to line endings alone may not change the stored blobs.
+ */
+export async function takeSnapshot(root: string, base: string, signal?: AbortSignal): Promise<Snapshot> {
+  const sparse = await git(root, ["config", "--bool", "--default", "false", "core.sparseCheckout"], undefined, signal);
+  if (sparse.trim() === "true") throw new Error("This checkout is sparse; the reviewer cannot freeze files that are not on disk.");
+  const tmp = mkdtempSync(join(tmpdir(), "pi-review-"));
+  const dispose = () => rmSync(tmp, { recursive: true, force: true });
+  try {
+    const { base: baseSha, head } = await refs(root, base, signal);
+    const env = await privateEnv(root, tmp, signal);
+    const tree = await writeWorkingTree(root, env, signal);
+    const diff = await git(root, ["diff", "--no-ext-diff", "--no-textconv", "--end-of-options", baseSha, tree], env, signal);
+    if (!diff.trim()) throw new Error(`Nothing to review: the working tree matches ${base}.`);
+    const dir = join(tmp, "files");
+    mkdirSync(dir);
+    await exportTree(root, env, tree, dir, signal);
+    return { dir, receipt: { base: baseSha, head, tree }, diff, dispose };
+  } catch (e) {
+    dispose();
+    throw e;
+  }
+}
