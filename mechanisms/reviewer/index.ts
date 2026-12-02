@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   createAgentSession,
@@ -16,7 +16,7 @@ import {
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { CONFIG_PATH, loadConfig } from "../shared/config";
+import { CONFIG_PATH, loadConfig, readRegularFile } from "../shared/config";
 import { buildBrief, DEFAULT_MAX_DIFF_CHARS, REVIEWER_SYSTEM_PROMPT } from "./brief";
 import { insideRoot } from "./confine";
 import {
@@ -159,8 +159,10 @@ const samePath = (a: string, b: string) => realpathSync.native(a) === realpathSy
 function policyEntry(path: string): "absent" | "file" | "other" {
   try {
     lstatSync(path);
-  } catch {
-    return "absent";
+  } catch (e) {
+    // Only a definite miss is absence; a lookup that fails otherwise (EACCES) is an unreadable policy.
+    const code = (e as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR" ? "absent" : "other";
   }
   try {
     return statSync(path).isFile() ? "file" : "other";
@@ -189,7 +191,7 @@ function loadRole(ctx: ExtensionContext, root: string): { role?: ReviewerConfig;
     // honours none of its limits. Reading it can only make the review stricter, never looser.
     let raw: unknown;
     try {
-      raw = JSON.parse(readFileSync(join(root, CONFIG_PATH), "utf-8"));
+      raw = JSON.parse(readRegularFile(join(root, CONFIG_PATH)));
     } catch {
       raw = undefined;
     }

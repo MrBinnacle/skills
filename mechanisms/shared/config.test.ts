@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_CHECK_COMMANDS, loadConfig } from "./config";
+import { DEFAULT_CHECK_COMMANDS, loadConfig, readRegularFile } from "./config";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -59,6 +59,21 @@ describe("loadConfig", () => {
     const result = loadConfig(project("{ not json"), true);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toContain("engineering-env.json");
+  });
+
+  test("a policy path that is not a regular file is an error, never read as a stream", () => {
+    const root = project("{}");
+    rmSync(join(root, ".pi", "engineering-env.json"));
+    mkdirSync(join(root, ".pi", "engineering-env.json"));
+    const result = loadConfig(root, true);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("not a regular file");
+  });
+
+  test("readRegularFile reads a regular file and refuses anything else", () => {
+    const root = project("{\"a\":1}");
+    expect(readRegularFile(join(root, ".pi", "engineering-env.json"))).toBe("{\"a\":1}");
+    expect(() => readRegularFile(join(root, ".pi"))).toThrow();
   });
 
   test("a checkCommands entry that is not a valid regex is an error naming its index", () => {

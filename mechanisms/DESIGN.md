@@ -179,7 +179,10 @@ then says why: no key is set, or the file was ignored (an untrusted project or n
 `.pi/settings.json`). An ignored file that has a `reviewer` key, or cannot be read as a JSON
 object, blocks the review instead: its candidates may restrict which models see the repository,
 and the default reviewer honours none of its limits. A policy path that is not a regular file (a
-broken link, a directory, a FIFO) blocks the review the same way, trusted or not, and is never read. The file is read at the repository root, because the copy covers the whole
+broken link, a directory, a FIFO) blocks the review the same way, trusted or not, and is never read. A lookup that fails for any
+reason but a missing path counts as unreadable, not absent. The shared reader opens the file once
+and reads it only if that descriptor is a regular file, so a path swapped to a FIFO cannot block
+the read; verify-gate and session-packet use the same reader. The file is read at the repository root, because the copy covers the whole
 repository. When Pi runs in a subdirectory and the root has the file, the review is refused
 before anything is copied or sent. With a
 `reviewer` key, the key lists candidates in order. Each has a `model` (`<provider>/<id>`),

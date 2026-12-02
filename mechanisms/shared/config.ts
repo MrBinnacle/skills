@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const CONFIG_PATH = join(".pi", "engineering-env.json");
@@ -31,6 +31,20 @@ export interface Config {
   reviewer?: unknown;
 }
 
+/**
+ * Reads `path` only when it is a regular file, checked and read through one descriptor, so a
+ * FIFO or device put at the path cannot block the read. O_NONBLOCK is 0 where it does not exist (Windows).
+ */
+export function readRegularFile(path: string): string {
+  const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error("not a regular file");
+    return readFileSync(fd, "utf-8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export type ConfigResult = { ok: true; config: Config; ignored?: string } | { ok: false; error: string };
 
 /**
@@ -49,9 +63,16 @@ export function loadConfig(projectRoot: string, piTrusted: boolean): ConfigResul
   }
   const fail = (why: string): ConfigResult => ({ ok: false, error: `${CONFIG_PATH}: ${why}` });
 
+  let text: string;
+  try {
+    text = readRegularFile(path);
+  } catch (e) {
+    const why = (e as Error).message === "not a regular file" ? "not a regular file" : `cannot be read (${(e as Error).message})`;
+    return fail(why);
+  }
   let raw: unknown;
   try {
-    raw = JSON.parse(readFileSync(path, "utf-8"));
+    raw = JSON.parse(text);
   } catch (e) {
     return fail(`not valid JSON (${(e as Error).message})`);
   }
