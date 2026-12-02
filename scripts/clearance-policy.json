@@ -5,5 +5,5 @@
     {"name": "pi-manifest", "module": "scripts/test_pi_manifest.py", "function": "check"}
   ],
   "trusted": ["scripts/validate_scoreboard.py"],
-  "protected": [".github/"]
+  "protected": [".github/", "scripts/clearance-setup.ps1", "scripts/clearance-app.html"]
 }

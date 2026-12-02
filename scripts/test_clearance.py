@@ -8,6 +8,7 @@ receipts exist there, they are pending.
 """
 
 import contextlib
+import http.client
 import io
 import json
 import os
@@ -86,7 +87,8 @@ def decision_cases(t: Path):
     for i, rel in enumerate(("SCRIPTS/Test_Pi_Manifest.py", ".GitHub/x.yml", ".github", "scripts")):
         r = cand(f"alias{i}", None, [rel])
         yield f"{rel!r}, an alias or parent of a protected path, is refused", any(rel in x for x in r)
-    for i, rel in enumerate(("scripts/validate_scoreboard.py", "scripts/clearance.py", "scripts/clearance-policy.json")):
+    for i, rel in enumerate(("scripts/validate_scoreboard.py", "scripts/clearance.py", "scripts/clearance-policy.json",
+                            "scripts/clearance-setup.ps1", "scripts/clearance-app.html")):
         r = cand(f"prot{i}", None, [rel])
         yield f"changing {rel} is refused", any(rel in x for x in r)
     r = cand("wf", None, [".github/workflows/x.yml"])
@@ -203,12 +205,14 @@ class FakeApi:
         self.pr, self.posted, self.principal, self.login = pr, [], "fake", "fake"
         self.compare = {"behind_by": behind, "merge_base_commit": {"sha": base}}
         self.tree = {"tree": [{"type": "blob", "size": 1}], "truncated": truncated}
+        self.on_statuses = lambda: None
 
     def __call__(self, method, path, body=None):
         if method == "POST":
             self.posted.append(body)
             return {}
         if "/statuses" in path:
+            self.on_statuses()
             return []
         if "/compare/" in path:
             return self.compare
@@ -218,6 +222,92 @@ class FakeApi:
 
     def pages(self, path):
         return [self.pr]
+
+
+class MergeApi(FakeApi):
+    """GitHub during `merge`: the merge call lands but its response is cut off."""
+
+    def __init__(self, pr, base, tree, error):
+        super().__init__(pr, base)
+        self.tree_sha, self.error, self.merged = tree, error, False
+
+    def __call__(self, method, path, body=None):
+        if method == "PUT":
+            self.merged = True
+            raise self.error
+        if "/commits/" in path:
+            return {"parents": [{"sha": self.compare["merge_base_commit"]["sha"]}, {"sha": self.pr["head"]["sha"]}],
+                    "commit": {"tree": {"sha": self.tree_sha}}}
+        if self.merged:
+            return {**self.pr, "state": "closed", "merged": True, "merge_commit_sha": "m" * 40}
+        return super().__call__(method, path, body)
+
+
+def merge_readback_cases(t: Path, receipt):
+    """`merge` reads back after a response it cannot trust, whatever exception carries it."""
+    path = t / "cleared.json"
+    path.write_text(json.dumps(receipt), encoding="utf-8")
+    saved = clearance.gh_api
+    try:
+        for name, err in (("an IncompleteRead", http.client.IncompleteRead(b"")),
+                          ("a reset connection", ConnectionResetError())):
+            api = MergeApi({"state": "open", "head": {"sha": receipt["head"], "repo": {"full_name": "o/r"}},
+                            "base": {"ref": "main"}, "mergeable": True, "merge_commit_sha": "x" * 40},
+                           receipt["base"], receipt["tree"], err)
+            clearance.gh_api = lambda api=api: api
+            out, errs = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(errs):
+                try:
+                    rc = clearance.main(["merge", "--repo", "o/r", "--pr", str(receipt["pr"]),
+                                         "--receipt", str(path)])
+                except Exception as e:  # noqa: BLE001 - the failure under test
+                    rc = repr(e)
+            yield f"merge reads back after {name} on the merge call", \
+                rc == 0 and "ambiguous" in errs.getvalue() and '"matches_receipt": true' in out.getvalue()
+    finally:
+        clearance.gh_api = saved
+
+
+def signing_cases(t: Path):
+    """The App JWT signature: RS256 in the standard library, checked against OpenSSL."""
+    openssl = shutil.which("openssl")
+    if not openssl:
+        yield "openssl is available to cross-check RS256 (Git for Windows ships one)", False
+        return
+    msg = b"header.body"
+    (t / "msg").write_bytes(msg)
+    for form, gen in (("PKCS#1", ["genrsa", "-traditional", "-out"]), ("PKCS#8", ["genpkey", "-algorithm", "RSA", "-out"])):
+        key = t / f"k{form[-1]}.pem"
+        subprocess.run([openssl, *gen, str(key)], check=True, capture_output=True)
+        pem = key.read_text(encoding="ascii")
+        (t / "sig").write_bytes(clearance.rs256(msg, clearance.rsa_key(pem)))
+        (t / "pub.pem").write_bytes(subprocess.run([openssl, "pkey", "-in", str(key), "-pubout"],
+                                                   check=True, capture_output=True).stdout)
+        ok = subprocess.run([openssl, "dgst", "-sha256", "-verify", str(t / "pub.pem"), "-signature",
+                             str(t / "sig"), str(t / "msg")], capture_output=True).returncode == 0
+        yield f"an RS256 signature with a {form} key verifies under OpenSSL", ok
+        n, e, d = clearance.rsa_key(pem)
+        try:
+            clearance.rs256(msg, (n, e, d + 2))
+            refused = False
+        except ValueError:
+            refused = True
+        yield f"a corrupt {form} key is refused before signing", refused
+
+
+def setup_cases():
+    """scripts/test_clearance_setup.ps1: the elevated installer's loader and checks, unelevated."""
+    if os.name != "nt":
+        print("SKIP the Windows setup harness (not Windows; this is not a pass)")
+        return
+    ps = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    r = subprocess.run([str(ps), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                        str(Path(__file__).with_name("test_clearance_setup.ps1")), "-Git", shutil.which("git")],
+                       capture_output=True, text=True, timeout=600)
+    lines = [x for x in r.stdout.splitlines() if x.startswith(("PASS ", "FAIL "))]
+    for x in lines:
+        yield "setup: " + x[5:], x.startswith("PASS ")
+    yield "setup: the harness ran to completion", r.returncode == 0 and len(lines) >= 28
 
 
 def issuance_cases(t: Path):
@@ -243,10 +333,12 @@ def issuance_cases(t: Path):
         w("push", "-q", "-f", str(remote), f"{head}:refs/heads/c{n}", f"{merge}:refs/pull/{n}/merge")
         return head, merge
 
-    def issue(n, head, merge, base_ref="main", behind=0, truncated=False):
+    def issue(n, head, merge, base_ref="main", behind=0, truncated=False, on_statuses=None):
         api = FakeApi({"state": "open", "head": {"sha": head, "repo": {"full_name": "o/r"}},
                        "base": {"ref": base_ref}, "mergeable": True, "merge_commit_sha": merge},
                       base, behind, truncated)
+        if on_statuses:
+            api.on_statuses = lambda: on_statuses(api)
         clearance.ANON = api
         args = type("A", (), {"dry_run": False, "receipts": None})()
         with contextlib.redirect_stdout(io.StringIO()):
@@ -260,6 +352,11 @@ def issuance_cases(t: Path):
         yield "e2e: a legit candidate gets success under the identity context", \
             r["result"] == "pass" and posted == [{"state": "success", "context": context,
                                                  "description": "pass: all obligations passed"}]
+        cleared = {**r, "issued": True}
+        r, posted = issue(1, h, m, on_statuses=lambda api: api.pr.update(merge_commit_sha="f" * 40))
+        yield "e2e: a pull request that moves during the status lookup gets no status", \
+            r["result"] == "moved" and posted == []
+        yield from merge_readback_cases(t, cleared)
 
         def cheat(c):
             (c / "scripts/test_pi_manifest.py").write_text(stub_checker(mark))
@@ -324,7 +421,8 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
         for name, ok in [*decision_cases(t), *tree_cases(t), *identity_cases(t), *merge_cases(),
-                         *issuance_cases(t), *obligation_protocol_cases(t)]:
+                         *issuance_cases(t), *obligation_protocol_cases(t),
+                         *signing_cases(t), *setup_cases()]:
             print(("PASS " if ok else "FAIL ") + name)
             failed += not ok
     return 1 if failed else 0

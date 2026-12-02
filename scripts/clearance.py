@@ -54,6 +54,7 @@ import argparse
 import base64
 import fnmatch
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -70,7 +71,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 SELF = Path(__file__).read_bytes()  # the bytes this process loaded, read once
 DEFAULT_POLICY = HERE / "clearance-policy.json"
-TOOLS = {"git": "git", "openssl": "openssl"}  # absolute paths when run as the issuer principal
+TOOLS = {"git": "git"}  # an absolute path when run as the issuer principal
 REMOTE = "https://github.com/{repo}.git"
 API = "https://api.github.com"
 APP_PERMISSIONS = {"statuses": "write", "pull_requests": "read", "metadata": "read"}
@@ -327,6 +328,52 @@ def b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
+def _der_items(b: bytes) -> list[tuple[int, bytes]]:
+    """The (tag, value) items of the DER SEQUENCE that is the whole of b."""
+    def tlv(b, i):
+        tag, n, i = b[i], b[i + 1], i + 2
+        if n & 0x80:
+            k = n & 0x7F
+            n, i = int.from_bytes(b[i:i + k], "big"), i + k
+        if i + n > len(b):
+            raise ValueError("truncated DER")
+        return tag, b[i:i + n], i + n
+    tag, body, end = tlv(b, 0)
+    if tag != 0x30 or end != len(b):
+        raise ValueError("not one DER SEQUENCE")
+    out, i = [], 0
+    while i < len(body):
+        t, v, i = tlv(body, i)
+        out.append((t, v))
+    return out
+
+
+def rsa_key(pem: str) -> tuple[int, int, int]:
+    """(n, e, d) from a PKCS#1 or unencrypted PKCS#8 RSA private key in PEM."""
+    der = base64.b64decode("".join(x for x in pem.strip().splitlines() if not x.startswith("-----")))
+    items = _der_items(der)
+    if "BEGIN PRIVATE KEY" in pem:  # PKCS#8: version, algorithm, OCTET STRING holding PKCS#1
+        items = _der_items(items[2][1])
+    if len(items) < 9 or any(t != 2 for t, _ in items[:9]) or items[0][1] != b"\0":
+        raise ValueError("not an RSA private key")
+    n, e, d = (int.from_bytes(items[k][1], "big") for k in (1, 2, 3))
+    return n, e, d
+
+
+def rs256(msg: bytes, key: tuple[int, int, int]) -> bytes:
+    """RSASSA-PKCS1-v1_5 with SHA-256 (RFC 8017 8.2), so no external signing tool runs.
+    shortcut: not constant-time; the key never leaves this host and signs only JWTs, upgrade
+    if the issuer ever signs attacker-chosen input on a shared machine."""
+    n, e, d = key
+    k = (n.bit_length() + 7) // 8
+    t = bytes.fromhex("3031300d060960864801650304020105000420") + hashlib.sha256(msg).digest()
+    em = int.from_bytes(b"\0\1" + b"\xff" * (k - len(t) - 3) + b"\0" + t, "big")
+    sig = pow(em, d, n)
+    if pow(sig, e, n) != em:  # a corrupt key must not produce a token request
+        raise ValueError("RSA key does not verify its own signature")
+    return sig.to_bytes(k, "big")
+
+
 def scope_problems(readback, repo) -> list[str]:
     problems = [f"{k} {readback[k]} grants more than {APP_PERMISSIONS}" for k in
                 ("app_permissions", "installation_permissions", "token_permissions")
@@ -348,8 +395,7 @@ def app_api(config_path: Path, repo: str, receipts: Path | None):
     now = int(time.time())
     head = b64url(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
     body = b64url(json.dumps({"iat": now - 60, "exp": now + 540, "iss": str(cfg["app_id"])}).encode())
-    sig = run(TOOLS["openssl"], "dgst", "-sha256", "-binary", "-sign", cfg["key"],
-              input=f"{head}.{body}".encode())
+    sig = rs256(f"{head}.{body}".encode(), rsa_key(Path(cfg["key"]).read_text(encoding="ascii")))
     jwt = Api(f"{head}.{body}.{b64url(sig)}", "app-jwt")
     app = jwt("GET", "/app")
     installs = jwt("GET", "/app/installations")
@@ -425,7 +471,8 @@ def eligibility(snap, repo, policy) -> list[str]:
 
 
 def evaluate(api, repo, pr, policy_path):
-    """(receipt, post): post is False when nothing may be posted for this pull request."""
+    """(receipt, post, before): post is False when nothing may be posted for this pull request;
+    before is the first observation, which issue_one compares again just before posting."""
     code = {}
     policy, ident, context, files = identity(policy_path, code=code)
     before = snapshot(api, repo, pr)
@@ -434,7 +481,7 @@ def evaluate(api, repo, pr, policy_path):
                "issuer": api.principal, "obligations": [o["name"] for o in policy["obligations"]]}
     reasons = eligibility(before, repo, policy)
     if reasons:  # outside the policy: a status on the shared head could reach another pull request
-        return {**receipt, "result": "ineligible", "reasons": reasons}, False
+        return {**receipt, "result": "ineligible", "reasons": reasons}, False, before
     with tempfile.TemporaryDirectory() as t:
         g = Path(t) / "git"
         run(TOOLS["git"], "init", "-q", "--bare", str(g))
@@ -446,7 +493,7 @@ def evaluate(api, repo, pr, policy_path):
         size = sum(e.get("size", 0) for e in blobs)
         if listing.get("truncated") or len(listing["tree"]) > MAX_ENTRIES or size > MAX_BYTES:
             return {**receipt, "result": "fail", "reasons": [
-                f"tree too large to verify: {len(listing['tree'])} entries, {size} bytes"]}, True
+                f"tree too large to verify: {len(listing['tree'])} entries, {size} bytes"]}, True, before
         # Depth 1: three snapshots, never the history. Ancestry comes from GitHub's compare.
         run(TOOLS["git"], "-C", str(g), "fetch", "-q", "--no-tags", "--depth=1", REMOTE.format(repo=repo),
             before["head"], before["base_tip"], f"+{merge_ref}:{merge_ref}", timeout=FETCH_TIMEOUT)
@@ -464,11 +511,13 @@ def evaluate(api, repo, pr, policy_path):
         if not reasons:
             reasons += test_merge(before["pr"], git(g, "rev-parse", merge_ref), commit_info,
                                   before["base_tip"], before["head"], tree)
+    return {**receipt, "result": "fail" if reasons else "pass", "reasons": reasons}, True, before
+
+
+def moved(api, repo, pr, before) -> bool:
     after = snapshot(api, repo, pr)
     keys = ("state", "head", "head_repo", "base_ref", "base_tip", "mergeable", "merge_commit_sha")
-    if any(after[k] != before[k] for k in keys):
-        return {**receipt, "result": "moved", "reasons": ["the pull request changed while checking"]}, False
-    return {**receipt, "result": "fail" if reasons else "pass", "reasons": reasons}, True
+    return any(after[k] != before[k] for k in keys)
 
 
 def already_posted(api, repo, head, context, state, desc, max_pages=10) -> bool:
@@ -484,13 +533,17 @@ def already_posted(api, repo, head, context, state, desc, max_pages=10) -> bool:
 
 def issue_one(api, repo, pr, policy_path, args, state=None):
     state = {} if state is None else state
-    receipt, post = evaluate(api, repo, pr, policy_path)
+    receipt, post, before = evaluate(api, repo, pr, policy_path)
     receipt["evaluated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     receipt["issued"] = False
+    verdict = "success" if receipt["result"] == "pass" else "failure"
+    desc = (f"{receipt['result']}: " + ("; ".join(receipt["reasons"]) or "all obligations passed"))[:140]
+    done = post and not args.dry_run and already_posted(api, repo, receipt["head"], receipt["context"], verdict, desc)
+    if post and moved(api, repo, pr, before):  # the last read before posting
+        receipt = {**receipt, "result": "moved", "reasons": ["the pull request changed while checking"]}
+        post = False
     if post and not args.dry_run:
-        verdict = "success" if receipt["result"] == "pass" else "failure"
-        desc = (f"{receipt['result']}: " + ("; ".join(receipt["reasons"]) or "all obligations passed"))[:140]
-        if not already_posted(api, repo, receipt["head"], receipt["context"], verdict, desc):
+        if not done:
             state["posting"] = True  # from here a failure may follow a post GitHub accepted
             api("POST", f"/repos/{repo}/statuses/{receipt['head']}",
                 {"state": verdict, "context": receipt["context"], "description": desc})
@@ -552,7 +605,7 @@ def merge(args):
             print(f"REFUSED by GitHub: {e}")
             return 1
         print(f"merge response was ambiguous ({e}); reading back", file=sys.stderr)
-    except (OSError, ValueError) as e:  # transport failure or unreadable body: the merge may have landed
+    except (OSError, ValueError, http.client.HTTPException) as e:  # the merge may have landed
         print(f"merge response was ambiguous ({e}); reading back", file=sys.stderr)
     pr = api("GET", f"/repos/{args.repo}/pulls/{args.pr}")
     if not pr.get("merged"):
@@ -576,7 +629,6 @@ def main(argv=None):
         raise SystemExit("clearance needs Python 3.12 or later")
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--git", default="git")
-    ap.add_argument("--openssl", default="openssl")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("identity")
     s.add_argument("--policy", default=str(DEFAULT_POLICY))
@@ -594,7 +646,7 @@ def main(argv=None):
     s.add_argument("--pr", required=True, type=int)
     s.add_argument("--receipt", required=True)
     args = ap.parse_args(argv)
-    TOOLS.update(git=args.git, openssl=args.openssl)
+    TOOLS.update(git=args.git)
     if args.cmd == "identity":
         _, ident, context, files = identity(Path(args.policy))
         print(json.dumps({"issuer_id": ident, "context": context, "files": files}, indent=2))
