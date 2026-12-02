@@ -36,6 +36,8 @@ Run the issuer as `python -I -S` (Python 3.12 or later) from an admin-owned inte
 -I keeps this file's directory, the user site and PYTHON* variables out, and -S skips site
 initialisation, so the process that reads the App key imports only the standard library.
 Each pinned revision runs from its own directory, never updated in place.
+scripts/clearance-setup.ps1 sets this up on Windows under a separate account that alone reads
+the App key; scripts/clearance-app.html creates the App.
 
 Known limit of `merge`: GitHub's merge call binds the head SHA but not the base branch. A
 pull request retargeted between the recheck and the merge would merge elsewhere; readback
