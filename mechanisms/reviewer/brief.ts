@@ -4,8 +4,9 @@ export interface BriefInput {
   task: string;
   base: string;
   head: string;
+  /** The snapshot's git tree, which the reviewer reads a copy of. */
+  tree: string;
   diff: string;
-  untracked: readonly string[];
   /** Evidence, measurements, or prior advice the caller wants the reviewer to see, verbatim. */
   context?: string;
   maxDiffChars?: number;
@@ -34,11 +35,8 @@ export function buildBrief(input: BriefInput): string {
     input.task,
     "",
     "## Operating environment",
-    `Your working directory is the repository root. The change is the working tree against ${input.base} (HEAD ${input.head}). Read any file you need, including callers and tests the diff does not show.`,
+    `Your working directory is a copy of the working tree (git tree ${input.tree}, HEAD ${input.head}), with no .git directory. The change is that tree against ${input.base}; new untracked files are in the diff. Read any file you need, including callers and tests the diff does not show.`,
   ];
-  if (input.untracked.length) {
-    sections.push(`Untracked new files (not in the diff below; read them): ${input.untracked.join(", ")}`);
-  }
   if (input.context) {
     sections.push("", "## Caller context, verbatim", input.context);
   }

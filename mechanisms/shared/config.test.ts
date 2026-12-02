@@ -47,10 +47,11 @@ describe("loadConfig", () => {
     const result = loadConfig(project(JSON.stringify({
       checkCommands: ["\\bmake verify\\b"],
       sessionPacket: { dir: "packets" },
+      reviewer: { maxCostUsd: 1 },
     })), true);
     expect(result).toEqual({
       ok: true,
-      config: { checkCommands: ["\\bmake verify\\b"], sessionPacket: { dir: "packets" } },
+      config: { checkCommands: ["\\bmake verify\\b"], sessionPacket: { dir: "packets" }, reviewer: { maxCostUsd: 1 } },
     });
   });
 

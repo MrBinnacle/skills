@@ -6,7 +6,7 @@ const BASE_INPUT = {
   base: "HEAD",
   head: "abc1234",
   diff: "diff --git a/src/date.ts b/src/date.ts\n+export const x = 1;\n",
-  untracked: [] as string[],
+  tree: "f".repeat(40),
 };
 
 describe("buildBrief", () => {
@@ -23,9 +23,8 @@ describe("buildBrief", () => {
     expect(brief).toMatch(/not (change|edit)/i);
   });
 
-  test("lists untracked files, which a git diff omits, so the reviewer can read them", () => {
-    const brief = buildBrief({ ...BASE_INPUT, untracked: ["src/new.ts"] });
-    expect(brief).toContain("src/new.ts");
+  test("names the tree the reviewer reads, so the review is tied to that content", () => {
+    expect(buildBrief(BASE_INPUT)).toContain("f".repeat(40));
   });
 
   test("a diff over the cap is cut with an explicit notice naming the cut, never silently", () => {

@@ -138,6 +138,106 @@ untrusted project and the pattern mode. It also checks that an aborted run is no
 - Per `extensions.md`, JSON and print modes have no UI, so adapters report through
   `console.error` when `ctx.hasUI` is false instead of relying on `ctx.ui.notify`.
 
+## Reviewer selection and content receipt
+
+A review is tied to the content it read. Before the reviewer starts, the extension builds a git
+tree from the working tree with `git add -A` and `git write-tree`. It uses a private index and a
+private object directory, with the repository's objects as an alternate, an empty hooks
+directory, no filesystem monitor and no replace refs. So building the tree writes nothing into
+the live `.git`, runs no hook, and a replacement object cannot change the bytes a tree id names.
+The private index starts with the live index's paths and modes (`ls-files -s` into
+`update-index --index-info`), so a file removed with `git rm --cached` stays out and a
+force-added one stays in. It carries none of the live index's flags or stat data, so an
+assume-unchanged or skip-worktree flag cannot hide an edit.
+The tree holds tracked edits, deletions and untracked files that are not ignored. The extension
+writes that tree's stored blobs from `git cat-file --batch` into a temporary directory with no
+`.git`, so no smudge filter or line-ending conversion runs, and the copy's bytes are the blobs the
+tree id names. The reviewer session runs in that directory. Its `read`, `grep`, `find` and `ls`
+tools refuse any path that leaves the directory, through `..`, an absolute path, `~` or a link.
+The brief's diff is `git diff --no-ext-diff --no-textconv <base> <tree>`, so no local helper
+shapes it, and untracked files appear in it with their content. A sparse checkout is refused, and
+so is a path name that is not valid UTF-8. The policy is read before the copy is made and again
+after it, and a change between the two refuses the review before anything is sent. The result
+carries `receipt`: the full base commit, HEAD and tree id.
+
+When the review ends, the extension resolves the base and HEAD, rebuilds the tree from the live
+working tree, and resolves the refs once more. If a ref moved during that check, or any of the
+three differs from the receipt, `current` is false and `nominal` becomes `degraded`. That covers an edit to a tracked or untracked file and a commit made during the
+review. A diff cut to fit the brief also gives `degraded`, because the copy holds no base
+versions of the hunks that were cut. Ignored files, such as a `.env`, are not in the copy.
+
+Limits: the tree is git's stored form. Clean filters, such as Git LFS, run while it is built, as
+they do for `git add`, and a change to line endings alone may not register as drift. A symlink
+becomes a file holding its target. Submodules appear as commit ids, not files. Git output is
+buffered whole, up to 256 MB.
+
+Without a `reviewer` key, `anthropic/claude-opus-5-5` reviews at `high`, as before. The result
+then says why: no key is set, or the file was ignored (an untrusted project or no
+`.pi/settings.json`). The file is read at the repository root, because the copy covers the whole
+repository. When Pi runs in a subdirectory and the root has the file, the review is refused
+before anything is copied or sent. With a
+`reviewer` key, the key lists candidates in order. Each has a `model` (`<provider>/<id>`),
+`family`, `thinking`, `tools` and `dataScope`, and the key also sets a role-wide `maxCostUsd`
+and the project's `dataScope`. An unknown key is a config error, so no setting is silently
+dropped. There is no per-candidate budget.
+
+```json
+{ "reviewer": { "maxCostUsd": 3, "dataScope": "public", "candidates": [
+  { "model": "openrouter/openai/gpt-6.2-astra", "family": "openai", "thinking": "high", "tools": true, "dataScope": "public" }
+] } }
+```
+
+The extension resolves the author's families from the session branch. Each assistant message
+names the model that answered, and OpenRouter reports a router's or alias's choice as
+`responseModel`. On Pi 1.7.0, `openrouter/auto-code` and `~anthropic/claude-opus-latest`
+responses both carried `anthropic/claude-opus-5.5` (2026-12-02). A family is derived only from a
+concrete `<vendor>/<model>` id. A router, an alias (`~...`) or a preset (`@...`) with no routed
+model reported is unknown. An unknown author family blocks the review before any model is
+called. With no response on the branch, the selected model stands in. A change written outside
+this session, for example by another tool, is not known to the reviewer.
+
+The first candidate that passes every check reviews. A candidate passes when:
+- the family derived from its id equals the configured one, and it is not an author family;
+- it is declared to call tools and cleared for the project's data scope;
+- it is in Pi's registry with credentials, and its thinking level is supported;
+- its context window is large enough for the brief;
+- it has a catalog price, and one read of the brief costs less than `maxCostUsd`.
+
+The pick uses no model call. A failure in the review session never moves the review to the next
+candidate. Pi retries the same model up to twice, and then the review is blocked, as it is for an
+abort the session reports on its own or a session that fails to start. Every response must come
+from the selected model itself, on the default path as well. The first one that does not,
+including another model from the same vendor, stops the session and blocks the review. A
+substitute reported on a failed response counts too, so a retry cannot hide it. Pi 1.7.0
+records `responseModel` only when the provider reported a model different from the one requested
+(`openai-completions.js` and `anthropic-messages.js`), so a response without it is taken to be
+the requested model; a provider that reports no model cannot be told apart. `maxCostUsd` is a stop
+threshold, not a hard cap. The session is stopped at the first response that brings its cost to
+the threshold, so the overshoot is at most one response. The key's OpenRouter limit is the hard
+cap. Cancellation, a provider error, the threshold or a foreign response blocks the review even
+when findings were submitted, and those findings are kept. The result reports the limits it ran
+under, and whether its cost is the provider's billed amount or Pi's catalog estimate.
+
+The child session uses the parent's model runtime, so it sees the credentials, `--api-key`
+overrides and registered providers that the selection was checked against. Pi 1.7.0 exposes that
+runtime to extensions only through a private field of `ModelRegistry`. Without it, a configured
+review is blocked, and the default reviewer uses Pi's default runtime, as it did before.
+
+Live check 2026-12-02 (Pi 1.7.0, OpenRouter): a planted `return a - b` in `add`, author stand-in
+in the anthropic family. `openrouter/openai/gpt-6.2-astra` was selected and answered, reported
+one `major` finding quoting the line, read `src/calc.js` and `src/calc.test.js`, and cost
+$0.0224. That is one review, not a measure of the model's quality.
+
+`openrouter/auto-code` qualification, same day: one two-turn task (fix two bugs so
+`node test.js` passes, then add a function and its assertion). Auto Code and the fixed
+`~anthropic/claude-opus-latest` both passed and kept the original assertions. Auto Code cost
+$0.036 over 5 responses in 12.4 s, and the fixed model $0.039 over 6 responses in 13.0 s. Every
+Auto Code response was routed to `anthropic/claude-opus-5.5`, the model the fixed setting
+uses, and OpenRouter billed each one (`totalFromProvider`). No provider-native effort level
+was reported. On this task Auto Code made no different choice, so the run shows that Pi can
+use it, with tool calls carried across turns and honest identity and cost. It does not show
+that Auto Code is better, and the fixed model stays the default.
+
 ## Live proofs (scratch repo, 2026-10-10)
 
 - Gate fires: edit with no check → `verify-gate` entry → continuation ran `bun test` → settled

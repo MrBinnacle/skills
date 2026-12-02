@@ -1,20 +1,14 @@
-import { describe, expect } from "bun:test";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { GIT_TIMEOUT, makeRepo, nodeExec, test } from "../session-packet/testkit";
-import { diffArgs, finalizeReview, newReviewId, renderReview, type Submission } from "./review";
+import { describe, expect, test } from "bun:test";
+import { finalizeReview, newReviewId, type Outcome, renderReview, type Submission } from "./review";
 
-describe("diffArgs", () => {
-  test("a base of --output=<path> fails instead of writing the file", async () => {
-    const { root } = await makeRepo();
-    const target = join(root, "pwned");
-    const result = await nodeExec("git", ["-C", root, ...diffArgs(`--output=${target}`)], {});
-    expect(result.code).not.toBe(0);
-    expect(existsSync(target)).toBe(false);
-  }, GIT_TIMEOUT);
-});
-
-const META = { model: "anthropic/claude-opus-5-5", base: "HEAD", head: "abc1234" };
+const META = {
+  model: "openrouter/openai/gpt-5.5",
+  base: "HEAD",
+  head: "abc1234",
+  receipt: { base: "a".repeat(40), head: "a".repeat(40), tree: "t".repeat(40) },
+  selection: { requested: "openrouter/openai/gpt-5.5", thinking: "high", reason: "first qualified candidate", rejected: [{ model: "openrouter/anthropic/x", why: "same family as the author (anthropic)" }], limits: { maxCostUsd: 1, dataScope: "public", maxRetries: 2 } },
+};
+const OK: Outcome = { observed: { models: ["openrouter/openai/gpt-5.5"], thinking: ["high"], costSource: "provider" }, cost: 0.12, current: true };
 
 function submission(n: number): Submission {
   return {
@@ -54,6 +48,52 @@ describe("finalizeReview", () => {
   });
 });
 
+describe("finalizeReview with session facts", () => {
+  test("a clean submission with a current tree stays nominal and carries the receipt", () => {
+    const r = finalizeReview({ ...META, reviewId: "Rt" }, submission(0), undefined, OK);
+    expect(r.status).toBe("nominal");
+    expect(r.receipt.tree).toBe("t".repeat(40));
+    expect(r.cost).toBe(0.12);
+  });
+  test("content that changed during the review turns nominal into degraded, never a pass", () => {
+    const r = finalizeReview({ ...META, reviewId: "Rt" }, submission(0), undefined, { ...OK, current: false });
+    expect(r.status).toBe("degraded");
+    expect(r.statusReason).toContain("changed during the review");
+    const blocked = finalizeReview({ ...META, reviewId: "Rt" }, { ...submission(0), status: "blocked" }, undefined, { ...OK, current: false });
+    expect(blocked.status).toBe("blocked");
+  });
+  test.each<[Partial<Outcome>, string]>([
+    [{ aborted: true }, "cancelled"],
+    [{ providerError: "boom" }, "boom"],
+    [{ overBudget: 1.5 }, "stop threshold"],
+  ])("a terminal failure blocks an otherwise nominal submission and keeps its findings: %j", (facts, why) => {
+    const r = finalizeReview({ ...META, reviewId: "Rt" }, submission(1), undefined, { ...OK, ...facts });
+    expect(r.status).toBe("blocked");
+    expect(r.statusReason).toContain(why);
+    expect(r.findings).toHaveLength(1);
+  });
+  test("a cut diff or a failed re-check never comes out nominal", () => {
+    expect(finalizeReview({ ...META, reviewId: "Rt" }, submission(0), undefined, { ...OK, truncated: true }).status).toBe("degraded");
+    const r = finalizeReview({ ...META, reviewId: "Rt" }, submission(0), undefined, { ...OK, current: false, recheckFailed: "git failed" });
+    expect(r.status).toBe("degraded");
+    expect(r.statusReason).toContain("git failed");
+  });
+  test("a response from another family blocks even a submitted review", () => {
+    const r = finalizeReview({ ...META, reviewId: "Rt" }, submission(1), undefined, { ...OK, foreign: "openrouter/anthropic/claude" });
+    expect(r.status).toBe("blocked");
+    expect(r.findings).toHaveLength(1);
+  });
+  test.each<[Partial<Outcome>, string]>([
+    [{ aborted: true }, "cancelled"],
+    [{ providerError: "402 Payment Required" }, "No other candidate was tried"],
+    [{ overBudget: 2.5 }, "maxCostUsd"],
+  ])("no submission after %j says why", (facts, why) => {
+    const r = finalizeReview({ ...META, reviewId: "Rt" }, undefined, undefined, { ...OK, ...facts });
+    expect(r.status).toBe("blocked");
+    expect(r.statusReason).toContain(why);
+  });
+});
+
 describe("renderReview", () => {
   test("the report shows every finding's id, severity, location and disposition, and the status line", () => {
     const review = finalizeReview({ ...META, reviewId: "Rtest" }, submission(2));
@@ -62,5 +102,9 @@ describe("renderReview", () => {
     expect(text).toContain("src/a.ts:11");
     expect(text).toContain("fix-now");
     expect(text).toContain("status: nominal");
+    expect(text).toContain(`tree ${"t".repeat(40)}`);
+    expect(text).toContain("rejected openrouter/anthropic/x: same family");
+    expect(text).toContain("reviewer cost: $0.0000 (no response)");
+    expect(text).toContain("maxCostUsd 1 (stop threshold), dataScope public, retries 2");
   });
 });

@@ -27,6 +27,8 @@ export interface Config {
   checks?: Readonly<Record<string, string>>;
   /** Owned and validated by the session-packet extension. */
   sessionPacket?: Record<string, unknown>;
+  /** Owned and validated by the reviewer extension (reviewer/select.ts). */
+  reviewer?: unknown;
 }
 
 export type ConfigResult = { ok: true; config: Config; ignored?: string } | { ok: false; error: string };
@@ -88,5 +90,6 @@ export function loadConfig(projectRoot: string, piTrusted: boolean): ConfigResul
     if (typeof sp !== "object" || sp === null || Array.isArray(sp)) return fail("sessionPacket must be an object");
     config.sessionPacket = sp as Record<string, unknown>;
   }
+  if (obj.reviewer !== undefined) config.reviewer = obj.reviewer;
   return { ok: true, config };
 }
