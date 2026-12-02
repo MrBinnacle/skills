@@ -1,0 +1,11 @@
+{
+  "context": "skills-clearance",
+  "base": "main",
+  "obligations": [
+    {"name": "pi-manifest", "module": "scripts/test_pi_manifest.py", "function": "check"}
+  ],
+  "protected": [
+    "scripts/validate_scoreboard.py",
+    ".github/"
+  ]
+}
