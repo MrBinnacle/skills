@@ -106,8 +106,9 @@ command text. It credits a check only when all of these hold:
   (`parentToolCallId`). The receipt supplies the order (mutation, then command), and the gate's own
   observation supplies the outcome. A receipt with no observed nested call counts for nothing. A nested
   pass expires when its parent call finishes, whatever tool the parent is, so a later call that
-  reuses the id inherits nothing; a nested result that arrives after its parent finished counts for
-  nothing.
+  reuses the id inherits nothing. A nested pass that arrives after its parent finished is not lent
+  to the parent's id; like any observed check it still covers the edits made before it started. A
+  call that starts with a finished call's id starts fresh.
 
 Declared checks also register the `run_check` tool. It takes a check name, runs the declared
 command through `ctx.executeTool("bash")`, and so goes through Pi's validation, `tool_call`

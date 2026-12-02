@@ -88,7 +88,7 @@ describe("loadConfig", () => {
   test("readRegularFile reads a regular file and refuses anything else", () => {
     const root = project("{\"a\":1}");
     expect(readRegularFile(join(root, ".pi", "engineering-env.json"))).toBe("{\"a\":1}");
-    expect(() => readRegularFile(join(root, ".pi"))).toThrow();
+    expect(() => readRegularFile(join(root, ".pi"))).toThrow("not a regular file");
   });
 
   test("a checkCommands entry that is not a valid regex is an error naming its index", () => {

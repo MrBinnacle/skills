@@ -96,7 +96,7 @@ export function createGate(
   const started = new Map<string, Run>();
   /** Calls that issued a declared check which passed: issuing call's id to that check run. */
   const passedUnder = new Map<string, Run>();
-  /** Calls that finished in this run: a nested result arriving after its parent is evidence for nothing. */
+  /** Calls that finished in this run: a nested pass arriving after its parent is not lent to the parent's id. */
   const finished = new Set<string>();
   let seq = 0;
   let nudged = false;
@@ -116,6 +116,7 @@ export function createGate(
       nudged = false;
     },
     toolStarted(toolName, args, ids) {
+      if (ids.toolCallId) finished.delete(ids.toolCallId); // a new call reusing an id starts fresh
       if (declared && ids.toolCallId && isDeclared(toolName, args)) started.set(ids.toolCallId, { command: commandOf(args) as string, at: seq });
     },
     toolFinished(toolName, input, isError, details, ids = {}) {
