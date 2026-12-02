@@ -307,7 +307,7 @@ def setup_cases():
     lines = [x for x in r.stdout.splitlines() if x.startswith(("PASS ", "FAIL "))]
     for x in lines:
         yield "setup: " + x[5:], x.startswith("PASS ")
-    yield "setup: the harness ran to completion", r.returncode == 0 and len(lines) >= 28
+    yield "setup: the harness ran to completion", r.returncode == 0 and len(lines) >= 40
 
 
 def issuance_cases(t: Path):
