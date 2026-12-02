@@ -79,6 +79,9 @@ def decision_cases(t: Path):
     yield "the candidate's checker is never executed", not mark.exists()
     r = cand("del", lambda c: (c / "scripts/test_pi_manifest.py").unlink(), ["scripts/test_pi_manifest.py"])
     yield "deleting the checker is refused", any("changes its own verification" in x for x in r)
+    for i, rel in enumerate(("SCRIPTS/Test_Pi_Manifest.py", ".GitHub/x.yml", ".github", "scripts")):
+        r = cand(f"alias{i}", None, [rel])
+        yield f"{rel!r}, an alias or parent of a protected path, is refused", any(rel in x for x in r)
     for i, rel in enumerate(("scripts/validate_scoreboard.py", "scripts/clearance.py", "scripts/clearance-policy.json")):
         r = cand(f"prot{i}", None, [rel])
         yield f"changing {rel} is refused", any(rel in x for x in r)
@@ -192,8 +195,9 @@ def merge_cases():
 class FakeApi:
     """GitHub as the issuer sees it: one pull request, and a record of posted statuses."""
 
-    def __init__(self, pr):
+    def __init__(self, pr, base, behind=0):
         self.pr, self.posted, self.principal, self.login = pr, [], "fake", "fake"
+        self.compare = {"behind_by": behind, "merge_base_commit": {"sha": base}}
 
     def __call__(self, method, path, body=None):
         if method == "POST":
@@ -201,6 +205,8 @@ class FakeApi:
             return {}
         if "/statuses" in path:
             return []
+        if "/compare/" in path:
+            return self.compare
         return self.pr
 
     def pages(self, path):
@@ -230,9 +236,9 @@ def issuance_cases(t: Path):
         w("push", "-q", "-f", str(remote), f"{head}:refs/heads/c{n}", f"{merge}:refs/pull/{n}/merge")
         return head, merge
 
-    def issue(n, head, merge, base_ref="main"):
+    def issue(n, head, merge, base_ref="main", behind=0):
         api = FakeApi({"state": "open", "head": {"sha": head, "repo": {"full_name": "o/r"}},
-                       "base": {"ref": base_ref}, "mergeable": True, "merge_commit_sha": merge})
+                       "base": {"ref": base_ref}, "mergeable": True, "merge_commit_sha": merge}, base, behind)
         args = type("A", (), {"dry_run": False, "receipts": None})()
         with contextlib.redirect_stdout(io.StringIO()):
             return clearance.issue_one(api, "o/r", n, DEFAULT_POLICY, args), api.posted
@@ -267,6 +273,10 @@ def issuance_cases(t: Path):
         empty_tree = git(remote, "mktree", input=b"")
         h, m = candidate(5, lambda c: (c / "README.md").write_text("five\n"), merge_tree=empty_tree)
         r, posted = issue(5, h, m)
+        r, posted = issue(5, h, m, behind=1)
+        yield "e2e: a head behind the base tip is refused", \
+            any("does not contain the current base tip" in x for x in r["reasons"])
+        r, posted = issue(5, h, m)
         yield "e2e: a test merge with another tree is refused", \
             any("test merge tree" in x for x in r["reasons"]) and posted[0]["state"] == "failure"
     finally:
@@ -281,6 +291,13 @@ def obligation_protocol_cases(t: Path):
            "trusted": []}
     yield "an obligation that returns a non-list is refused", \
         any("did not complete" in x for x in decide(root, root, [], pol))
+    (root / "scripts/exits.py").write_text("import sys\ndef check(root):\n    print('[]')\n    sys.exit(0)\n")
+    pol2 = {**pol, "obligations": [{"name": "x", "module": "scripts/exits.py", "function": "check"}]}
+    yield "an obligation that exits 0 early with a list-shaped line is refused", \
+        any("without returning" in x for x in decide(root, root, [], pol2))
+    pol3 = {**pol2, "trusted": ["scripts/missing_helper.py"]}
+    yield "a trusted helper absent from the issuer checkout is refused", \
+        any("missing_helper.py is absent" in x for x in decide(root, root, [], pol3))
     (root / "scripts/sibling.py").write_text("OK = True\n")
     (root / "scripts/imp.py").write_text("import sibling\ndef check(root):\n    return []\n")
     pol = {**pol, "obligations": [{"name": "i", "module": "scripts/imp.py", "function": "check"}]}

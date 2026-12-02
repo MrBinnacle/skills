@@ -32,11 +32,18 @@ ordinary `gh` login and exists to show that the ruleset refuses that source. `me
 ordinary login, rechecks the pull request against the receipt, merges only the cleared head
 and reads back parents and tree.
 
+Run the issuer as `python -I`: from Python 3.11 that also keeps this file's directory off
+sys.path, so only the standard library is imported into the process that reads the App key.
+
+Known limit of `merge`: GitHub's merge call binds the head SHA but not the base branch. A
+pull request retargeted between the recheck and the merge would merge elsewhere; readback
+reports it afterwards. In the lab only the operator's login can retarget.
+
 Usage:
-  python scripts/clearance.py identity
-  python scripts/clearance.py issue --repo OWNER/NAME (--pr N | --all) [--issuer app|gh]
+  python -I scripts/clearance.py identity
+  python -I scripts/clearance.py issue --repo OWNER/NAME (--pr N | --all) [--issuer app|gh]
          [--app-config FILE] [--receipts DIR] [--dry-run]
-  python scripts/clearance.py merge --repo OWNER/NAME --pr N --receipt FILE
+  python -I scripts/clearance.py merge --repo OWNER/NAME --pr N --receipt FILE
 """
 
 import argparse
@@ -64,6 +71,7 @@ API = "https://api.github.com"
 APP_PERMISSIONS = {"statuses": "write", "pull_requests": "read", "metadata": "read"}
 MAX_ENTRIES, MAX_BYTES = 20_000, 200 * 2**20
 FETCH_TIMEOUT, OBLIGATION_TIMEOUT = 300, 300
+DONE = "CLEARANCE-OBLIGATION-RESULT "  # the runner's own completion record
 
 # Runs in `python -I` from a staging directory that holds only the hashed trusted files.
 RUNNER = """
@@ -75,8 +83,8 @@ mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
 errors = getattr(mod, func)(__import__("pathlib").Path(cand))
 if not isinstance(errors, list):
     raise TypeError(f"obligation returned {type(errors).__name__}, not a list")
-print(json.dumps([str(e) for e in errors]))
-"""
+print(%r + json.dumps([str(e) for e in errors]))
+""" % DONE
 
 SUPERSCRIPT = "\u00b9\u00b2\u00b3"
 RESERVED = {"con", "prn", "aux", "nul", "conin$", "conout$", "clock$",
@@ -121,9 +129,15 @@ def identity(policy_path: Path, root: Path = ROOT):
 
 
 def protected_hits(changed, policy):
-    pats = list(policy["protected"]) + trusted_files(policy) + ["scripts/clearance.py", "scripts/clearance-policy.json"]
-    return sorted(p for p in changed
-                  if any(p.startswith(x) if x.endswith("/") else fnmatch.fnmatchcase(p, x) for x in pats))
+    """Changed paths that are, or on a case-insensitive filesystem alias, a protected path."""
+    pats = [x.casefold() for x in [*policy["protected"], *trusted_files(policy),
+                                   "scripts/clearance.py", "scripts/clearance-policy.json"]]
+
+    def hit(p, x):
+        if x.endswith("/"):
+            return p.startswith(x) or p == x[:-1]
+        return fnmatch.fnmatchcase(p, x) or x.startswith(p + "/")
+    return sorted(p for p in changed if any(hit(p.casefold(), x) for x in pats))
 
 
 def run_obligation(stage: Path, cand_dir: Path, ob) -> list[str]:
@@ -136,7 +150,10 @@ def run_obligation(stage: Path, cand_dir: Path, ob) -> list[str]:
                            encoding="utf-8", timeout=OBLIGATION_TIMEOUT)
         if r.returncode:
             raise ValueError(r.stderr.strip().splitlines()[-1:] or ["no stderr"])
-        errors = json.loads(r.stdout.strip().splitlines()[-1])
+        last = (r.stdout.strip().splitlines() or [""])[-1]
+        if not last.startswith(DONE):
+            raise ValueError("the obligation exited without returning a result")
+        errors = json.loads(last[len(DONE):])
         assert isinstance(errors, list)
     except Exception as exc:  # crash, timeout or unreadable output: no verdict
         return [f"{ob['name']}: did not complete ({exc})"]
@@ -148,12 +165,14 @@ def decide(trusted: Path, cand_dir: Path, changed, policy) -> list[str]:
     reasons = [f"changes its own verification: {p}" for p in protected_hits(changed, policy)]
     if not policy["obligations"]:
         reasons.append("policy names no obligations")
+    missing = [rel for rel in trusted_files(policy) if not (trusted / rel).is_file()]
+    if missing:
+        return reasons + [f"trusted code {rel} is absent from the issuer checkout" for rel in missing]
     with tempfile.TemporaryDirectory() as s:
         stage = Path(s)
         for rel in trusted_files(policy):
-            if (trusted / rel).is_file():
-                (stage / rel).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(trusted / rel, stage / rel)
+            (stage / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(trusted / rel, stage / rel)
         for ob in policy["obligations"]:
             reasons += run_obligation(stage, cand_dir, ob)
     return reasons
@@ -181,7 +200,10 @@ def unsafe_path(p: str):
 def materialize(git_dir: Path, sha: str, dest: Path) -> list[str]:
     """Write the commit's exact blobs under dest. Refuse, writing nothing, on any entry that
     would not land as the same bytes at its own path. Returns the refusal reasons."""
-    listing = run(TOOLS["git"], "-C", str(git_dir), "ls-tree", "-r", "-t", "-l", "-z", "--full-tree", sha)
+    listing = run(TOOLS["git"], "-C", str(git_dir), "ls-tree", "-r", "-t", "-l", "-z", "--full-tree", sha,
+                  timeout=FETCH_TIMEOUT)
+    if listing.count(b"\0") > MAX_ENTRIES:
+        return [f"tree too large to verify: more than {MAX_ENTRIES} entries"]
     blobs, trees, reasons, seen, total = [], [], [], {}, 0
     for rec in filter(None, listing.split(b"\0")):
         meta, raw = rec.split(b"\t", 1)
@@ -201,12 +223,12 @@ def materialize(git_dir: Path, sha: str, dest: Path) -> list[str]:
             total += int(size)
     filled = {"/".join(p.split("/")[:i]) for _, p in blobs for i in range(1, p.count("/") + 1)}
     reasons += [f"unsupported tree entry {t!r}: an empty directory" for t in trees if t not in filled]
-    if len(blobs) > MAX_ENTRIES or total > MAX_BYTES:
-        reasons.append(f"tree too large to verify: {len(blobs)} files, {total} bytes")
+    if total > MAX_BYTES:
+        reasons.append(f"tree too large to verify: {total} bytes")
     if reasons:
         return reasons
     out = run(TOOLS["git"], "-C", str(git_dir), "cat-file", "--batch",
-              input="".join(f"{oid}\n" for oid, _ in blobs).encode())
+              input="".join(f"{oid}\n" for oid, _ in blobs).encode(), timeout=FETCH_TIMEOUT)
     dest.mkdir()
     root, pos = dest.resolve(), 0
     for oid, path in blobs:
@@ -310,8 +332,19 @@ def app_api(config_path: Path, repo: str, receipts: Path | None):
     app = jwt("GET", "/app")
     installs = jwt("GET", "/app/installations")
     inst = jwt("GET", f"/repos/{repo}/installation")
-    wide = Api(jwt("POST", f"/app/installations/{inst['id']}/access_tokens")["token"], "")
-    repos = sorted(r["full_name"] for r in wide.pages("/installation/repositories"))
+    early = scope_problems({"app_permissions": app["permissions"], "installation_permissions": inst["permissions"],
+                            "token_permissions": {}, "app_events": app["events"], "installations": installs,
+                            "repository_selection": inst["repository_selection"],
+                            "installation_repositories": [repo]}, repo)
+    if early:  # refuse before minting any token
+        raise SystemExit("App scope readback refused: " + "; ".join(early))
+    # Inventory with a metadata-only token across the whole installation, then revoke it.
+    inventory = Api(jwt("POST", f"/app/installations/{inst['id']}/access_tokens",
+                        {"permissions": {"metadata": "read"}})["token"], "")
+    try:
+        repos = sorted(r["full_name"] for r in inventory.pages("/installation/repositories"))
+    finally:
+        inventory("DELETE", "/installation/token")
     tok = jwt("POST", f"/app/installations/{inst['id']}/access_tokens",
               {"repositories": [repo.split("/")[1]], "permissions": APP_PERMISSIONS})
     readback = {"app_id": app["id"], "slug": app["slug"], "owner": app["owner"]["login"],
@@ -344,10 +377,12 @@ def snapshot(api, repo, pr, tries=10, wait=3.0):
             break
         time.sleep(wait)
     ref = f"refs/heads/{p['base']['ref']}"
-    line = run(TOOLS["git"], "ls-remote", REMOTE.format(repo=repo), ref, timeout=FETCH_TIMEOUT).decode().split()
+    rows = run(TOOLS["git"], "ls-remote", REMOTE.format(repo=repo), ref, timeout=FETCH_TIMEOUT).decode().splitlines()
+    tips = [r.split("\t")[0] for r in rows if r.split("\t")[1:] == [ref]]
     return {"state": p["state"], "head": p["head"]["sha"],
             "head_repo": (p["head"]["repo"] or {}).get("full_name"),
-            "base_ref": p["base"]["ref"], "base_tip": line[0] if line[1:] == [ref] else None, "pr": p}
+            "base_ref": p["base"]["ref"], "base_tip": tips[0] if len(tips) == 1 else None,
+            "mergeable": p.get("mergeable"), "merge_commit_sha": p.get("merge_commit_sha"), "pr": p}
 
 
 def eligibility(snap, repo, policy) -> list[str]:
@@ -377,22 +412,25 @@ def evaluate(api, repo, pr, policy_path):
         g = Path(t) / "git"
         run(TOOLS["git"], "init", "-q", "--bare", str(g))
         merge_ref = f"refs/pull/{pr}/merge"
-        run(TOOLS["git"], "-C", str(g), "fetch", "-q", "--no-tags", REMOTE.format(repo=repo),
+        # Depth 1: three snapshots, never the history. Ancestry comes from GitHub's compare.
+        run(TOOLS["git"], "-C", str(g), "fetch", "-q", "--no-tags", "--depth=1", REMOTE.format(repo=repo),
             before["head"], before["base_tip"], f"+{merge_ref}:{merge_ref}", timeout=FETCH_TIMEOUT)
-        if git(g, "rev-list", "--max-count=1", f"{before['base_tip']}", f"^{before['head']}"):
+        cmp = api("GET", f"/repos/{repo}/compare/{before['base_tip']}...{before['head']}")
+        if cmp.get("behind_by") != 0 or cmp.get("merge_base_commit", {}).get("sha") != before["base_tip"]:
             reasons.append(f"head does not contain the current base tip {before['base_tip'][:12]}; update the branch")
         tree = receipt["tree"] = git(g, "rev-parse", before["head"] + "^{tree}")
         bad = materialize(g, before["head"], Path(t) / "cand")
         reasons += bad or decide(ROOT, Path(t) / "cand", changed_paths(g, before["base_tip"], before["head"]), policy)
 
         def commit_info(sha):
-            parents = git(g, "rev-list", "--parents", "--max-count=1", sha).split()[1:]
+            header = git(g, "cat-file", "commit", sha).split("\n\n", 1)[0].splitlines()
+            parents = [x[7:] for x in header if x.startswith("parent ")]
             return parents, git(g, "rev-parse", sha + "^{tree}")
         if not reasons:
             reasons += test_merge(before["pr"], git(g, "rev-parse", merge_ref), commit_info,
                                   before["base_tip"], before["head"], tree)
     after = snapshot(api, repo, pr)
-    keys = ("state", "head", "head_repo", "base_ref", "base_tip")
+    keys = ("state", "head", "head_repo", "base_ref", "base_tip", "mergeable", "merge_commit_sha")
     if any(after[k] != before[k] for k in keys):
         return {**receipt, "result": "moved", "reasons": ["the pull request changed while checking"]}, False
     return {**receipt, "result": "fail" if reasons else "pass", "reasons": reasons}, True
@@ -400,16 +438,18 @@ def evaluate(api, repo, pr, policy_path):
 
 def already_posted(api, repo, head, context, state, desc) -> bool:
     for s in api("GET", f"/repos/{repo}/commits/{head}/statuses?per_page=100"):
-        if s["context"] == context:  # newest first: the current status for this context
+        if s["context"].casefold() == context.casefold():  # newest first; GitHub ignores case
             return s["state"] == state and s["description"] == desc and s["creator"]["login"] == api.login
     return False
 
 
-def issue_one(api, repo, pr, policy_path, args):
+def issue_one(api, repo, pr, policy_path, args, state=None):
+    state = {} if state is None else state
     receipt, post = evaluate(api, repo, pr, policy_path)
     receipt["evaluated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     receipt["issued"] = False
     if post and not args.dry_run:
+        state["posting"] = True  # from here a failure may follow a post GitHub accepted
         state = "success" if receipt["result"] == "pass" else "failure"
         desc = (f"{receipt['result']}: " + ("; ".join(receipt["reasons"]) or "all obligations passed"))[:140]
         if not already_posted(api, repo, receipt["head"], receipt["context"], state, desc):
@@ -419,7 +459,8 @@ def issue_one(api, repo, pr, policy_path, args):
     print(json.dumps(receipt, indent=2))
     if args.receipts:
         kind = "receipt" if receipt["issued"] else "report"
-        (Path(args.receipts) / f"pr{pr}-{receipt['head'][:12]}-{receipt['issuer_id']}-{kind}.json").write_text(
+        who = re.sub(r"[^A-Za-z0-9.-]", "_", api.principal)
+        (Path(args.receipts) / f"pr{pr}-{receipt['head'][:12]}-{receipt['issuer_id']}-{who}-{kind}.json").write_text(
             json.dumps(receipt, indent=2), encoding="utf-8")
     return receipt
 
@@ -427,28 +468,33 @@ def issue_one(api, repo, pr, policy_path, args):
 def issue(args):
     if args.receipts:
         Path(args.receipts).mkdir(parents=True, exist_ok=True)
-    if args.issuer == "app" and Path(args.policy).resolve() != DEFAULT_POLICY.resolve():
-        raise SystemExit("App issuance uses only the pinned policy beside this file")
     api = (app_api(Path(args.app_config), args.repo, Path(args.receipts) if args.receipts else None)
            if args.issuer == "app" else gh_api())
     api.login = (api.principal.split(":", 1)[1] + "[bot]") if args.issuer == "app" else api.principal[3:]
     prs = [p["number"] for p in api.pages(f"/repos/{args.repo}/pulls?state=open")] if args.all else [args.pr]
     code = 0
     for n in prs:
+        state = {}
         try:
-            r = issue_one(api, args.repo, n, Path(args.policy), args)
+            r = issue_one(api, args.repo, n, DEFAULT_POLICY, args, state)
             code = max(code, 0 if r["result"] == "pass" else 3 if r["result"] == "moved" else 1)
         except Exception:  # one pull request's failure does not stop the others, and is never a pass
-            print(f"PR {n}: evaluation failed, nothing posted\n{traceback.format_exc()}", file=sys.stderr)
+            what = ("issuance state UNKNOWN: a status may have been posted" if state.get("posting")
+                    else "evaluation failed, nothing posted")
+            print(f"PR {n}: {what}\n{traceback.format_exc()}", file=sys.stderr)
             code = max(code, 2)
     return code
 
 
 def merge(args):
     receipt = json.loads(Path(args.receipt).read_text(encoding="utf-8"))
-    if not (receipt["result"] == "pass" and receipt.get("issued") and receipt["repo"] == args.repo
+    if not (receipt["result"] == "pass" and receipt.get("issued") is True and receipt["repo"] == args.repo
             and receipt["pr"] == args.pr):
         print("receipt is not an issued pass for this pull request", file=sys.stderr)
+        return 1
+    policy, _, context, _ = identity(DEFAULT_POLICY)
+    if receipt["base_ref"] != policy["base"] or receipt["context"] != context:
+        print(f"REFUSED before merging: the receipt is not for base {policy['base']} under {context}")
         return 1
     api = gh_api()
     now = snapshot(api, args.repo, args.pr)
@@ -483,7 +529,6 @@ def main(argv=None):
     pick = s.add_mutually_exclusive_group(required=True)
     pick.add_argument("--pr", type=int)
     pick.add_argument("--all", action="store_true")
-    s.add_argument("--policy", default=str(DEFAULT_POLICY))
     s.add_argument("--issuer", choices=("app", "gh"), default="app")
     s.add_argument("--app-config")
     s.add_argument("--receipts")
