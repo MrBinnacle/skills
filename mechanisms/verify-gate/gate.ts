@@ -96,6 +96,8 @@ export function createGate(
   const started = new Map<string, Run>();
   /** Calls that issued a declared check which passed: issuing call's id to that check run. */
   const passedUnder = new Map<string, Run>();
+  /** Calls that finished in this run: a nested result arriving after its parent is evidence for nothing. */
+  const finished = new Set<string>();
   let seq = 0;
   let nudged = false;
 
@@ -110,6 +112,7 @@ export function createGate(
       unchecked.clear();
       started.clear();
       passedUnder.clear();
+      finished.clear();
       nudged = false;
     },
     toolStarted(toolName, args, ids) {
@@ -118,7 +121,10 @@ export function createGate(
     toolFinished(toolName, input, isError, details, ids = {}) {
       // A nested pass is evidence for its parent call only; it expires when any parent finishes.
       const checked = ids.toolCallId === undefined ? undefined : passedUnder.get(ids.toolCallId);
-      if (ids.toolCallId !== undefined) passedUnder.delete(ids.toolCallId);
+      if (ids.toolCallId !== undefined) {
+        passedUnder.delete(ids.toolCallId);
+        finished.add(ids.toolCallId);
+      }
       const receipt = toolName === "edit" || toolName === "write" ? fusionReceipt(details) : undefined;
       if ((toolName === "edit" || toolName === "write") && (!isError || receipt)) {
         const path = String(input.path);
@@ -143,7 +149,7 @@ export function createGate(
         // command Pi started, not another declared one.
         if (isError || !SHELLS.has(toolName) || commandOf(input) !== run.command) return;
         clearThrough(run.at);
-        if (ids.parentToolCallId) passedUnder.set(ids.parentToolCallId, run);
+        if (ids.parentToolCallId && !finished.has(ids.parentToolCallId)) passedUnder.set(ids.parentToolCallId, run);
         return;
       }
       // Nested Bash was observed before the parent mutation result. Replay only

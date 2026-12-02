@@ -286,7 +286,7 @@ function danglingPolicy(p) {
 await scenario("trusted project, policy path is a dangling link: blocked, no model called", danglingPolicy(repo({})),
   { "claude-opus-5-5": honest() }, {},
   (r) => want([one(r)?.status === "blocked", `blocked (${one(r)?.status})`], [!r.calls["claude-opus-5-5"], "no reviewer call"],
-    [one(r)?.statusReason?.includes("not a regular file"), `reason surfaced: ${one(r)?.statusReason}`]));
+    [one(r)?.statusReason?.includes("target cannot be read"), `reason surfaced: ${one(r)?.statusReason}`]));
 {
   const p = danglingPolicy(repo({}));
   mkdirSync(join(p.cwd, "pkg"));

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_CHECK_COMMANDS, loadConfig, readRegularFile } from "./config";
@@ -68,6 +68,21 @@ describe("loadConfig", () => {
     const result = loadConfig(root, true);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toContain("not a regular file");
+  });
+
+  test("a dangling policy link is an error in a trusted project and ignored in an untrusted one, never absent", () => {
+    const root = project("{}");
+    const policy = join(root, ".pi", "engineering-env.json");
+    rmSync(policy);
+    const gone = join(root, "gone");
+    mkdirSync(gone);
+    symlinkSync(gone, policy, "junction"); // Windows creates junctions unprivileged
+    rmSync(gone, { recursive: true });
+    const trusted = loadConfig(root, true);
+    expect(trusted.ok).toBe(false);
+    if (!trusted.ok) expect(trusted.error).toContain("target cannot be read");
+    const untrusted = loadConfig(root, false);
+    expect(untrusted.ok && untrusted.ignored).toContain("does not trust");
   });
 
   test("readRegularFile reads a regular file and refuses anything else", () => {
