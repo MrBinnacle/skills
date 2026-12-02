@@ -80,7 +80,12 @@ try {
   Case 'the loader runs the reviewed bytes with the commit and repository' ((Run-Ps (New-Loader $sha $good $repo)).Ran -eq "RAN $sha $repo remove=False service=False")
   Case 'the remove and service loaders pass their mode' (
     (Run-Ps (New-Loader $sha $good $repo -Remove)).Ran -eq "RAN $sha $repo remove=True service=False" -and
-    (Run-Ps (New-Loader $sha $good $repo -Service)).Ran -eq "RAN $sha $repo remove=False service=True")
+    (Run-Ps (New-Loader $sha $good $repo -Service -Sid $Me)).Ran -eq "RAN $sha $repo remove=False service=True")
+  $r = Run-Ps (New-Loader $sha $good $repo -Service -Sid $Me)
+  Case 'the service loader runs the bytes for the enrolled account, unelevated' ($r.Ran -eq "RAN $sha $repo remove=False service=True")
+  $r = Run-Ps (New-Loader $sha $good $repo -Service -Sid 'S-1-5-21-1-2-3-1000')
+  Case 'the service loader refuses another account (same name or not) before running anything' (-not $r.Ran -and $r.Out -match 'not the enrolled issuer account' -and $r.Code -eq 1)
+  Case 'a service loader cannot be built without the enrolled SID' (Throws { New-Loader $sha $good $repo -Service } '*enrolled account SID*')
   [IO.File]::WriteAllText($setup, $fixture + "'TAMPERED'`n")
   $r = Run-Ps (New-Loader $sha $good $repo)
   Case 'the loader refuses modified bytes and runs nothing' (-not $r.Ran -and $r.Out -match "refusing: the installer's SHA-256" -and $r.Code -eq 1)
@@ -149,6 +154,9 @@ try {
   $env:GIT_WORK_TREE = "$t\elsewhere"                     # would put the checkout somewhere else
   [void](New-Item -ItemType Directory "$t\issuer")
   $d = Get-Issuer $Git $rev (Url $src) "$t\issuer" "$t\tmp"
+  New-PrivateDir "$t\private" $Me
+  Case 'the issuer''s temporary directory grants nothing to Users' (
+    (Get-SdForm (Read-Sd "$t\private")) -ceq "O:$($Me)D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;$Me)")
   Case 'the issuer is a checkout of exactly the commit, with its committed bytes' (
     [IO.File]::ReadAllText("$d\setup.txt") -eq "reviewed`n" -and (Split-Path -Leaf $d) -eq $rev)
   Case 'Git variables from the environment are ignored' (-not (Test-Path "$t\elsewhere"))
@@ -160,7 +168,7 @@ try {
   $grants = "$SY=FullControl", "$Me=FullControl", "$BA=Read"   # unelevated, this user must be able to reset its own owner
   $sec = New-Security $true $Me $grants
   Set-Dir "$t\secret" $sec
-  Case 'a directory passes its own exact readback' ((Get-SdForm (Read-Sd "$t\secret")) -eq (Get-SdForm $sec))
+  Case 'a created directory carries exactly its descriptor' ((Get-SdForm (Read-Sd "$t\secret")) -ceq (Get-SdForm $sec))
   $acl = [IO.Directory]::GetAccessControl("$t\secret", 'Access')
   $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier($BU)), 'Read', 'Allow')))
   [IO.Directory]::SetAccessControl("$t\secret", $acl)
@@ -170,7 +178,8 @@ try {
   $acl.SetAccessRuleProtection($false, $true); [IO.Directory]::SetAccessControl("$t\secret", $acl)
   Case 'an unprotected ACL fails the readback' (Throws { Assert-Sd "$t\secret" $sec } '*expected owner and ACL*')
   Set-Dir "$t\secret" $sec
-  Case 'resetting a modified directory restores the exact descriptor' ((Get-SdForm (Read-Sd "$t\secret")) -eq (Get-SdForm $sec))
+  Case 'resetting a modified directory restores its descriptor (stored as D:PAI)' (
+    -not (Throws { Assert-Sd "$t\secret" $sec } '*') -and (Get-SdForm (Read-Sd "$t\secret")) -ceq (Get-SdForm $sec).Replace('D:P(', 'D:PAI('))
   Case 'other inheritance flags fail the comparison' ((Get-SdForm $sec) -ne (Get-SdForm (New-Security $false $Me $grants)))
   Case 'another owner fails the comparison' ((Get-SdForm $sec) -ne (Get-SdForm (New-Security $true $BA $grants)))
   $cb = New-Object Security.AccessControl.DirectorySecurity
@@ -180,6 +189,20 @@ try {
   Write-Secret "$t\secret\app.pem" ([Text.Encoding]::ASCII.GetBytes('fixture key')) $fsec
   Case 'a secret file is written with its exact descriptor and content' ([IO.File]::ReadAllText("$t\secret\app.pem") -eq 'fixture key')
   Case 'a secret file is never overwritten' (Throws { Write-Secret "$t\secret\app.pem" ([byte[]](1)) $fsec } '*')
+  $c = New-Object Security.AccessControl.FileSecurity
+  $c.SetSecurityDescriptorSddlForm((Get-SdForm $fsec), 'Owner, Access')
+  [IO.File]::SetAccessControl("$t\secret\app.pem", $c)
+  Case 'a secret file whose descriptor was rewritten (D:PAI) fails the exact readback' (
+    (Get-SdForm (Read-Sd "$t\secret\app.pem")) -cne (Get-SdForm $fsec) -and (Throws { Assert-Sd "$t\secret\app.pem" $fsec } '*expected owner and ACL*'))
+
+  # --- Files the issuer account wrote, read elevated -------------------------------------------
+  [IO.File]::WriteAllText("$t\status.json", '{"exit": 0}')
+  Case 'a small JSON status is read' ((Read-IssuerJson "$t\status.json").exit -eq 0)
+  Case 'a missing status reads as absent' ($null -eq (Read-IssuerJson "$t\none.json"))
+  [IO.File]::WriteAllText("$t\big.json", ('{"x": "' + ('a' * 70000) + '"}'))
+  Case 'an oversized status is refused' (Throws { Read-IssuerJson "$t\big.json" } '*not a plain small file*')
+  [IO.File]::WriteAllText("$t\bad.json", 'secret text, not JSON')
+  Case 'a status that is not JSON is refused without echoing it' (Throws { Read-IssuerJson "$t\bad.json" } '*is not valid JSON')
 
   # --- Links ---------------------------------------------------------------------------------
   [void](New-Item -ItemType Directory "$t\victim")
@@ -195,6 +218,30 @@ try {
   Case 'removal deletes the tree and removes a junction inside it as a link' (-not (Test-Path "$t\tree") -and (Test-Path "$t\victim\sentinel.txt"))
   Remove-Tree "$t\junction"
   Case 'removal of a junction itself leaves its target' (-not (Test-Path "$t\junction") -and (Test-Path "$t\victim\sentinel.txt"))
+  [void](New-Item -ItemType Directory "$t\tree2")
+  [IO.File]::WriteAllText("$t\victim\shared.txt", 'keep')
+  [IO.File]::SetAttributes("$t\victim\shared.txt", 'ReadOnly')
+  cmd /c mklink /h "$t\tree2\shared.txt" "$t\victim\shared.txt" | Out-Null
+  Case 'a read-only file with another name outside is left alone, its attributes unchanged' (
+    (Throws { Remove-Tree "$t\tree2" } '*has other names*') -and
+    ([IO.File]::GetAttributes("$t\victim\shared.txt") -band [IO.FileAttributes]::ReadOnly))
+  [IO.File]::SetAttributes("$t\victim\shared.txt", 'Normal')
+  Remove-Tree "$t\tree2"
+  Case 'a file with another name outside, not read-only, is unlinked and the outside name kept' (
+    -not (Test-Path "$t\tree2") -and [IO.File]::ReadAllText("$t\victim\shared.txt") -eq 'keep')
+  [void](New-Item -ItemType Directory "$t\tree3")
+  [IO.File]::WriteAllText("$t\tree3\ro.txt", 'x'); [IO.File]::SetAttributes("$t\tree3\ro.txt", 'ReadOnly')
+  Remove-Tree "$t\tree3"
+  Case 'a read-only file with one name is removed' (-not (Test-Path "$t\tree3"))
+
+  # --- The script's own variables -----------------------------------------------------------
+  # PowerShell names are case-insensitive: $folder and $Folder are one variable (review R09e95c F1).
+  # Script scope only: a function's parameters and locals are its own.
+  $inFunction = { param($n) for ($p = $n.Parent; $p; $p = $p.Parent) { if ($p -is [Management.Automation.Language.FunctionDefinitionAst]) { return $true } }; $false }
+  $names = $ast.FindAll({ $args[0] -is [Management.Automation.Language.VariableExpressionAst] }, $true) | Where-Object { -not (& $inFunction $_) } |
+    ForEach-Object { $_.VariablePath.UserPath } | Sort-Object -Unique -CaseSensitive
+  $clash = @($names | Group-Object { $_.ToLowerInvariant() } | Where-Object Count -gt 1 | ForEach-Object { $_.Group -join '/' })
+  Case "no variable is spelled in two casings ($($clash -join ', '))" ($clash.Count -eq 0)
 
   # --- Task Scheduler lookups -------------------------------------------------------------
   $sched = New-Object -ComObject Schedule.Service

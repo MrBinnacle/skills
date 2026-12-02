@@ -165,10 +165,15 @@ def run_obligation(stage: Path, cand_dir: Path, ob) -> list[str]:
     """Error list for one obligation; a missing module or a crash is an error, never a pass."""
     if not (stage / ob["module"]).is_file():
         return [f"{ob['name']}: obligation code {ob['module']} is absent from the issuer checkout"]
+    # The interpreter failing to start (OSError) is the host's failure, not the candidate's: it
+    # propagates to the operational-error path. A timeout is the candidate's.
     try:
         r = subprocess.run([sys.executable, "-I", "-S", "-c", RUNNER, str(stage), str(cand_dir),
                             ob["module"], ob["function"]], capture_output=True, text=True,
                            encoding="utf-8", timeout=OBLIGATION_TIMEOUT)
+    except subprocess.TimeoutExpired as exc:
+        return [f"{ob['name']}: did not complete ({exc})"]
+    try:
         if r.returncode:
             raise ValueError(r.stderr.strip().splitlines()[-1:] or ["no stderr"])
         last = (r.stdout.strip().splitlines() or [""])[-1]
@@ -176,7 +181,7 @@ def run_obligation(stage: Path, cand_dir: Path, ob) -> list[str]:
             raise ValueError("the obligation exited without returning a result")
         errors = json.loads(last[len(DONE):])
         assert isinstance(errors, list)
-    except Exception as exc:  # crash, timeout or unreadable output: no verdict
+    except Exception as exc:  # crash or unreadable output: no verdict
         return [f"{ob['name']}: did not complete ({exc})"]
     return [f"{ob['name']}: {e}" for e in errors]
 
@@ -563,9 +568,9 @@ def issue_one(api, repo, pr, policy_path, args, state=None):
 
 
 def issue(args):
-    if args.receipts:
-        Path(args.receipts).mkdir(parents=True, exist_ok=True)
     try:
+        if args.receipts:
+            Path(args.receipts).mkdir(parents=True, exist_ok=True)
         api = (app_api(Path(args.app_config), args.repo, Path(args.receipts) if args.receipts else None)
                if args.issuer == "app" else gh_api())
         api.login = (api.principal.split(":", 1)[1] + "[bot]") if args.issuer == "app" else api.principal[3:]

@@ -288,7 +288,24 @@ def exit_code_cases():
             return {"result": results[n]}
         return f
     args = type("A", (), {"repo": "o/r", "all": True, "pr": None, "issuer": "gh", "receipts": None})()
+    saved_exe = sys.executable
     try:
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "m.py").write_text("def f(c): return []\n", encoding="utf-8")
+            sys.executable = str(Path(d) / "no-such-python.exe")
+            try:
+                clearance.run_obligation(Path(d), Path(d), {"name": "o", "module": "m.py", "function": "f"})
+                raised = False
+            except OSError:
+                raised = True
+            sys.executable = saved_exe
+            yield "an obligation interpreter that cannot start is an operational failure, not a refusal", raised
+            blocker = Path(d) / "receipts-is-a-file"
+            blocker.write_text("x", encoding="utf-8")
+            clearance.gh_api = lambda: Listing([])
+            fileargs = type("A", (), {**vars(args.__class__), "receipts": str(blocker)})()
+            with contextlib.redirect_stderr(io.StringIO()):
+                yield "issue exits 2 when its receipts directory cannot be created", clearance.issue(fileargs) == 2
         for name, prs, results, want in (
                 ("a failed pull-request listing", None, {}, 2),
                 ("a moved pull request and an evaluation error", [1, 2], {1: "moved", 2: "boom"}, 2),
@@ -301,6 +318,7 @@ def exit_code_cases():
                 got = clearance.issue(args)
             yield f"issue exits {want} after {name}", got == want
     finally:
+        sys.executable = saved_exe
         clearance.gh_api, clearance.issue_one = saved_gh, saved_one
 
 

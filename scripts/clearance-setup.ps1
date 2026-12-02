@@ -60,18 +60,25 @@ $Folder   = 'skills-clearance'
 $TaskName = 'issue'
 $SY = 'S-1-5-18'; $BA = 'S-1-5-32-544'; $BU = 'S-1-5-32-545'
 
-function New-Loader([string]$Sha, [string]$Hash, [string]$Repo, [switch]$Remove, [switch]$Service) {
-  # PowerShell source that runs the reviewed installer bytes and nothing else.
+function New-Loader([string]$Sha, [string]$Hash, [string]$Repo, [switch]$Remove, [switch]$Service, [string]$Sid) {
+  # PowerShell source that runs the reviewed installer bytes and nothing else. The service
+  # loader first refuses any token but the enrolled account's SID, unelevated.
   if ($Sha -notmatch '^[0-9a-f]{40}$' -or $Hash -notmatch '^[0-9a-f]{64}$' -or $Repo -notmatch '^[\w.-]+/[\w.-]+$') {
     throw 'a commit is 40 hex digits, a SHA-256 is 64, and a repository is OWNER/NAME'
   }
+  if ($Service -and $Sid -notmatch '^S-1-5-21-\d+-\d+-\d+-\d+$') { throw 'the service loader needs the enrolled account SID' }
   $mode = if ($Remove) { ' -Remove' } elseif ($Service) { ' -Service' } else { '' }
   $close = if ($Service) { '' } else { " finally { [void](Read-Host 'Press Enter to close') }" }
+  $who = if ($Service) { @"
+  `$i = [Security.Principal.WindowsIdentity]::GetCurrent()
+  if (`$i.User.Value -ne '$Sid' -or ([Security.Principal.WindowsPrincipal]`$i).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'refusing: not the enrolled issuer account, or elevated' }
+
+"@ } else { '' }
   @"
 `$env:PSModulePath = [Environment]::GetFolderPath('System') + '\WindowsPowerShell\v1.0\Modules'
 try {
   `$ErrorActionPreference = 'Stop'
-  [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
+$who  [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
   `$b = (New-Object Net.WebClient).DownloadData('$Raw/$Sha/scripts/clearance-setup.ps1')
   `$h = -join ([Security.Cryptography.SHA256]::Create().ComputeHash(`$b) | ForEach-Object { `$_.ToString('x2') })
   if (`$h -ne '$Hash') { throw "refusing: the installer's SHA-256 is `$h, not the reviewed one" }
@@ -100,8 +107,8 @@ function New-Security([bool]$dir, [string]$owner, [string[]]$grants) {
 }
 
 function Get-SdForm($sec) {
-  # The owner and the raw DACL in SDDL, every ACE included; auto-inheritance flags dropped.
-  $sec.GetSecurityDescriptorSddlForm('Owner, Access') -replace 'D:P(AI|AR)+', 'D:P'
+  # The owner and the raw DACL in SDDL, every ACE and control flag included.
+  $sec.GetSecurityDescriptorSddlForm('Owner, Access')
 }
 
 function Read-Sd([string]$path) {
@@ -112,8 +119,14 @@ function Read-Sd([string]$path) {
 }
 
 function Assert-Sd([string]$path, $want) {
-  $have = Get-SdForm (Read-Sd $path)
-  if ($have -ne (Get-SdForm $want)) { throw "$path does not carry the expected owner and ACL: $have" }
+  # Exact. One allowance, for directories only: one reset through SetAccessControl is stored with
+  # the auto-inherited flag, D:PAI rather than D:P (probe 2026-12-03); it grants nothing.
+  # A file is written once at creation and must match exactly.
+  $sec = Read-Sd $path
+  $have = Get-SdForm $sec
+  $w = Get-SdForm $want
+  $ok = $have -ceq $w -or ($sec -is [Security.AccessControl.DirectorySecurity] -and $have -ceq $w.Replace('D:P(', 'D:PAI('))
+  if (-not $ok) { throw "$path does not carry the expected owner and ACL: $have" }
 }
 
 function Set-Dir([string]$path, $sec) {
@@ -145,9 +158,32 @@ function Remove-Tree([string]$path) {
   # removed as a link, and its target is left alone.
   $a = [IO.File]::GetAttributes($path)
   if ($a -band [IO.FileAttributes]::ReparsePoint) { if ($a -band [IO.FileAttributes]::Directory) { [IO.Directory]::Delete($path) } else { [IO.File]::Delete($path) }; return }
-  if (-not ($a -band [IO.FileAttributes]::Directory)) { [IO.File]::SetAttributes($path, 'Normal'); [IO.File]::Delete($path); return }
+  if (-not ($a -band [IO.FileAttributes]::Directory)) {
+    if ($a -band [IO.FileAttributes]::ReadOnly) {
+      # Clearing read-only changes every name of the file, so only for a file with one name.
+      $names = @(& "$([Environment]::GetFolderPath('System'))\fsutil.exe" hardlink list $path)
+      if ($LASTEXITCODE -or $names.Count -ne 1) { throw "$path is read-only and has other names; it was left alone" }
+      [IO.File]::SetAttributes($path, $a -band -bnot [IO.FileAttributes]::ReadOnly)
+    }
+    [IO.File]::Delete($path); return
+  }
   foreach ($c in [IO.Directory]::GetFileSystemEntries($path)) { Remove-Tree $c }
   [IO.Directory]::Delete($path)
+}
+
+function New-PrivateDir([string]$path, [string]$sid) {
+  # A directory only $sid (its owner), SYSTEM and Administrators can open.
+  $sec = New-Security $true $sid "$sid=FullControl", "$SY=FullControl", "$BA=FullControl"
+  [void][IO.Directory]::CreateDirectory($path, $sec)
+  Assert-Sd $path $sec
+}
+
+function Read-IssuerJson([string]$path) {
+  # A small JSON file the issuer account wrote; never echoed, since its name may lead elsewhere.
+  if (-not (Test-Path -LiteralPath $path)) { return $null }
+  $a = [IO.File]::GetAttributes($path)
+  if ($a -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory) -or (Get-Item -LiteralPath $path).Length -gt 65536) { throw "$path is not a plain small file" }
+  try { [IO.File]::ReadAllText($path) | ConvertFrom-Json } catch { throw "$path is not valid JSON" }
 }
 
 function Test-TaskSd([string]$sddl, [string]$agentSid) {
@@ -256,17 +292,21 @@ $Status   = "$Receipts\last-run.json"
 $Machine  = [Environment]::MachineName
 $Identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $IsAdmin  = ([Security.Principal.WindowsPrincipal]$Identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+$SidFile  = "$Root\account.sid"
+# The anchor is trusted only through a real directory, never a link.
+if (Test-Path -LiteralPath $Root) { [void](Read-Sd $Root) }
 
 if ($Service) {
   # As the issuer account, from the task; any other token is refused before anything is run.
-  if ($Identity.Name -ne "$Machine\$Svc" -or $IsAdmin -or $Identity.Groups.Value -contains $BA) {
-    throw "service mode runs only as $Machine\$Svc without administrator rights, not as $($Identity.Name)"
+  $enrolled = if (Test-Path -LiteralPath $SidFile) { [IO.File]::ReadAllText($SidFile).Trim() }
+  if (-not $enrolled -or $Identity.User.Value -ne $enrolled -or $IsAdmin -or $Identity.Groups.Value -contains $BA) {
+    throw "service mode runs only as the enrolled issuer account without administrator rights, not as $($Identity.Name)"
   }
   $started = (Get-Date).ToUniversalTime().ToString('o')
   $log = "$Receipts\last-run.log"
   [IO.File]::WriteAllText($log, "run $started, issuer $IssuerSha, $Repo`r`n")
   $temp = "$RunDir\tmp-$([guid]::NewGuid().ToString('N'))"
-  [void][IO.Directory]::CreateDirectory($temp)
+  New-PrivateDir $temp $enrolled
   $code = 2
   try {
     $py  = Get-Pinned $Pins.Python $RunDir $temp
@@ -274,11 +314,10 @@ if ($Service) {
     [void][IO.Directory]::CreateDirectory("$RunDir\issuer")
     $dir = Get-Issuer "$git\cmd\git.exe" $IssuerSha $Source "$RunDir\issuer" $temp
     $code = (Invoke-Exe "$py\python.exe" "-I -S `"$dir\scripts\clearance.py`" --git `"$git\cmd\git.exe`" issue --repo $Repo --all --issuer app --app-config `"$Config`" --receipts `"$Receipts`"" $temp $log).Code
-  } catch { [IO.File]::AppendAllText($log, "service failed: $($_.Exception.Message)`r`n") }
-  finally {
-    [IO.File]::WriteAllText($Status, (@{ started = $started; issuer = $IssuerSha; repo = $Repo; exit = $code } | ConvertTo-Json))
-    Remove-Tree $temp
-  }
+  } catch { $code = 2; [IO.File]::AppendAllText($log, "service failed: $($_.Exception.Message)`r`n") }
+  try { Remove-Tree $temp } catch { $code = 2; [IO.File]::AppendAllText($log, "cleanup failed: $($_.Exception.Message)`r`n") }
+  # Published last, after every fallible step, with the code this process exits with.
+  [IO.File]::WriteAllText($Status, (@{ started = $started; issuer = $IssuerSha; repo = $Repo; exit = $code } | ConvertTo-Json))
   exit $code
 }
 
@@ -289,7 +328,6 @@ $sched.Connect()
 function Get-Account { try { Get-LocalUser -Name $Svc } catch [Microsoft.PowerShell.Commands.UserNotFoundException] { $null } }
 function Get-TaskFolder { try { $sched.GetFolder("\$Folder") } catch { if (Test-NotFound $_) { $null } else { throw } } }
 function Get-Task($f) { try { $f.GetTask($TaskName) } catch { if (Test-NotFound $_) { $null } else { throw } } }
-$SidFile = "$Root\account.sid"
 $RootSd  = New-Security $true $BA "$SY=FullControl", "$BA=FullControl", "$BU=ReadAndExecute"
 $SidSd   = New-Security $false $BA "$SY=FullControl", "$BA=FullControl", "$BU=Read"
 
@@ -305,16 +343,32 @@ function Stop-Issuer([string]$svcSid) {
     if ($t.GetInstances(0).Count) { throw 'the issuer task did not stop' }
   }
   if (-not $svcSid) { return }
-  foreach ($p in Get-CimInstance Win32_Process) {
-    $o = Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -ErrorAction SilentlyContinue
-    if ($o -and $o.Sid -eq $svcSid) {
-      $r = Invoke-CimMethod -InputObject $p -MethodName Terminate
-      if ($r.ReturnValue) { throw "could not stop issuer process $($p.Name) (pid $($p.ProcessId))" }
+  # Each candidate is opened first; while that handle is open its process ID cannot be reused,
+  # so the owner is checked again and the kill goes through the same handle. Rounds repeat
+  # until one finds no issuer process; with the task disabled nothing else starts one.
+  # Processes the debug privilege cannot open are protected ones, which the account cannot start.
+  [Diagnostics.Process]::EnterDebugMode()
+  $owner = { param($id) $w = Get-CimInstance Win32_Process -Filter "ProcessId=$id"; if ($w) { (Invoke-CimMethod -InputObject $w -MethodName GetOwnerSid -ErrorAction SilentlyContinue).Sid } }
+  for ($round = 0; $round -lt 10; $round++) {
+    $found = 0
+    foreach ($w in Get-CimInstance Win32_Process) {
+      # An unreadable owner is a process already gone, or System's.
+      if ((Invoke-CimMethod -InputObject $w -MethodName GetOwnerSid -ErrorAction SilentlyContinue).Sid -ne $svcSid) { continue }
+      try { $p = [Diagnostics.Process]::GetProcessById($w.ProcessId); [void]$p.Handle } catch { continue }   # already gone
+      try {
+        if ($p.HasExited -or (& $owner $p.Id) -ne $svcSid) { continue }
+        $found++
+        $p.Kill()
+        if (-not $p.WaitForExit(30000)) { throw "issuer process $($p.Id) did not stop" }
+      } finally { $p.Dispose() }
     }
+    if (-not $found) { return }
   }
+  throw 'issuer processes kept appearing; nothing more was changed'
 }
 
-# What exists, and whether it is tied to this setup's anchor.
+# What exists, and whether it is tied to this setup's anchor. A task folder or account with
+# this setup's names counts as this setup's only through the SID recorded in the anchor.
 $recorded = $null
 if ((Test-Path -LiteralPath $Root) -and (Test-Path -LiteralPath $SidFile)) {
   Assert-Sd $SidFile $SidSd
@@ -324,25 +378,31 @@ $acct = Get-Account
 if ($acct -and $acct.SID.Value -ne $recorded) {
   throw "a local account named $Svc exists that this setup has not recorded; nothing was changed. If an earlier setup stopped right after creating it, delete it (Remove-LocalUser $Svc) and run again."
 }
-$folder = Get-TaskFolder
-if ($folder) {
-  $bad = Test-TaskSd $folder.GetSecurityDescriptor(5) $Me
-  if ($bad) { throw "a task folder \$Folder exists that this setup did not create ($bad); nothing was changed" }
+$taskDir = Get-TaskFolder
+if ($taskDir) {
+  $why = if (-not $recorded) { 'no installation is recorded' } else { Test-TaskSd $taskDir.GetSecurityDescriptor(5) $Me }
+  if (-not $why) {
+    $other = @($taskDir.GetTasks(1) | Where-Object Name -ne $TaskName)
+    $t = Get-Task $taskDir
+    $runAs = if ($t) { try { (New-Object Security.Principal.NTAccount($t.Definition.Principal.UserId)).Translate([Security.Principal.SecurityIdentifier]).Value } catch { 'an unknown account' } }
+    $why = if ($other.Count) { "it holds other tasks" } elseif ($t -and $runAs -ne $recorded) { "its task runs as $runAs" }
+  }
+  if ($why) { throw "a task folder \$Folder exists that this setup did not create ($why); nothing was changed" }
 }
 
 if ($Remove) {
+  if ($acct) { Disable-LocalUser -SID $acct.SID }
   Stop-Issuer $recorded
-  if ($folder) {
-    if (Get-Task $folder) { $folder.DeleteTask($TaskName, 0) }
+  if ($taskDir) {
+    if (Get-Task $taskDir) { $taskDir.DeleteTask($TaskName, 0) }
     $sched.GetFolder('\').DeleteFolder($Folder, 0)
   }
   if ($acct) {
     Get-CimInstance Win32_UserProfile | Where-Object SID -eq $acct.SID.Value | Remove-CimInstance
     Remove-LocalUser -SID $acct.SID
   }
-  # Renamed first, so an interrupted removal leaves no half-deleted tree at the live name.
-  if (Test-Path -LiteralPath $Root) { [IO.Directory]::Move($Root, "$Root.removing-$([guid]::NewGuid().ToString('N'))") }
-  foreach ($d in [IO.Directory]::GetDirectories((Split-Path $Root), 'skills-clearance.removing-*')) { Remove-Tree $d }
+  # Without following links. Interrupted, a rerun finds the directory without account or task.
+  if (Test-Path -LiteralPath $Root) { Remove-Tree $Root }
   if ((Get-TaskFolder) -or (Get-Account) -or (Test-Path -LiteralPath $Root)) { throw 'removal is incomplete; run it again' }
   'Removed the task, the account and its profile, and the directory with the App key.'
   'Now delete the App on GitHub: Settings > Developer settings > GitHub Apps > the App > Advanced > Delete GitHub App.'
@@ -357,7 +417,7 @@ $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
 $bytes = New-Object byte[] 24
 $rng.GetBytes($bytes)
 $plain = [Convert]::ToBase64String($bytes) + 'aA1!'
-if ($acct) { $u = [ADSI]"WinNT://$Machine/$Svc,user"; $u.SetPassword($plain); $u.SetInfo() }
+if ($acct) { $u = [ADSI]"WinNT://$Machine/$Svc,user"; $u.SetPassword($plain); $u.SetInfo(); Enable-LocalUser -SID $acct.SID }   # an interrupted -Remove disabled it
 else {
   $u = ([ADSI]"WinNT://$Machine").Create('user', $Svc)
   $u.SetPassword($plain)
@@ -370,8 +430,10 @@ else {
 }
 $SvcSid = $acct.SID.Value
 
-# 3. Directories, each owned by Administrators with a protected ACL, compared exactly.
+# 3. Directories, each owned by Administrators with a protected ACL, compared exactly. run\ is
+#    emptied every time: nothing in it is reused across a setup, whoever left it there.
 Stop-Issuer $SvcSid
+if (Test-Path -LiteralPath $RunDir) { Remove-Tree $RunDir }
 $FileSd = New-Security $false $BA "$SY=FullControl", "$BA=FullControl", "$SvcSid=Read"
 Set-Dir $Secret (New-Security $true $BA "$SY=FullControl", "$BA=FullControl", "$SvcSid=Read")
 Set-Dir $RunDir (New-Security $true $BA "$SY=FullControl", "$BA=FullControl", "$SvcSid=Modify", "$BU=ReadAndExecute")
@@ -427,7 +489,7 @@ $def.Settings.StopIfGoingOnBatteries = $false
 $def.Principal.RunLevel = 0
 $action = $def.Actions.Create(0)
 $action.Path = "$System\WindowsPowerShell\v1.0\powershell.exe"
-$action.Arguments = '-NoProfile -NonInteractive -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((New-Loader $IssuerSha $InstallerSha256 $Repo -Service)))
+$action.Arguments = '-NoProfile -NonInteractive -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((New-Loader $IssuerSha $InstallerSha256 $Repo -Service -Sid $SvcSid)))
 $action.WorkingDirectory = $System
 # 0x16: create or update, and do not add an entry for the run-as account.
 [void]$f.RegisterTaskDefinition($TaskName, $def, 0x16, "$Machine\$Svc", $plain, 1, $TaskSddl)
@@ -448,11 +510,12 @@ do { Start-Sleep 3 } while ((Get-Date) -lt $deadline -and ($task.GetInstances(0)
 if ($task.GetInstances(0).Count) { throw 'the first run did not finish within 35 minutes; see the log' }
 ''
 "Task \$Folder\$TaskName (issuer $IssuerSha, $Repo): result $($task.LastTaskResult); startable by your account."
-"Receipts and log: $Receipts"
-if (Test-Path "$Receipts\last-run.log") { Get-Content -Tail 8 "$Receipts\last-run.log" }
-$st = if (Test-Path -LiteralPath $Status) { Get-Content $Status -Raw | ConvertFrom-Json }
+"Receipts and log (read them from your own window): $Receipts"
+$st = Read-IssuerJson $Status
 if (-not $st -or $st.issuer -ne $IssuerSha -or $st.repo -ne $Repo) { throw 'SETUP INCOMPLETE: no status from this run' }
-if (-not (Test-Path "$Receipts\app-readback.json")) { throw 'SETUP INCOMPLETE: the run did not reach the App scope readback' }
-if ((Get-Content "$Receipts\app-readback.json" -Raw | ConvertFrom-Json).problems) { throw 'SETUP INCOMPLETE: the App scope readback found problems' }
+if ([int64]$task.LastTaskResult -ne [int64]$st.exit) { throw "SETUP INCOMPLETE: the task ended with $($task.LastTaskResult) but recorded exit $($st.exit)" }
+$rb = Read-IssuerJson "$Receipts\app-readback.json"
+if (-not $rb) { throw 'SETUP INCOMPLETE: the run did not reach the App scope readback' }
+if ($rb.problems) { throw 'SETUP INCOMPLETE: the App scope readback found problems' }
 if ($st.exit -notin 0, 1, 3) { throw "SETUP INCOMPLETE: the issuer failed (exit $($st.exit); see the log)" }
 "SETUP OK: the App reads back as scoped; issuer exit $($st.exit) (0 all cleared, 1 some refused, 3 some moved)."
