@@ -108,7 +108,8 @@ command text. It credits a check only when all of these hold:
   pass expires when its parent call finishes, whatever tool the parent is, so a later call that
   reuses the id inherits nothing. A nested pass that arrives after its parent finished is not lent
   to the parent's id; like any observed check it still covers the edits made before it started. A
-  call that starts with a finished call's id starts fresh.
+  call that starts with a finished call's id starts fresh, and a pass from a child of the earlier
+  call is not lent to it.
 
 Declared checks also register the `run_check` tool. It takes a check name, runs the declared
 command through `ctx.executeTool("bash")`, and so goes through Pi's validation, `tool_call`

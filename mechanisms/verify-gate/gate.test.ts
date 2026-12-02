@@ -375,6 +375,17 @@ describe("declared checks: credit comes from an observed run, never from command
     expect(gate.beforeSettle("completed")).toBeUndefined();
   });
 
+  test("a late nested pass from a finished call is not lent to a new call that reuses its id", () => {
+    const gate = declaredGate();
+    gate.toolStarted("edit", { path: "b.ts" }, { toolCallId: "e1" });
+    gate.toolStarted("bash", { command: CHECK }, { toolCallId: "e1/1", parentToolCallId: "e1" });
+    gate.toolFinished("edit", { path: "b.ts" }, false, undefined, { toolCallId: "e1" });
+    gate.toolStarted("edit", { path: "a.ts" }, { toolCallId: "e1" });
+    gate.toolFinished("bash", { command: CHECK }, false, undefined, { toolCallId: "e1/1", parentToolCallId: "e1" });
+    gate.toolFinished("edit", { path: "a.ts" }, false, fused(CHECK, "succeeded"), { toolCallId: "e1" });
+    expect(gate.beforeSettle("completed")).toContain("a.ts");
+  });
+
   describe("two declared checks: credit binds to the command Pi observed", () => {
     const OTHER = "bun test";
     const twoGate = () => {
