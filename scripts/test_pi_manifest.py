@@ -33,13 +33,31 @@ def outside(path: str) -> bool:
             or any(part == ".." for part in path.split("/")))
 
 
+def exact(root: Path, path: Path) -> bool:
+    """Every component below root exists under exactly this name; a Windows lookup ignores case."""
+    here = root
+    for part in path.relative_to(root).parts:
+        if not here.is_dir() or part not in {c.name for c in here.iterdir()}:
+            return False
+        here = here / part
+    return True
+
+
+def strict_constant(name: str):
+    raise ValueError(f"{name} is not valid JSON")
+
+
 def check(root: Path) -> list[str]:
-    # Exact names: a Windows lookup would also accept Package.json or skill.md.
-    if "package.json" not in [p.name for p in root.iterdir()]:
+    if not exact(root, root / "package.json"):
         return ["package.json is absent (exact name)"]
-    manifest = json.loads((root / "package.json").read_text(encoding="utf-8"))
+    manifest = json.loads((root / "package.json").read_text(encoding="utf-8"), parse_constant=strict_constant)
+    if not isinstance(manifest, dict):
+        return ["package.json is not an object"]
     errors = []
-    if "pi-package" not in manifest.get("keywords", []):
+    keywords = manifest.get("keywords", [])
+    if not isinstance(keywords, list) or not all(isinstance(k, str) for k in keywords):
+        errors.append("package.json keywords is not a list of strings")
+    elif "pi-package" not in keywords:
         errors.append("package.json keywords lacks pi-package")
     try:
         skill_paths = declared(manifest, "skills")
@@ -49,13 +67,20 @@ def check(root: Path) -> list[str]:
     bad = [p for p in skill_paths + extension_globs if not isinstance(p, str) or outside(p)]
     if bad:
         return errors + [f"package.json pi paths leave the package: {bad}"]
+    errors += [f"pi.skills path {d} does not exist under that exact name"
+               for d in skill_paths if not exact(root, root / d.removeprefix("./"))]
+    if not exact(root, root / "skills"):
+        return errors + ["skills directory is absent (exact name)"]
     loaded = {p.parent.resolve() for d in skill_paths
-              for p in (root / d).rglob("SKILL.md", case_sensitive=True)}
+              for p in (root / d).rglob("SKILL.md", case_sensitive=True) if p.is_file() and exact(root, p)}
     shipped = {p.resolve() for p in iter_skill_dirs(root)}
     errors += [f"shipped card not under pi.skills: {p.name}" for p in sorted(shipped - loaded)]
     errors += [f"pi.skills loads an unshipped card: {p.name}" for p in sorted(loaded - shipped)]
     matched = {p.resolve() for g in extension_globs for p in root.glob(g.removeprefix("./"), case_sensitive=True)}
-    present = {p.resolve() for p in (root / "mechanisms").glob("*/index.ts", case_sensitive=True)}
+    errors += [f"pi.extensions matches a non-file or an inexact name: {p}"
+               for p in sorted(matched) if not (p.is_file() and exact(root.resolve(), p))]
+    present = {p.resolve() for p in (root / "mechanisms").glob("*/index.ts", case_sensitive=True)
+               if p.is_file() and exact(root, p)}
     errors += [f"mechanism not under pi.extensions: {p.parent.name}" for p in sorted(present - matched)]
     errors += [f"pi.extensions matches a non-mechanism file: {p}" for p in sorted(matched - present)]
     return errors

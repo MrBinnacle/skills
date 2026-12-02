@@ -67,6 +67,10 @@ def decision_cases(t: Path):
     yield "missing pi.extensions is refused", any("pi.extensions" in x for x in r)
     r = cand("esc", lambda c: edit_manifest(c, lambda m: m["pi"]["skills"].append("../outside")), ["package.json"])
     yield "a manifest path that leaves the package is refused", any("leave the package" in x for x in r)
+    r = cand("kwstr", lambda c: edit_manifest(c, lambda m: m.update(keywords="not-pi-package-really")), ["package.json"])
+    yield "keywords as a string containing pi-package is refused", any("not a list of strings" in x for x in r)
+    r = cand("case", lambda c: edit_manifest(c, lambda m: m["pi"].update(skills=["./SKILLS"])), ["package.json"])
+    yield "a manifest path that only matches ignoring case is refused", any("exact name" in x for x in r)
 
     # The candidate replaces its own checker with an unconditional pass that also leaves a mark.
     mark = t / "candidate-code-ran"
@@ -195,9 +199,10 @@ def merge_cases():
 class FakeApi:
     """GitHub as the issuer sees it: one pull request, and a record of posted statuses."""
 
-    def __init__(self, pr, base, behind=0):
+    def __init__(self, pr, base, behind=0, truncated=False):
         self.pr, self.posted, self.principal, self.login = pr, [], "fake", "fake"
         self.compare = {"behind_by": behind, "merge_base_commit": {"sha": base}}
+        self.tree = {"tree": [{"type": "blob", "size": 1}], "truncated": truncated}
 
     def __call__(self, method, path, body=None):
         if method == "POST":
@@ -207,6 +212,8 @@ class FakeApi:
             return []
         if "/compare/" in path:
             return self.compare
+        if "/git/trees/" in path:
+            return self.tree
         return self.pr
 
     def pages(self, path):
@@ -236,14 +243,16 @@ def issuance_cases(t: Path):
         w("push", "-q", "-f", str(remote), f"{head}:refs/heads/c{n}", f"{merge}:refs/pull/{n}/merge")
         return head, merge
 
-    def issue(n, head, merge, base_ref="main", behind=0):
+    def issue(n, head, merge, base_ref="main", behind=0, truncated=False):
         api = FakeApi({"state": "open", "head": {"sha": head, "repo": {"full_name": "o/r"}},
-                       "base": {"ref": base_ref}, "mergeable": True, "merge_commit_sha": merge}, base, behind)
+                       "base": {"ref": base_ref}, "mergeable": True, "merge_commit_sha": merge},
+                      base, behind, truncated)
+        clearance.ANON = api
         args = type("A", (), {"dry_run": False, "receipts": None})()
         with contextlib.redirect_stdout(io.StringIO()):
             return clearance.issue_one(api, "o/r", n, DEFAULT_POLICY, args), api.posted
 
-    saved, clearance.REMOTE = clearance.REMOTE, str(remote)
+    saved, saved_anon, clearance.REMOTE = clearance.REMOTE, clearance.ANON, str(remote)
     try:
         context = identity(DEFAULT_POLICY)[2]
         h, m = candidate(1, lambda c: (c / "README.md").write_text("ok\n"))
@@ -272,7 +281,9 @@ def issuance_cases(t: Path):
         yield "e2e: a pull request outside the policy gets no status", r["result"] == "ineligible" and posted == []
         empty_tree = git(remote, "mktree", input=b"")
         h, m = candidate(5, lambda c: (c / "README.md").write_text("five\n"), merge_tree=empty_tree)
-        r, posted = issue(5, h, m)
+        r, posted = issue(5, h, m, truncated=True)
+        yield "e2e: a tree GitHub truncates is refused before download", \
+            any("too large" in x for x in r["reasons"]) and posted[0]["state"] == "failure"
         r, posted = issue(5, h, m, behind=1)
         yield "e2e: a head behind the base tip is refused", \
             any("does not contain the current base tip" in x for x in r["reasons"])
@@ -280,7 +291,7 @@ def issuance_cases(t: Path):
         yield "e2e: a test merge with another tree is refused", \
             any("test merge tree" in x for x in r["reasons"]) and posted[0]["state"] == "failure"
     finally:
-        clearance.REMOTE = saved
+        clearance.REMOTE, clearance.ANON = saved, saved_anon
 
 
 def obligation_protocol_cases(t: Path):
