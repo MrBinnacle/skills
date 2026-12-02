@@ -31,7 +31,7 @@ function repo({ reviewer, env = reviewer && { reviewer }, trusted = true, settin
   mkdirSync(join(cwd, ".pi"));
   mkdirSync(join(cwd, "src"));
   if (settings) writeFileSync(join(cwd, ".pi", "settings.json"), "{}");
-  if (env) writeFileSync(join(cwd, ".pi", "engineering-env.json"), JSON.stringify(env));
+  if (env) writeFileSync(join(cwd, ".pi", "engineering-env.json"), typeof env === "string" ? env : JSON.stringify(env)); // a string is written verbatim
   writeFileSync(join(cwd, ".gitignore"), "*.env\n.pi-agent/\n");
   writeFileSync(join(cwd, "src", "calc.js"), "export const add = (a, b) => 0;\n");
   git(cwd, "add", ".");
