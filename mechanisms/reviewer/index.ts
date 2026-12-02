@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   createAgentSession,
@@ -155,13 +155,32 @@ const samePath = (a: string, b: string) => realpathSync.native(a) === realpathSy
  * The reviewer policy for the repository being exported. It is read at the repository root and
  * used only when Pi runs at that root, so a subproject's policy never governs its siblings.
  */
+/** Whether the policy path holds nothing, a regular file, or something no read should open. */
+function policyEntry(path: string): "absent" | "file" | "other" {
+  try {
+    lstatSync(path);
+  } catch {
+    return "absent";
+  }
+  try {
+    return statSync(path).isFile() ? "file" : "other";
+  } catch {
+    return "other"; // a broken link: present, but its policy cannot be read
+  }
+}
+
 function loadRole(ctx: ExtensionContext, root: string): { role?: ReviewerConfig; note?: string; refused?: string } {
+  const entry = policyEntry(join(root, CONFIG_PATH));
   if (!samePath(ctx.cwd, root)) {
     // Nothing is sent: the root policy may restrict who sees this repository, and it cannot be applied from here.
-    if (existsSync(join(root, CONFIG_PATH))) {
+    if (entry !== "absent") {
       throw new Error(`${CONFIG_PATH} at the repository root cannot be applied: Pi runs in a subdirectory, and the review copies the whole repository. Start Pi at the root.`);
     }
     return {};
+  }
+  // A broken link, directory or special file (a FIFO could block the read) is a policy that cannot be read.
+  if (entry === "other") {
+    return { refused: `${CONFIG_PATH} is not a regular file (a broken link, a directory or a special file), so its reviewer policy cannot be read, and no other reviewer stands in for it.` };
   }
   const loaded = loadConfig(root, ctx.isProjectTrusted());
   if (!loaded.ok) throw new Error(loaded.error);
@@ -194,7 +213,10 @@ async function runReview(
   const root = (await git(pi, ctx.cwd, ["rev-parse", "--show-toplevel"], signal)).trim();
   const policy = loadRole(ctx, root); // fails before anything is copied
 
-  const snapshot = await takeSnapshot(root, base, signal);
+  const snapshot = await takeSnapshot(root, base, signal).catch((e: Error) => {
+    // A refusal already decided must not be hidden behind a snapshot failure.
+    throw policy.refused ? new Error(`${policy.refused} No model was called. (The review copy also failed: ${e.message})`) : e;
+  });
   try {
     // The policy must be the same after the copy, so it governs the content that was frozen.
     if (JSON.stringify(loadRole(ctx, root)) !== JSON.stringify(policy)) {

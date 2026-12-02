@@ -256,11 +256,32 @@ for (const [name, project] of [
   ["untrusted project", repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")), trusted: false })],
   ["no .pi/settings.json", repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")), settings: false })],
   ["untrusted project, unparsable policy file", repo({ env: "{not json", trusted: false })],
+  ["untrusted project, policy parses to an array", repo({ env: "[]", trusted: false })],
+  ["untrusted project, policy parses to null", repo({ env: "null", trusted: false })],
 ]) {
   await scenario(`${name}: an ignored reviewer policy blocks the review; no model is called`, project,
     { "claude-opus-5-5": honest(), "openai/rev": honest() }, {},
     (r) => want([one(r)?.status === "blocked", `blocked (${one(r)?.status})`], [!r.calls["openai/rev"] && !r.calls["claude-opus-5-5"], "no reviewer call"],
       [one(r)?.statusReason?.includes("ignored"), `reason surfaced: ${one(r)?.statusReason}`]));
+}
+
+{
+  // A directory stands in for a broken link or special file: Windows refuses unprivileged symlinks.
+  const p = repo({});
+  mkdirSync(join(p.cwd, ".pi", "engineering-env.json"));
+  await scenario("trusted project, policy path is not a regular file: blocked, no model called", p,
+    { "claude-opus-5-5": honest() }, {},
+    (r) => want([one(r)?.status === "blocked", `blocked (${one(r)?.status})`], [!r.calls["claude-opus-5-5"], "no reviewer call"],
+      [one(r)?.statusReason?.includes("not a regular file"), `reason surfaced: ${one(r)?.statusReason}`]));
+}
+
+{
+  const p = repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")), trusted: false });
+  git(p.cwd, "config", "core.sparseCheckout", "true");
+  await scenario("refused policy and a failing review copy: the error still gives the refusal", p,
+    { "claude-opus-5-5": honest(), "openai/rev": honest() }, {},
+    (r) => want([r.errors.length === 1 && r.errors[0].includes("ignored") && r.errors[0].includes("sparse"), `error: ${r.errors[0]}`],
+      [!r.calls["openai/rev"] && !r.calls["claude-opus-5-5"], "no reviewer call"]));
 }
 
 await scenario("untrusted project whose policy file configures no reviewer: default model reviews, reason surfaced",

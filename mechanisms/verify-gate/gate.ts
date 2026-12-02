@@ -116,6 +116,9 @@ export function createGate(
       if (declared && ids.toolCallId && isDeclared(toolName, args)) started.set(ids.toolCallId, { command: commandOf(args) as string, at: seq });
     },
     toolFinished(toolName, input, isError, details, ids = {}) {
+      // A nested pass is evidence for its parent call only; it expires when any parent finishes.
+      const checked = ids.toolCallId === undefined ? undefined : passedUnder.get(ids.toolCallId);
+      if (ids.toolCallId !== undefined) passedUnder.delete(ids.toolCallId);
       const receipt = toolName === "edit" || toolName === "write" ? fusionReceipt(details) : undefined;
       if ((toolName === "edit" || toolName === "write") && (!isError || receipt)) {
         const path = String(input.path);
@@ -125,8 +128,6 @@ export function createGate(
           // SoL-Pi runs a fused follow-up after its mutation, inside the mutation's call. Its
           // receipt gives that order; the gate's own observation of the nested call gives the
           // outcome. Another edit of the path recorded after that check started stays pending.
-          const checked = ids.toolCallId === undefined ? undefined : passedUnder.get(ids.toolCallId);
-          if (ids.toolCallId !== undefined) passedUnder.delete(ids.toolCallId); // one use per call
           // The receipt must name the very command the gate saw pass, not merely another declared one.
           if (declared && checked !== undefined && receipt?.followUp.status === "succeeded" &&
             receipt.followUp.command === checked.command && (prior === undefined || prior <= checked.at)) {

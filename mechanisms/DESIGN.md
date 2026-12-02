@@ -104,7 +104,9 @@ command text. It credits a check only when all of these hold:
 - A SoL-Pi fused `then_run` covers its own edit when its receipt says the follow-up succeeded
   with the command the gate saw that nested call run **and** the gate saw it pass under the edit's call id
   (`parentToolCallId`). The receipt supplies the order (mutation, then command), and the gate's own
-  observation supplies the outcome. A receipt with no observed nested call counts for nothing.
+  observation supplies the outcome. A receipt with no observed nested call counts for nothing. A nested
+  pass expires when its parent call finishes, whatever tool the parent is, so a later call that
+  reuses the id inherits nothing.
 
 Declared checks also register the `run_check` tool. It takes a check name, runs the declared
 command through `ctx.executeTool("bash")`, and so goes through Pi's validation, `tool_call`
@@ -176,7 +178,8 @@ Without a `reviewer` key, `anthropic/claude-opus-5-5` reviews at `high`, as befo
 then says why: no key is set, or the file was ignored (an untrusted project or no
 `.pi/settings.json`). An ignored file that has a `reviewer` key, or cannot be read as a JSON
 object, blocks the review instead: its candidates may restrict which models see the repository,
-and the default reviewer honours none of its limits. The file is read at the repository root, because the copy covers the whole
+and the default reviewer honours none of its limits. A policy path that is not a regular file (a
+broken link, a directory, a FIFO) blocks the review the same way, trusted or not, and is never read. The file is read at the repository root, because the copy covers the whole
 repository. When Pi runs in a subdirectory and the root has the file, the review is refused
 before anything is copied or sent. With a
 `reviewer` key, the key lists candidates in order. Each has a `model` (`<provider>/<id>`),
