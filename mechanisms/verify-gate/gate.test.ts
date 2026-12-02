@@ -347,6 +347,43 @@ describe("declared checks: credit comes from an observed run, never from command
     expect(gate.beforeSettle("completed")).toContain("b.ts");
   });
 
+  describe("two declared checks: credit binds to the command Pi observed", () => {
+    const OTHER = "bun test";
+    const twoGate = () => {
+      const gate = createGate(DEFAULT_CHECK_COMMANDS, undefined, { test: CHECK, unit: OTHER });
+      gate.runStarted();
+      return gate;
+    };
+
+    test("a call started as one declared check and finished as the other counts for nothing", () => {
+      const gate = twoGate();
+      gate.toolFinished("edit", { path: "a.ts" }, false);
+      gate.toolStarted("bash", { command: CHECK }, { toolCallId: "c1" });
+      gate.toolFinished("bash", { command: OTHER }, false, undefined, { toolCallId: "c1" });
+      expect(gate.beforeSettle("completed")).toContain("a.ts");
+    });
+
+    test("a fused receipt naming the other declared check than the nested call observed counts for nothing", () => {
+      const gate = twoGate();
+      shell(gate, "e1/1", CHECK, false, "e1");
+      gate.toolFinished("edit", { path: "a.ts" }, false, fused(OTHER, "succeeded"), { toolCallId: "e1" });
+      expect(gate.beforeSettle("completed")).toContain("a.ts");
+    });
+
+    test("either declared check, started and finished unchanged, still clears", () => {
+      for (const command of [CHECK, OTHER]) {
+        const gate = twoGate();
+        gate.toolFinished("edit", { path: "a.ts" }, false);
+        shell(gate, "c1", command, false);
+        expect(gate.beforeSettle("completed")).toBeUndefined();
+        const fusedGate = twoGate();
+        shell(fusedGate, "e1/1", command, false, "e1");
+        fusedGate.toolFinished("edit", { path: "a.ts" }, false, fused(command, "succeeded"), { toolCallId: "e1" });
+        expect(fusedGate.beforeSettle("completed")).toBeUndefined();
+      }
+    });
+  });
+
   test("the nudge names the declared checks and the run_check tool, and fires once", () => {
     const gate = declaredGate();
     gate.toolFinished("edit", { path: "a.ts" }, false);

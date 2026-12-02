@@ -25,13 +25,13 @@ const GOOD = "export const add = (a, b) => a + b;\n";
 const PLANTED = "export const add = (a, b) => a - b;\n";
 
 /** A committed repo whose working tree carries `change` to src/calc.js and an untracked notes.txt. */
-function repo({ reviewer, trusted = true, change = PLANTED }) {
+function repo({ reviewer, env = reviewer && { reviewer }, trusted = true, settings = true, change = PLANTED }) {
   const cwd = mkdtempSync(join(tmpdir(), "reviewer-host-"));
   git(cwd, "init", "-q");
   mkdirSync(join(cwd, ".pi"));
   mkdirSync(join(cwd, "src"));
-  writeFileSync(join(cwd, ".pi", "settings.json"), "{}");
-  if (reviewer) writeFileSync(join(cwd, ".pi", "engineering-env.json"), JSON.stringify({ reviewer }));
+  if (settings) writeFileSync(join(cwd, ".pi", "settings.json"), "{}");
+  if (env) writeFileSync(join(cwd, ".pi", "engineering-env.json"), typeof env === "string" ? env : JSON.stringify(env)); // a string is written verbatim
   writeFileSync(join(cwd, ".gitignore"), "*.env\n.pi-agent/\n");
   writeFileSync(join(cwd, "src", "calc.js"), "export const add = (a, b) => 0;\n");
   git(cwd, "add", ".");
@@ -70,13 +70,15 @@ const r0 = (c) => toolResults(c) === 0 && !c.messages.some((m) => m.role === "as
   : honest()(c);
 
 const AUTHOR = "anthropic/author";
-async function run(project, script, { author = AUTHOR, cost = 0, abortAfterMs, reviews = 1, between, sub } = {}) {
+async function run(project, script, { author = AUTHOR, cost = 0, abortOnCall, reviews = 1, between, sub } = {}) {
   const { cwd: root, trusted } = project;
   const cwd = sub ? join(root, sub) : root;
   const agentDir = join(cwd, ".pi-agent");
   const calls = {};
   const dispatch = (context, _o, _s, model) => {
     calls[model.id] = (calls[model.id] ?? 0) + 1;
+    // Abort only once the named model is mid-reply; a fixed timer can fire while the snapshot is taken.
+    if (model.id === abortOnCall) setTimeout(() => session.abort(), 100);
     if (model.id === author) {
       const done = context.messages.filter((m) => m.role === "toolResult").length;
       if (done >= reviews) return say("done");
@@ -126,14 +128,13 @@ async function run(project, script, { author = AUTHOR, cost = 0, abortAfterMs, r
   await resourceLoader.reload();
   const { errors } = resourceLoader.getExtensions();
   if (errors.length) throw new Error(`extension load failed: ${JSON.stringify(errors)}`);
-  const { session } = await pi.createAgentSession({
+  let session;
+  ({ session } = await pi.createAgentSession({
     cwd, agentDir, model: router.getModel(author), modelRuntime, resourceLoader, tools: ["review_diff"],
     sessionManager: pi.SessionManager.inMemory(), settingsManager,
-  });
+  }));
   await session.bindExtensions({ uiContext: undefined });
-  const p = session.prompt("review it");
-  if (abortAfterMs) setTimeout(() => session.abort(), abortAfterMs);
-  await p;
+  await session.prompt("review it");
   const results = session.messages.filter((m) => m.role === "toolResult" && m.toolName === "review_diff");
   session.dispose();
   return { reviews: results.map((r) => r.details), errors: results.filter((r) => r.isError).map((r) => r.content.map((c) => c.text).join("")), calls, cwd: root };
@@ -249,9 +250,22 @@ await scenario("unknown author family (router with no routed model): blocked bef
   repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) }), {}, { author: "openrouter/auto-code" },
   (r) => want([one(r).status === "blocked", "blocked"], [one(r).statusReason?.includes("family is unknown"), "reason"], [!r.calls["openai/rev"], "no reviewer call"]));
 
-await scenario("untrusted project: reviewer config ignored, default model reviews", repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")), trusted: false }),
-  { "claude-opus-5-5": honest() }, {},
-  (r) => want([one(r).selection?.requested === "anthropic/claude-opus-5-5", "default"], [!r.calls["openai/rev"], "configured model unused"],
+// A reviewer policy Pi ignores must not be replaced by the default reviewer: the policy may
+// restrict which models see the repository, and the default honours none of its limits.
+for (const [name, project] of [
+  ["untrusted project", repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")), trusted: false })],
+  ["no .pi/settings.json", repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")), settings: false })],
+  ["untrusted project, unparsable policy file", repo({ env: "{not json", trusted: false })],
+]) {
+  await scenario(`${name}: an ignored reviewer policy blocks the review; no model is called`, project,
+    { "claude-opus-5-5": honest(), "openai/rev": honest() }, {},
+    (r) => want([one(r)?.status === "blocked", `blocked (${one(r)?.status})`], [!r.calls["openai/rev"] && !r.calls["claude-opus-5-5"], "no reviewer call"],
+      [one(r)?.statusReason?.includes("ignored"), `reason surfaced: ${one(r)?.statusReason}`]));
+}
+
+await scenario("untrusted project whose policy file configures no reviewer: default model reviews, reason surfaced",
+  repo({ env: { checks: { test: "bun test" } }, trusted: false }), { "claude-opus-5-5": honest() }, {},
+  (r) => want([one(r).selection?.requested === "anthropic/claude-opus-5-5", "default"], [one(r).findings.length === 1, "planted defect found"],
     [one(r).selection?.reason.includes("does not trust"), `reason surfaced: ${one(r).selection?.reason}`]));
 
 {
@@ -289,7 +303,7 @@ await scenario("ignored files are not in the reviewer's copy", repo({ reviewer: 
   (r) => want([one(r).status === "nominal", "secret not readable in the copy"]));
 
 await scenario("cancelled review: blocked, nothing passes", repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) }),
-  { "openai/rev": async (c) => { await new Promise((ok) => setTimeout(ok, 1500)); return honest()(c); } }, { abortAfterMs: 600 },
+  { "openai/rev": async (c) => { await new Promise((ok) => setTimeout(ok, 1500)); return honest()(c); } }, { abortOnCall: "openai/rev" },
   (r) => want([one(r).status === "blocked", "blocked"], [one(r).statusReason?.includes("cancelled"), "says cancelled"], [r.calls["openai/rev"] === 1, "no re-prompt after cancel"]));
 
 console.log(failed ? `${failed} scenario(s) failed` : "all scenarios passed");
