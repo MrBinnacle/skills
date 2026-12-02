@@ -104,7 +104,8 @@ README = ROOT / "README.md"
 # The receipts left the front page; the commands stay in README.
 RECEIPTS = ROOT / "docs" / "product" / "runtime-delivery-matrix.md"
 CATALOG = ROOT / "CATALOG.md"
-AGENTS = ROOT / "AGENTS.md"
+# The install line moved to AGENTS-REFERENCE.md in the 2026-12-01 rewrite of AGENTS.md.
+AGENTS = ROOT / "AGENTS-REFERENCE.md"
 LINK_PS1 = ROOT / "scripts" / "link-skills.ps1"
 MARKETPLACE = ROOT / ".claude-plugin" / "marketplace.json"
 MARKETPLACE_NAME = "mrbinnacle-skills"  # the `name` in marketplace.json
@@ -633,9 +634,9 @@ def main() -> int:
         f"expected the HTTPS URL in CATALOG.md",
     )
     check(
-        "AGENTS.md install line names the HTTPS marketplace URL",
+        "AGENTS-REFERENCE.md install line names the HTTPS marketplace URL",
         f"marketplace add {HTTPS_MARKETPLACE}" in agents,
-        "expected the HTTPS URL in AGENTS.md",
+        "expected the HTTPS URL in AGENTS-REFERENCE.md",
     )
     check(
         "link-skills.ps1 refusal message names the HTTPS marketplace URL",
