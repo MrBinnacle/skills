@@ -9,8 +9,10 @@ commit into memory, refuses it unless its SHA-256 is the reviewed one, and runs 
 
 The elevated part does only what needs an administrator, with OS components only:
   - Program Files\skills-clearance, which only administrators can create, anchors everything:
-    it holds account.sid, and a local account or task folder with this setup's names that is
-    not tied to it is refused, never adopted;
+    it counts as this setup's only with exactly the descriptor setup gives it, and is checked
+    before anything is written, stopped or removed; it holds account.sid, and a directory,
+    local account or task folder with this setup's names that is not tied to it is refused,
+    never adopted;
   - the local account skills-clearance, created through ADSI so no password reaches a cmdlet;
   - secret\ (the account reads), run\ and receipts\ (the account writes), each owned by
     Administrators with a protected ACL compared exactly after writing;
@@ -18,7 +20,8 @@ The elevated part does only what needs an administrator, with OS components only
     it with .NET, refuses other permissions, and writes the key with its final ACL;
   - the task \skills-clearance\issue, registered disabled with an exact owner and DACL
     (Administrators owner; SYSTEM and Administrators full; the owner's account read and start),
-    enabled only after both descriptors read back; then one run, checked.
+    enabled only after both descriptors and its principal and action read back; then one run,
+    checked against a nonce written for it, and the task disabled again if that run fails.
 
 The task runs the same loader as the issuer account (-Service), which refuses any other token.
 It unpacks hash-pinned Python (embeddable) and MinGit into run\, fetches the issuer at the
@@ -186,6 +189,55 @@ function Read-IssuerJson([string]$path) {
   try { [IO.File]::ReadAllText($path) | ConvertFrom-Json } catch { throw "$path is not valid JSON" }
 }
 
+function Get-Anchor([string]$root, [string]$sidFile, $rootSd, $sidSd) {
+  # Before anything is written or removed. The root counts as this setup's only as a real
+  # directory with exactly the descriptor setup gives it (its first step), so an unrelated
+  # directory of that name is never adopted, reset or deleted. $null: no root; '': no account yet.
+  if (-not (Test-Path -LiteralPath $root)) { return $null }
+  try { Assert-Sd $root $rootSd } catch { throw "$root exists but this setup did not make it ($($_.Exception.Message)); nothing was changed" }
+  if (-not (Test-Path -LiteralPath $sidFile)) { return '' }
+  Assert-Sd $sidFile $sidSd
+  $sid = [IO.File]::ReadAllText($sidFile).Trim()
+  if ($sid -notmatch '^S-1-5-21-\d+-\d+-\d+-\d+$') { throw "$sidFile does not hold a local account SID; nothing was changed" }
+  $sid
+}
+
+function Test-TaskDefinition($def, [string]$sid, [string]$exe, [string]$arguments, [string]$dir) {
+  # $null when the registered task, read back, is the reviewed one: run as $sid by password,
+  # not elevated, one action exactly as built, no trigger.
+  $p = $def.Principal
+  $runAs = if ($p.UserId -match '^S-1-') { $p.UserId } else {
+    try { (New-Object Security.Principal.NTAccount($p.UserId)).Translate([Security.Principal.SecurityIdentifier]).Value } catch { "unknown account $($p.UserId)" } }
+  $acts = @($def.Actions)
+  if ($runAs -ne $sid) { "it runs as $runAs" }
+  elseif ($p.RunLevel -ne 0 -or $p.LogonType -ne 1) { "run level $($p.RunLevel), logon type $($p.LogonType)" }
+  elseif ($acts.Count -ne 1 -or $acts[0].Type -ne 0 -or $acts[0].Path -cne $exe -or $acts[0].Arguments -cne $arguments -or $acts[0].WorkingDirectory -cne $dir) { 'its action is not the one built' }
+  elseif ($def.Triggers.Count) { 'it has a trigger' }
+}
+
+function Invoke-FirstRun($task, [string]$status, [string]$readback, [string]$nonce, [string]$sha, [string]$repo, [double]$minutes = 35) {
+  # The task is enabled for this run only if it succeeds; any failure disables it again. Only a
+  # status that carries this setup's invocation nonce, written by a run started after this call
+  # and ending with the task's own result, counts.
+  foreach ($p in $status, $readback) { if (Test-Path -LiteralPath $p) { [IO.File]::Delete($p) } }
+  $start = (Get-Date).AddSeconds(-1)
+  try {
+    $task.Enabled = $true
+    [void]$task.Run($null)
+    $deadline = (Get-Date).AddMinutes($minutes)
+    do { Start-Sleep 3 } while ((Get-Date) -lt $deadline -and ($task.GetInstances(0).Count -or -not (Test-Path -LiteralPath $status)))
+    if ($task.GetInstances(0).Count) { throw "the first run did not finish within $minutes minutes; see the log" }
+    $st = Read-IssuerJson $status
+    if (-not $st -or $st.invocation -ne $nonce -or $st.issuer -ne $sha -or $st.repo -ne $repo -or $task.LastRunTime -lt $start) { throw 'SETUP INCOMPLETE: no status from this run' }
+    if ([int64]$task.LastTaskResult -ne [int64]$st.exit) { throw "SETUP INCOMPLETE: the task ended with $($task.LastTaskResult) but recorded exit $($st.exit)" }
+    $rb = Read-IssuerJson $readback
+    if (-not $rb) { throw 'SETUP INCOMPLETE: the run did not reach the App scope readback' }
+    if ($rb.problems) { throw 'SETUP INCOMPLETE: the App scope readback found problems' }
+    if ($st.exit -notin 0, 1, 3) { throw "SETUP INCOMPLETE: the issuer failed (exit $($st.exit); see the log)" }
+    $st
+  } catch { $task.Enabled = $false; throw }
+}
+
 function Test-TaskSd([string]$sddl, [string]$agentSid) {
   # $null when the descriptor is exactly: owner Administrators; protected DACL of plain allow
   # ACEs: SYSTEM and Administrators full, the agent read and execute (generic or mapped form).
@@ -293,12 +345,15 @@ $Machine  = [Environment]::MachineName
 $Identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $IsAdmin  = ([Security.Principal.WindowsPrincipal]$Identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $SidFile  = "$Root\account.sid"
-# The anchor is trusted only through a real directory, never a link.
-if (Test-Path -LiteralPath $Root) { [void](Read-Sd $Root) }
+$Invocation = "$Root\invocation"
+$RootSd  = New-Security $true $BA "$SY=FullControl", "$BA=FullControl", "$BU=ReadAndExecute"
+$SidSd   = New-Security $false $BA "$SY=FullControl", "$BA=FullControl", "$BU=Read"
+# The recorded account, through a root this setup made; checked before any write or removal.
+$recorded = Get-Anchor $Root $SidFile $RootSd $SidSd
 
 if ($Service) {
   # As the issuer account, from the task; any other token is refused before anything is run.
-  $enrolled = if (Test-Path -LiteralPath $SidFile) { [IO.File]::ReadAllText($SidFile).Trim() }
+  $enrolled = $recorded
   if (-not $enrolled -or $Identity.User.Value -ne $enrolled -or $IsAdmin -or $Identity.Groups.Value -contains $BA) {
     throw "service mode runs only as the enrolled issuer account without administrator rights, not as $($Identity.Name)"
   }
@@ -317,7 +372,8 @@ if ($Service) {
   } catch { $code = 2; [IO.File]::AppendAllText($log, "service failed: $($_.Exception.Message)`r`n") }
   try { Remove-Tree $temp } catch { $code = 2; [IO.File]::AppendAllText($log, "cleanup failed: $($_.Exception.Message)`r`n") }
   # Published last, after every fallible step, with the code this process exits with.
-  [IO.File]::WriteAllText($Status, (@{ started = $started; issuer = $IssuerSha; repo = $Repo; exit = $code } | ConvertTo-Json))
+  $nonce = if (Test-Path -LiteralPath $Invocation) { [IO.File]::ReadAllText($Invocation).Trim() }
+  [IO.File]::WriteAllText($Status, (@{ started = $started; invocation = $nonce; issuer = $IssuerSha; repo = $Repo; exit = $code } | ConvertTo-Json))
   exit $code
 }
 
@@ -328,9 +384,6 @@ $sched.Connect()
 function Get-Account { try { Get-LocalUser -Name $Svc } catch [Microsoft.PowerShell.Commands.UserNotFoundException] { $null } }
 function Get-TaskFolder { try { $sched.GetFolder("\$Folder") } catch { if (Test-NotFound $_) { $null } else { throw } } }
 function Get-Task($f) { try { $f.GetTask($TaskName) } catch { if (Test-NotFound $_) { $null } else { throw } } }
-$RootSd  = New-Security $true $BA "$SY=FullControl", "$BA=FullControl", "$BU=ReadAndExecute"
-$SidSd   = New-Security $false $BA "$SY=FullControl", "$BA=FullControl", "$BU=Read"
-
 function Stop-Issuer([string]$svcSid) {
   # No new start, the running instance stopped, and no process of the issuer account left.
   $f = Get-TaskFolder
@@ -369,11 +422,6 @@ function Stop-Issuer([string]$svcSid) {
 
 # What exists, and whether it is tied to this setup's anchor. A task folder or account with
 # this setup's names counts as this setup's only through the SID recorded in the anchor.
-$recorded = $null
-if ((Test-Path -LiteralPath $Root) -and (Test-Path -LiteralPath $SidFile)) {
-  Assert-Sd $SidFile $SidSd
-  $recorded = [IO.File]::ReadAllText($SidFile).Trim()
-}
 $acct = Get-Account
 if ($acct -and $acct.SID.Value -ne $recorded) {
   throw "a local account named $Svc exists that this setup has not recorded; nothing was changed. If an earlier setup stopped right after creating it, delete it (Remove-LocalUser $Svc) and run again."
@@ -439,7 +487,37 @@ Set-Dir $Secret (New-Security $true $BA "$SY=FullControl", "$BA=FullControl", "$
 Set-Dir $RunDir (New-Security $true $BA "$SY=FullControl", "$BA=FullControl", "$SvcSid=Modify", "$BU=ReadAndExecute")
 Set-Dir $Receipts (New-Security $true $BA "$SY=FullControl", "$BA=FullControl", "$SvcSid=Modify", "$BU=ReadAndExecute")
 
-# 4. The App key. app.json is written last, so it marks a finished enrollment; leftovers of an
+# 4. The task, registered disabled; its descriptors, principal and action read back. Before the
+#    App exists, so every elevated readback has passed before anything is created on GitHub.
+$TaskSddl = "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FRFX;;;$Me)"
+$taskDir = Get-TaskFolder
+if ($taskDir) { $bad = Test-TaskSd $taskDir.GetSecurityDescriptor(5) $Me; if ($bad) { throw "the task folder changed during setup ($bad)" } }
+else { $taskDir = $sched.GetFolder('\').CreateFolder($Folder, $TaskSddl) }
+$def = $sched.NewTask(0)
+$def.Settings.Enabled = $false
+$def.Settings.ExecutionTimeLimit = 'PT30M'
+$def.Settings.MultipleInstances = 2   # ignore a new start while one runs
+$def.Settings.DisallowStartIfOnBatteries = $false
+$def.Settings.StopIfGoingOnBatteries = $false
+$def.Principal.RunLevel = 0
+$action = $def.Actions.Create(0)
+$exe = "$System\WindowsPowerShell\v1.0\powershell.exe"
+$arguments = '-NoProfile -NonInteractive -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((New-Loader $IssuerSha $InstallerSha256 $Repo -Service -Sid $SvcSid)))
+$action.Path = $exe
+$action.Arguments = $arguments
+$action.WorkingDirectory = $System
+# 0x16: create or update, and do not add an entry for the run-as account.
+[void]$taskDir.RegisterTaskDefinition($TaskName, $def, 0x16, "$Machine\$Svc", $plain, 1, $TaskSddl)
+Remove-Variable plain, bytes
+$task = Get-Task $taskDir
+foreach ($o in $taskDir, $task) {
+  $bad = Test-TaskSd $o.GetSecurityDescriptor(5) $Me
+  if ($bad) { throw "the task's security descriptor: $bad; the task stays disabled" }
+}
+$bad = Test-TaskDefinition $task.Definition $SvcSid $exe $arguments $System
+if ($bad) { throw "the registered task is not the one built ($bad); it stays disabled" }
+
+# 5. The App key. app.json is written last, so it marks a finished enrollment; leftovers of an
 #    interrupted one are discarded. Nothing from GitHub's answer reaches an error message.
 if (-not (Test-Path -LiteralPath $Config)) {
   foreach ($f in [IO.Directory]::GetFiles($Secret)) { [IO.File]::Delete($f) }
@@ -475,47 +553,11 @@ if (-not (Test-Path -LiteralPath $Config)) {
 }
 foreach ($f in [IO.Directory]::GetFiles($Secret)) { Assert-Sd $f $FileSd }
 
-# 5. The task, registered disabled and enabled only after both descriptors read back.
-$TaskSddl = "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FRFX;;;$Me)"
-$f = Get-TaskFolder
-if ($f) { $bad = Test-TaskSd $f.GetSecurityDescriptor(5) $Me; if ($bad) { throw "the task folder changed during setup ($bad)" } }
-else { $f = $sched.GetFolder('\').CreateFolder($Folder, $TaskSddl) }
-$def = $sched.NewTask(0)
-$def.Settings.Enabled = $false
-$def.Settings.ExecutionTimeLimit = 'PT30M'
-$def.Settings.MultipleInstances = 2   # ignore a new start while one runs
-$def.Settings.DisallowStartIfOnBatteries = $false
-$def.Settings.StopIfGoingOnBatteries = $false
-$def.Principal.RunLevel = 0
-$action = $def.Actions.Create(0)
-$action.Path = "$System\WindowsPowerShell\v1.0\powershell.exe"
-$action.Arguments = '-NoProfile -NonInteractive -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((New-Loader $IssuerSha $InstallerSha256 $Repo -Service -Sid $SvcSid)))
-$action.WorkingDirectory = $System
-# 0x16: create or update, and do not add an entry for the run-as account.
-[void]$f.RegisterTaskDefinition($TaskName, $def, 0x16, "$Machine\$Svc", $plain, 1, $TaskSddl)
-Remove-Variable plain, bytes
-$task = Get-Task $f
-foreach ($o in $f, $task) {
-  $bad = Test-TaskSd $o.GetSecurityDescriptor(5) $Me
-  if ($bad) { throw "the task's security descriptor: $bad; the task stays disabled" }
-}
-$task.Enabled = $true
-
 # 6. One run, observed to its end; only evidence written by this run counts.
-foreach ($p in $Status, "$Receipts\app-readback.json") { if (Test-Path -LiteralPath $p) { [IO.File]::Delete($p) } }
-$start = Get-Date
-[void]$task.Run($null)
-$deadline = $start.AddMinutes(35)
-do { Start-Sleep 3 } while ((Get-Date) -lt $deadline -and ($task.GetInstances(0).Count -or -not (Test-Path -LiteralPath $Status)))
-if ($task.GetInstances(0).Count) { throw 'the first run did not finish within 35 minutes; see the log' }
-''
-"Task \$Folder\$TaskName (issuer $IssuerSha, $Repo): result $($task.LastTaskResult); startable by your account."
+$nonce = [guid]::NewGuid().ToString('N')
+if (Test-Path -LiteralPath $Invocation) { [IO.File]::Delete($Invocation) }
+Write-Secret $Invocation ([Text.Encoding]::ASCII.GetBytes($nonce)) $SidSd
 "Receipts and log (read them from your own window): $Receipts"
-$st = Read-IssuerJson $Status
-if (-not $st -or $st.issuer -ne $IssuerSha -or $st.repo -ne $Repo) { throw 'SETUP INCOMPLETE: no status from this run' }
-if ([int64]$task.LastTaskResult -ne [int64]$st.exit) { throw "SETUP INCOMPLETE: the task ended with $($task.LastTaskResult) but recorded exit $($st.exit)" }
-$rb = Read-IssuerJson "$Receipts\app-readback.json"
-if (-not $rb) { throw 'SETUP INCOMPLETE: the run did not reach the App scope readback' }
-if ($rb.problems) { throw 'SETUP INCOMPLETE: the App scope readback found problems' }
-if ($st.exit -notin 0, 1, 3) { throw "SETUP INCOMPLETE: the issuer failed (exit $($st.exit); see the log)" }
+$st = Invoke-FirstRun $task $Status "$Receipts\app-readback.json" $nonce $IssuerSha $Repo
+"Task \$Folder\$TaskName (issuer $IssuerSha, $Repo): enabled, startable by your account."
 "SETUP OK: the App reads back as scoped; issuer exit $($st.exit) (0 all cleared, 1 some refused, 3 some moved)."

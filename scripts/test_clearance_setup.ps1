@@ -243,6 +243,23 @@ try {
   $clash = @($names | Group-Object { $_.ToLowerInvariant() } | Where-Object Count -gt 1 | ForEach-Object { $_.Group -join '/' })
   Case "no variable is spelled in two casings ($($clash -join ', '))" ($clash.Count -eq 0)
 
+  # --- Order in the main body, which these tests do not execute --------------------------------
+  $calls = @($ast.FindAll({ $args[0] -is [Management.Automation.Language.CommandAst] }, $true) | Where-Object { -not (& $inFunction $_) })
+  $at = { param($n) @($calls | Where-Object { $_.GetCommandName() -eq $n } | ForEach-Object { $_.Extent.StartOffset }) }
+  $anchor = @(& $at 'Get-Anchor')
+  $writes = @('Set-Dir', 'Write-Secret', 'Remove-Tree', 'New-PrivateDir', 'Stop-Issuer', 'Disable-LocalUser', 'Remove-LocalUser', 'Invoke-FirstRun' | ForEach-Object { & $at $_ })
+  Case 'the anchor is checked once, before every write, stop or removal' ($anchor.Count -eq 1 -and $writes.Count -and -not @($writes | Where-Object { $_ -lt $anchor[0] }).Count)
+  $def = @(& $at 'Test-TaskDefinition'); $run = @(& $at 'Invoke-FirstRun')
+  Case 'the registered task is read back before its first run' ($def.Count -eq 1 -and $run.Count -eq 1 -and $def[0] -lt $run[0])
+  $code = @($calls | Where-Object { $_.GetCommandName() -eq 'Read-Host' -and $_.Extent.Text -match 'Paste the code' } | ForEach-Object { $_.Extent.StartOffset })
+  Case 'every elevated readback passes before the App is created on GitHub' ($code.Count -eq 1 -and $def.Count -eq 1 -and $def[0] -lt $code[0])
+  $statusWrite = @($ast.FindAll({ $args[0] -is [Management.Automation.Language.HashtableAst] -and @($args[0].KeyValuePairs | ForEach-Object { $_.Item1.Extent.Text }) -contains 'exit' -and @($args[0].KeyValuePairs | ForEach-Object { $_.Item1.Extent.Text }) -contains 'started' }, $true))
+  $nonceRead = $ast.Find({ $args[0] -is [Management.Automation.Language.AssignmentStatementAst] -and $args[0].Left.Extent.Text -eq '$nonce' -and $args[0].Right.Extent.Text -match 'ReadAllText\(\$Invocation\)' }, $true)
+  Case 'the service status carries the nonce it read from the anchor' ($statusWrite.Count -eq 1 -and $nonceRead -and
+    @($statusWrite[0].KeyValuePairs | Where-Object { $_.Item1.Extent.Text -eq 'invocation' -and $_.Item2.Extent.Text -eq '$nonce' }).Count -eq 1)
+  $enable = @($ast.FindAll({ $args[0] -is [Management.Automation.Language.AssignmentStatementAst] -and $args[0].Left.Extent.Text -match '\.Enabled$' -and $args[0].Right.Extent.Text -match 'true' }, $true))
+  Case 'only the first run enables the task' ($enable.Count -eq 1 -and $enable[0].Extent.StartOffset -gt $ast.Find({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Invoke-FirstRun' }, $true).Extent.StartOffset -and $enable[0].Extent.EndOffset -lt $ast.Find({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Invoke-FirstRun' }, $true).Extent.EndOffset)
+
   # --- Task Scheduler lookups -------------------------------------------------------------
   $sched = New-Object -ComObject Schedule.Service
   $sched.Connect()
@@ -252,6 +269,86 @@ try {
   Case 'a missing task is recognised as absent' ($nt)
   $denied = try { throw (New-Object UnauthorizedAccessException('denied')) } catch { Test-NotFound $_ }
   Case 'access denied is not mistaken for absence' (-not $denied)
+
+  # --- The anchor, checked before any write or removal (Codex disposition 2026-12-02, 1) ----
+  $rsd = New-Security $true $Me "$SY=FullControl", "$BA=FullControl", "$Me=FullControl"
+  $ssd = New-Security $false $Me "$SY=FullControl", "$BA=FullControl", "$Me=Read"
+  $anc = { param($r) Get-Anchor $r "$r\account.sid" $rsd $ssd }
+  Case 'no root: nothing recorded' ($null -eq (& $anc "$t\anchor"))
+  [void](New-Item -ItemType Directory "$t\anchor")
+  Case 'a root of that name this setup did not make is refused, not adopted or removed' (Throws { & $anc "$t\anchor" } '*this setup did not make it*')
+  [IO.Directory]::Delete("$t\anchor")
+  [void][IO.Directory]::CreateDirectory("$t\anchor", $rsd)
+  Case 'a root this setup made, before the account: recorded as none' ('' -ceq (& $anc "$t\anchor"))
+  Write-Secret "$t\anchor\account.sid" ([Text.Encoding]::ASCII.GetBytes('S-1-5-21-1-2-3-1001')) $ssd
+  Case 'the recorded SID is read through the root' ((& $anc "$t\anchor") -ceq 'S-1-5-21-1-2-3-1001')
+  cmd /c mklink /j "$t\anchorlink" "$t\anchor" | Out-Null
+  Case 'a root reached through a junction is refused' (Throws { & $anc "$t\anchorlink" } '*this setup did not make it*')
+  [void][IO.Directory]::CreateDirectory("$t\anchor2", $rsd)
+  Write-Secret "$t\anchor2\account.sid" ([Text.Encoding]::ASCII.GetBytes($BA)) $ssd
+  Case 'an anchor naming a non-account SID is refused' (Throws { & $anc "$t\anchor2" } '*does not hold a local account SID*')
+  [void][IO.Directory]::CreateDirectory("$t\anchor3", $rsd)
+  [IO.File]::WriteAllText("$t\anchor3\account.sid", 'S-1-5-21-1-2-3-1001')
+  Case 'an anchor file with another descriptor is refused' (Throws { & $anc "$t\anchor3" } '*expected owner and ACL*')
+
+  # --- The registered task, read back before enabling (Codex disposition, 2) -----------------
+  $exe = "$([Environment]::GetFolderPath('System'))\WindowsPowerShell\v1.0\powershell.exe"
+  $argv = '-NoProfile -NonInteractive -EncodedCommand QQBCAEMA'
+  $sys = [Environment]::GetFolderPath('System')
+  function New-Def([scriptblock]$change = {}) {
+    $d = $sched.NewTask(0)
+    $d.Principal.UserId = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $d.Principal.LogonType = 1; $d.Principal.RunLevel = 0
+    $x = $d.Actions.Create(0); $x.Path = $exe; $x.Arguments = $argv; $x.WorkingDirectory = $sys
+    & $change $d $x
+    $d
+  }
+  Case 'the built task reads back as built' ($null -eq (Test-TaskDefinition (New-Def) $Me $exe $argv $sys))
+  Case 'a task given by SID reads back as built' ($null -eq (Test-TaskDefinition (New-Def { param($d) $d.Principal.UserId = $Me }) $Me $exe $argv $sys))
+  foreach ($bad in @(
+      @('another principal', { param($d) $d.Principal.UserId = 'S-1-5-18' }, '*runs as S-1-5-18'),
+      @('an elevated run level', { param($d) $d.Principal.RunLevel = 1 }, '*run level 1*'),
+      @('another logon type', { param($d) $d.Principal.LogonType = 3 }, '*logon type 3'),
+      @('other arguments', { param($d, $x) $x.Arguments = $argv + 'A' }, '*action*'),
+      @('another program', { param($d, $x) $x.Path = "$sys\cmd.exe" }, '*action*'),
+      @('a program differing only in case', { param($d, $x) $x.Path = $exe.ToUpper() }, '*action*'),
+      @('another working directory', { param($d, $x) $x.WorkingDirectory = $env:TEMP }, '*action*'),
+      @('a second action', { param($d) $y = $d.Actions.Create(0); $y.Path = $exe }, '*action*'),
+      @('a trigger', { param($d) [void]$d.Triggers.Create(1) }, '*trigger*'))) {
+    Case "a registered task with $($bad[0]) is not enabled" ([string](Test-TaskDefinition (New-Def $bad[1]) $Me $exe $argv $sys) -like $bad[2])
+  }
+
+  # --- The first run: disabled again on any failure, bound to this invocation (Codex, 3) ----
+  [void](New-Item -ItemType Directory "$t\rcpt")
+  $stat = "$t\rcpt\last-run.json"; $rbk = "$t\rcpt\app-readback.json"
+  function New-StubTask([string]$nonce = 'n1', [int]$exit = 0, [int]$result = 0, [string]$rb = '{"problems": []}', [switch]$fails, [switch]$earlier, [switch]$silent) {
+    $k = [pscustomobject]@{ Enabled = $false; LastTaskResult = $result; LastRunTime = [datetime]::MinValue
+      Spec = @{ body = "{`"invocation`": `"$nonce`", `"issuer`": `"abc`", `"repo`": `"o/r`", `"exit`": $exit}"; rb = $rb; fails = [bool]$fails; earlier = [bool]$earlier; silent = [bool]$silent } }
+    $k | Add-Member ScriptMethod Run {
+      if ($this.Spec.fails) { throw 'the scheduler refused' }
+      $this.LastRunTime = if ($this.Spec.earlier) { (Get-Date).AddMinutes(-5) } else { Get-Date }
+      if ($this.Spec.silent) { return }
+      [IO.File]::WriteAllText($stat, $this.Spec.body); [IO.File]::WriteAllText($rbk, $this.Spec.rb)
+    }
+    $k | Add-Member ScriptMethod GetInstances { , @() }
+    $k
+  }
+  $k = New-StubTask
+  $st = Invoke-FirstRun $k $stat $rbk 'n1' 'abc' 'o/r' 0.05
+  Case 'a first run that succeeds leaves the task enabled' ($k.Enabled -and $st.exit -eq 0)
+  [IO.File]::WriteAllText($stat, '{"invocation": "n1", "issuer": "abc", "repo": "o/r", "exit": 0}')
+  foreach ($bad in @(
+      @('a status left by an earlier run', @{ silent = $true }, '*no status from this run'),
+      @('a status for another invocation', @{ nonce = 'n0' }, '*no status from this run'),
+      @('a run started before this setup', @{ earlier = $true }, '*no status from this run'),
+      @('a task result that differs from the status', @{ result = 1 }, '*ended with 1*'),
+      @('an issuer failure', @{ exit = 2; result = 2 }, '*issuer failed*'),
+      @('a scope readback with problems', @{ rb = '{"problems": ["extra permission"]}' }, '*readback found problems'),
+      @('a scheduler that will not start it', @{ fails = $true }, '*scheduler refused*'))) {
+    $spec = $bad[1]
+    $k = New-StubTask @spec
+    Case "$($bad[0]): refused and the task disabled again" ((Throws { Invoke-FirstRun $k $stat $rbk 'n1' 'abc' 'o/r' 0.05 } $bad[2]) -and -not $k.Enabled)
+  }
 
   # --- The task's descriptor -----------------------------------------------------------------
   $a = 'S-1-5-21-9-9-9-1000'
