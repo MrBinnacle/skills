@@ -123,7 +123,7 @@ function Read-Sd([string]$path) {
 
 function Assert-Sd([string]$path, $want) {
   # Exact. One allowance, for directories only: one reset through SetAccessControl is stored with
-  # the auto-inherited flag, D:PAI rather than D:P (probe 2026-12-03); it grants nothing.
+  # the auto-inherited flag, D:PAI rather than D:P (probe 2026-12-02); it grants nothing.
   # A file is written once at creation and must match exactly.
   $sec = Read-Sd $path
   $have = Get-SdForm $sec
