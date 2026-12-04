@@ -1,17 +1,23 @@
 """Break each guard in hooks/register.tsx once and require the plugin tests to go red.
 
 Run: python mods/binnacle-hud/tests/mutants.py [name ...]
-Exit 0 only when every named mutant applies exactly once and turns the suite red.
+Exit 0 only when every named mutant applies exactly once and a test fails on it.
 Exit 3, before any mutant, when the unmutated suite is already red.
 A mutant whose text no longer matches the source fails too: fix its row when the code moves.
-The source file is restored after every run, also on error or Ctrl+C.
+Mutants run in a temporary copy of the mod, so a killed run leaves nothing in the source.
+A run whose only failures are the machine's (see MACHINE) is retried, then reported UNCLEAR and counted bad.
+A mutant that stops the module loading fails every test and proves nothing: it is reported BROKEN and counted bad.
 """
+import contextlib
+import io
+import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT / "hooks" / "register.tsx"
 
 # name -> list of (find, replace); each find must occur exactly once.
 MUTANTS = {
@@ -165,11 +171,95 @@ MUTANTS = {
 }
 
 
-def run_tests() -> tuple[int, list[str]]:
-    out = subprocess.run("claude plugin test .", cwd=ROOT, shell=True, capture_output=True,
+# The line under "(fail)" when the machine, not the mod, failed the test (2.1.332). These say nothing about a mutant.
+MACHINE = re.compile(
+    r"(?:Error: )?timed out after \d+ ms|its run ended without a report"
+    r"|its child did not run|a rejection nothing handled: this test has ended")
+# How the host says the module never loaded (2.1.332). A file that fails outside a test prints only the cause,
+# so the whole output is searched, not each failure.
+NO_LOAD = "hooks module did not load"
+TRIES = 3
+
+
+def failures(output: str) -> tuple[list[str], list[str]]:
+    """Split the failed tests into (failed on the code, failed on the machine)."""
+    code, machine = [], []
+    lines = output.splitlines()
+    for line, reason in zip(lines, [*lines[1:], ""]):
+        if line.startswith("(fail)"):
+            (machine if MACHINE.match(reason.strip()) else code).append(line[7:70])
+    return code, machine
+
+
+def score(returncode: int, output: str) -> tuple[str, list[str]]:
+    """GREEN: the suite passed. BROKEN: the module did not load. RED: a test failed on the code. Else UNCLEAR."""
+    if returncode == 0:
+        return "GREEN", []
+    if NO_LOAD in output:
+        return "BROKEN", [NO_LOAD]
+    code, machine = failures(output)
+    if code:
+        return "RED", code
+    return "UNCLEAR", machine or ["the test command failed and named no test"]
+
+
+def self_check() -> None:
+    for reason in ("Error: timed out after 5000 ms", "timed out after 5000 ms", "its run ended without a report (exit code 9)",
+                   "its child did not run: Command failed with EUNKNOWN", "a rejection nothing handled: this test has ended"):
+        assert failures(f"(fail) a test\n  {reason}") == ([], ["a test"]), reason
+    assert failures("(fail) a test\n  AssertionError: expect(received).toEqual()") == (["a test"], [])
+    assert failures("(fail) slow\n  Error: timed out after 5000 ms\n(fail) real\n  TypeError: x") == (["real"], ["slow"])
+    assert failures("(fail) last line") == (["last line"], [])
+    assert score(0, "") == ("GREEN", [])
+    assert score(1, "(fail) a test\n  AssertionError: x") == ("RED", ["a test"])
+    assert score(1, "(fail) a test\n  Error: timed out after 5000 ms") == ("UNCLEAR", ["a test"])
+    assert score(1, "(fail) a test\n  HooksError: binnacle-hud: hooks module did not load: planted\n"
+                    "(fail) bounds.test.tsx\n  Expected identifier but found \"=\"") == ("BROKEN", [NO_LOAD])
+    assert failures("(fail) a test\n  AssertionError: timed out after 5 ms") == (["a test"], [])
+    assert score(1, "") == ("UNCLEAR", ["the test command failed and named no test"])
+
+    # One stand-in suite for the retries and the counting. Each key is what register.tsx holds when the suite runs.
+    # An extra run raises IndexError.
+    slow = (1, "(fail) slow\n  Error: timed out after 5000 ms")
+    real = (1, "(fail) real\n  TypeError: x")
+    broken = (1, "HooksError: " + NO_LOAD)
+    green = (0, "")
+
+    def counted(baseline: list[tuple[int, str]], mutant: list[tuple[int, str]], find: str = "a") -> tuple[int, str]:
+        with tempfile.TemporaryDirectory(prefix="hud-mutants-") as tmp, contextlib.redirect_stdout(io.StringIO()) as printed:
+            target = Path(tmp) / "hooks" / "register.tsx"
+            target.parent.mkdir()
+            target.write_text("a", encoding="utf-8")
+            runs = {"a": list(baseline), "b": list(mutant)}
+            code = run_mutants(Path(tmp), {"m": [(find, "b")]}, lambda _: runs[target.read_text(encoding="utf-8")].pop(0))
+            assert not any(runs.values()), f"suite runs left over: {runs}"
+        return code, printed.getvalue().split(" ")[0]
+
+    assert counted([green], [real]) == (0, "RED")
+    assert counted([slow, slow, green], [slow, slow, real]) == (0, "RED")
+    assert counted([green], [green]) == (1, "ALIVE")
+    assert counted([green], [broken]) == (1, "BROKEN")
+    assert counted([green], [slow] * 3) == (1, "UNCLEAR")
+    assert counted([green], [], find="missing") == (1, "MISSING")
+    assert counted([green], [], find="") == (1, "MISSING")  # "" occurs twice in "a"
+    assert counted([real], []) == (3, "baseline")
+    assert counted([slow] * 3, []) == (3, "baseline")
+
+
+def plugin_test(mod: Path) -> tuple[int, str]:
+    out = subprocess.run("claude plugin test .", cwd=mod, shell=True, capture_output=True,
                          text=True, encoding="utf-8", errors="replace")
-    fails = [line[7:70] for line in (out.stdout + out.stderr).splitlines() if line.startswith("(fail)")]
-    return out.returncode, fails
+    return out.returncode, out.stdout + out.stderr
+
+
+def run_tests(mod: Path, suite=plugin_test) -> tuple[str, list[str]]:
+    """Score the suite, running it up to TRIES times while the result is UNCLEAR."""
+    result, fails = "UNCLEAR", []
+    for _ in range(TRIES):
+        result, fails = score(*suite(mod))
+        if result != "UNCLEAR":
+            break
+    return result, fails
 
 
 def main(names: list[str]) -> int:
@@ -177,29 +267,35 @@ def main(names: list[str]) -> int:
     if unknown:
         print("unknown mutant(s):", ", ".join(unknown))
         return 2
-    original = SOURCE.read_text(encoding="utf-8")
-    code, fails = run_tests()
-    if code:
-        print("baseline is red, no mutant run:", "; ".join(fails[:3]))
+    self_check()
+    with tempfile.TemporaryDirectory(prefix="hud-mutants-", ignore_cleanup_errors=True) as tmp:
+        mod = Path(tmp) / ROOT.name
+        shutil.copytree(ROOT, mod, ignore=shutil.ignore_patterns("node_modules", "__pycache__"))
+        return run_mutants(mod, {name: MUTANTS[name] for name in names or MUTANTS})
+
+
+def run_mutants(mod: Path, table: dict[str, list[tuple[str, str]]], suite=plugin_test) -> int:
+    target = mod / "hooks" / "register.tsx"
+    original = target.read_text(encoding="utf-8")
+    result, fails = run_tests(mod, suite)
+    if result != "GREEN":
+        print(f"baseline is {result.lower()}, no mutant run:", "; ".join(fails[:3]))
         return 3
     bad = 0
-    try:
-        for name in names or list(MUTANTS):
-            source = original
-            for find, replace in MUTANTS[name]:
-                if source.count(find) != 1:
-                    print(f"MISSING {name}: found {source.count(find)} times: {find[:50]!r}")
-                    bad += 1
-                    break
-                source = source.replace(find, replace)
-            else:
-                SOURCE.write_text(source, encoding="utf-8", newline="\n")
-                code, fails = run_tests()
-                print(("RED  " if code else "ALIVE"), name, "|", "; ".join(fails[:2]), flush=True)
-                bad += code == 0
-    finally:
-        SOURCE.write_text(original, encoding="utf-8", newline="\n")
-    print("survivors or missing:", bad)
+    for name, edits in table.items():
+        source = original
+        for find, replace in edits:
+            if source.count(find) != 1:
+                print(f"MISSING {name}: found {source.count(find)} times: {find[:50]!r}")
+                bad += 1
+                break
+            source = source.replace(find, replace)
+        else:
+            target.write_text(source, encoding="utf-8", newline="\n")
+            result, fails = run_tests(mod, suite)
+            print({"GREEN": "ALIVE", "RED": "RED  "}.get(result, result), name, "|", "; ".join(fails[:2]), flush=True)
+            bad += result != "RED"
+    print("survivors, unclear, broken or missing:", bad)
     return 1 if bad else 0
 
 
