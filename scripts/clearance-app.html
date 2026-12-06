@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Create the lab clearance App (MRB-309)</title>
+<style>body{font:16px/1.5 system-ui;max-width:42rem;margin:3rem auto}pre{background:#f4f4f4;padding:1rem;overflow:auto}</style>
+<h1>Create the lab-only clearance App</h1>
+<p>This posts the manifest below to GitHub, which shows a confirmation page under your account.
+Nothing is created until you press <b>Create GitHub App</b> there.</p>
+<pre id="show"></pre>
+<form action="https://github.com/settings/apps/new?state=mrb-309-lab" method="post">
+  <input type="hidden" name="manifest" id="manifest">
+  <button type="submit">Continue to GitHub</button>
+</form>
+<script>
+const manifest = {
+  name: "mrbinnacle-skills-clearance-lab",
+  description: "MRB-309 lab only: posts the merge-clearance commit status on MrBinnacle/skills-clearance-lab. Not for production.",
+  url: "https://github.com/MrBinnacle/skills-clearance-lab",
+  redirect_url: "https://github.com/MrBinnacle/skills-clearance-lab",
+  hook_attributes: { url: "https://example.invalid/no-webhook", active: false },
+  public: false,
+  default_permissions: { statuses: "write", pull_requests: "read" },
+  default_events: [],
+  request_oauth_on_install: false
+};
+document.getElementById("manifest").value = JSON.stringify(manifest);
+document.getElementById("show").textContent = JSON.stringify(manifest, null, 2);
+</script>
