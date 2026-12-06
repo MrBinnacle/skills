@@ -27,6 +27,8 @@ Each of these happened in real work with a coding agent. This repository is what
 
 Your coding agent is working, and you have a thought. It does not need to become the next prompt. Binnacle HUD gives it a place beside the session.
 
+Too early to send. Too good to forget. Keep a thought in the Log without starting another agent turn; revisit it later and decide whether to send confirmed Memory.
+
 **[See how Binnacle HUD works](https://mrbinnacle.github.io/skills/hud.html)** | Install: [Claude Code](mods/binnacle-hud/README.md#install-the-mod) or [Pi](#pi) | Use: [Claude Code](mods/binnacle-hud/README.md) or [Pi](mechanisms/binnacle-hud/README.md#use)
 
 <p><a href="https://mrbinnacle.github.io/skills/hud.html"><picture>
@@ -56,7 +58,7 @@ cd skills
 node mechanisms/verify-gate/demo.mjs
 ```
 
-An agent is asked for a 10% discount and writes a bug. In the first run it says "Done." and the bug ships. In the second run the guard sends it back to run the tests, and it reports the failure. The agent's replies are scripted, so you see what the guard does and not what a model makes of it.
+An agent is asked for a 10% discount and writes a bug. In the first run it says "Done." and settles with the bug. In the second run the guard requests a continuation; the scripted agent runs the tests and reports the failure. The agent's replies are scripted, so you see what the guard does and not what a model makes of it.
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="mechanisms/verify-gate/demo-dark.svg">
@@ -97,7 +99,7 @@ This installs the cards, the four guards and the Binnacle HUD. `pi list` confirm
 
 | | What it does | Runs in |
 |---|---|---|
-| [`verify-gate`](mechanisms/verify-gate/) | Sends a run that edited files back to run a check before it finishes. | Pi |
+| [`verify-gate`](mechanisms/verify-gate/) | Prompts Pi once to check observed edits before settling. | Pi |
 | [`eol-guard`](mechanisms/eol-guard/) | Tells the agent when it has converted a file's line endings. | Pi |
 | [`reviewer`](mechanisms/reviewer/) | Reviews a diff in a fresh read-only session. | Pi |
 | [`session-packet`](mechanisms/session-packet/) | Hands a session's state to the next one. | Pi |
