@@ -92,5 +92,16 @@ describe("packet chain parent", () => {
     expect(abandoned.ok).toBe(true);
     const third = await close(root, CHAIN, 2);
     expect(extract(readFileSync(third.path, "utf-8")).previous_packet_id).toBe(first.packetId);
+
+    const receipt = await validateFilled({ snapshot: third, repoRoot: root, config: CHAIN, exec: nodeExec });
+    expect(receipt.verdict).toBe("ACCEPTED");
+    expect((receipt.notes ?? []).some((n) => n.startsWith("two heads:"))).toBe(false);
+
+    // Once the sibling is filled, the same parent really does have two children.
+    if (!abandoned.ok) throw new Error(abandoned.error);
+    fillScaffold(abandoned.path);
+    const completed = await validateFilled({ snapshot: third, repoRoot: root, config: CHAIN, exec: nodeExec });
+    expect(completed.verdict).toBe("ACCEPTED");
+    expect((completed.notes ?? []).some((n) => n.startsWith("two heads:"))).toBe(true);
   });
 });
