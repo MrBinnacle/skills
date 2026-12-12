@@ -146,6 +146,29 @@ def case_refuses_missing_disposition_link() -> None:
         )
 
 
+def case_code_span_path_names_the_record() -> None:
+    """An unpublished record is named as a code-span path, not linked (#754); counts still bind."""
+    span = "`dispositions/2026-08-15-S295-admission-triage.md`"
+    catalog = conforming_catalog().replace(
+        "[record](dispositions/2026-08-15-S295-admission-triage.md)", f"record ({span})"
+    )
+    check("code-span fixture has no link", "](dispositions/" not in catalog and span in catalog)
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        write_tree(root, catalog, conforming_disposition())
+        result = run(root)
+        check("a record named by code-span path is read", result.returncode == 0, result.stderr.strip())
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        write_tree(root, catalog.replace("one card that stand", "two card that stand"), conforming_disposition())
+        result = run(root)
+        check(
+            "a wrong count against a code-span-named record is refused",
+            result.returncode != 0 and "CATALOG states 2" in result.stderr,
+            result.stderr.strip(),
+        )
+
+
 def case_refuses_unknown_verdict() -> None:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
@@ -238,6 +261,7 @@ def main() -> None:
     case_mutated_readme_count_refused()
     case_mutated_disposition_record_refused()
     case_page_stating_no_count_passes()
+    case_code_span_path_names_the_record()
     print()
     if FAILURES:
         print(f"FAILED: {len(FAILURES)} case(s): {', '.join(FAILURES)}")
