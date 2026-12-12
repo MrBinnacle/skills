@@ -122,6 +122,7 @@
         <span>The deploy went out. The page still serves the old build.</span>
       </p>
       <p>Each of these happened in real work with a coding agent. This repository is what got built in response.</p>
+      <p class="actions"><a href="hud.html">Binnacle HUD</a> <a href="#verify-gate">See a guard fire in Pi</a> <a href="#packages">Explore cards</a> <a href="#install">Before you install Binnacle HUD</a></p>
       <ul class="parts">
         <li><strong>Guards</strong> are code that runs on the agent’s action, so nothing depends on the agent remembering an instruction. <span class="runs">Runs in <a href="https://pi.dev">Pi</a>.</span></li>
         <li><strong>Cards</strong> are instructions an agent loads for one specific mistake. <span class="runs">Runs in Claude Code and Pi.</span></li>
@@ -134,7 +135,9 @@
       <h2 id="feature-h">A thought is not a prompt.</h2>
       <p class="lede">Keep your thoughts. Choose what becomes context. See what surfaces.</p>
       <p>Your coding agent is working, and you have a thought. It does not need to become the next prompt. Binnacle HUD gives it a place beside the session.</p>
-      <p class="actions"><a class="cta" href="hud.html">See how Binnacle HUD works</a> <a href="hud.html#install">Install in Claude Code or Pi</a></p>
+      <h3>Too early to send. Too good to forget.</h3>
+      <p>“Does this also cover imports?” Keep the thought in the Log without starting another agent turn. Revisit it later; send confirmed Memory only if you want to add instructions.</p>
+      <p class="actions"><a class="cta" href="hud.html">See how Binnacle HUD works</a></p>
       <picture>
         <source media="(max-width: 767.98px) and (prefers-color-scheme: dark)" srcset="hud-lanes-dark-narrow.svg" width="320" height="1404">
         <source media="(max-width: 767.98px)" srcset="hud-lanes-light-narrow.svg" width="320" height="1404">
@@ -142,13 +145,52 @@
         <img src="hud-lanes-light.svg" width="960" height="468" alt="Three paths, side by side. Log: your thought goes into the Log, starts no turn, and is not sent by HUD. Memory: draft lines reach the agent’s system instructions only after you confirm them. Heads-ups or Observer: a note comes from the session to the HUD, and each host’s rule decides whether it goes back.">
       </picture>
       <p class="key">A solid arrow is a step that can happen. A dashed arrow depends on a rule. The double box is a confirmation you answer. The horizontal line is where the agent’s context begins. The arrows show what the HUD does. They do not show whether Claude can read Claude Code’s Memory question. These are diagrams, not screenshots.</p>
+    </section>
+
+    <section class="demo" id="verify-gate">
+      <h2>See a guard fire</h2>
+      <p>Verify-gate runs in Pi. It requests at most one continuation for observed edits that remain pending. A quiet gate does not establish that a check ran or covered those edits.</p>
+      <p>An agent is asked for a 10% discount and writes a bug. In the first run it says “Done.” and settles with the bug. In the second run the guard requests a continuation; the scripted agent runs the tests and reports the failure. The agent’s replies are scripted, so you see what the guard does and not what a model makes of it.</p>
+      <figure>
+        <a class="shot" href="https://github.com/MrBinnacle/skills/blob/main/mechanisms/verify-gate/demo-dark.svg" tabindex="-1" aria-hidden="true"><picture>
+          <source media="(max-width: 767.98px) and (prefers-color-scheme: dark)" srcset="assets/demo-dark-narrow.svg" width="480" height="1488">
+          <source media="(max-width: 767.98px)" srcset="assets/demo-light-narrow.svg" width="480" height="1488">
+          <source media="(prefers-color-scheme: dark)" srcset="assets/demo-dark.svg" width="1280" height="876">
+          <img src="assets/demo-light.svg" width="1280" height="876" loading="lazy" decoding="async" alt="Two runs of one coding task side by side. Without the verify-gate extension, the agent edits price.mjs, says it is done, and the project’s tests fail afterwards. With it, the gate sends the agent back, the agent runs npm test, and it reports the failure.">
+        </picture></a>
+        <p class="shot-link"><a href="https://github.com/MrBinnacle/skills/blob/main/mechanisms/verify-gate/demo-dark.svg">Open the demo picture full size</a></p>
+        <figcaption>The pictures are one run of that command, drawn by <a href="https://github.com/MrBinnacle/skills/blob/main/mechanisms/verify-gate/render-demo.mjs"><code>render-demo.mjs</code></a>. Pi’s agent loop, its edit and bash tools, npm test and the extension are real. The model’s replies are scripted, so the demo needs Pi and no API key; this picture is from Pi 1.5.0. It has run on Windows only.</figcaption>
+      </figure>
+      <p>With Pi installed, clone the repository and run the demo from its root. It needs no API key and takes a few seconds.</p>
+      <div class="commands">
+        <kbd>git clone https://github.com/<wbr>MrBinnacle/skills.git</kbd>
+        <kbd>cd skills</kbd>
+        <kbd>node mechanisms/<wbr>verify-gate/<wbr>demo.mjs</kbd>
+      </div>
+    </section>
+
+    <section class="install" id="packages">
+      <h2>What you can use</h2>
+      <p>Examples of the instruction cards for both Claude Code and Pi. These are failures they address. The <a href="https://github.com/MrBinnacle/skills/blob/main/CATALOG.md">catalog</a> records evidence and when the cards load.</p>
+      <ul class="parts">
+        <li><strong>Engineering</strong> — <a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/vacuous-check/SKILL.md">vacuous-check</a>: a check passes on the wrong evidence. <a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/stale-deploy/SKILL.md">stale-deploy</a> (by hand): a deployment check matches the old build.</li>
+        <li><strong>Orchestration</strong> — <a href="https://github.com/MrBinnacle/skills/blob/main/skills/orchestration/decision-rights/SKILL.md">decision-rights</a> (by hand): a handoff confuses settled constraints with revisable proposals. <a href="https://github.com/MrBinnacle/skills/blob/main/skills/orchestration/subagent-handback/SKILL.md">subagent-handback</a>: an agent returns claims nobody checked.</li>
+        <li><strong>Meta</strong> — <a href="https://github.com/MrBinnacle/skills/blob/main/skills/meta/dead-predicate/SKILL.md">dead-predicate</a>: a router rule cannot match but appears to work.</li>
+      </ul>
+      <p>Pi also loads the verify-gate, eol-guard, reviewer and session-packet extensions and Binnacle HUD. Claude Code offers the card bundles, Binnacle HUD and <a href="https://github.com/MrBinnacle/skills/blob/main/mods/tips-anywhere/README.md">tips-anywhere</a>, which brings Claude Code’s notes to the phone app.</p>
+    </section>
+
+    <section class="install" id="install">
+      <h2>Before you install Binnacle HUD</h2>
+      <p><strong>HUD is not a confidentiality boundary.</strong> Claude Code forwards heads-ups automatically with no opt-out. Pi’s observer makes additional model calls by default, and saved session text can reach a model.</p>
       <p>In Claude Code, the mod gives heads-ups to Claude automatically and has no setting to stop that. If you would rather read each note before Claude does, do not install this version. In Pi, the HUD does not automatically forward notes in its default <code>panel</code> mode. The HUD omits saved note headlines from observer input and still checks exact repeats locally. A reworded repeat can still be raised, including in <code>forward</code> mode after the first note was dismissed. Unless you turn it off, Pi’s observer makes extra calls to your session’s model, which can use your provider’s quota or credit. <code>/hud observer off</code> stops new reviews.</p>
       <p>The Log and the Memory draft belong to one session, and a copy of a Pi session can keep both. In Pi, a Send lasts for one window, until its session starts again, and each window needs its own Send. While the v4.4.0 HUD is loaded, it asks Pi to stop automatic cache refreshes. This does not change ordinary request caching or global settings. Another extension can override the decision, and a refresh already in flight cannot be recalled. This can increase the cost or latency of a later request. Pi saves the Log, Memory draft and notes in its session file. By default the agent’s shell tool has the path to that file. The agent can read saved text into its requests; the observer can then read the resulting tool output. Forget does not erase earlier records. If you used v4.3.5 or earlier, Pi can send old Memory lines again when the HUD is removed or downgraded, so start a new session first. In Claude Code, a resumed session can keep sending Memory you approved earlier, and the HUD cannot list or withdraw it. To stop using it, start a new session or run <code>/clear</code>.</p>
       <p>In Claude Code, whether a Log thought stays out of every later model request has not been verified. Memory’s Send question shows your draft lines. In a few local runs on Claude Code 2.1.332, the question’s text was in no recorded request, and neither were the lines unless Send was chosen. That is not a privacy guarantee.</p>
       <p><strong>If you used Pi with HUD v4.3.0 to v4.3.4,</strong> its saved notes can hold private <code>!!</code> output. That text can still reach a model through session history, a file read, or note forwarding. Earlier HUD versions also replayed saved headlines directly to the observer. Updating does not remove that text. Pi’s <code>context_edit</code> is not a verified privacy control either. Read <a href="hud.html#pi-observer">the limits</a> before you continue an old session or send its notes.</p>
+      <p><a href="hud.html#install">Host-specific HUD installation and first use</a>.</p>
     </section>
 
-    <section class="install">
+    <section class="install" id="host-install">
       <div class="route">
         <h2><svg class="icon" aria-hidden="true" focusable="false" width="20" height="20"><use href="#ph-terminal-window"/></svg>Install the cards in Claude Code</h2>
         <p>For Binnacle HUD alone, use <a href="hud.html#install">its install steps</a>.</p>
@@ -163,27 +205,6 @@
         <h2>Install in Pi</h2>
         <p>Use <a href="https://github.com/MrBinnacle/skills#pi">the install command in the README</a>.</p>
       </div>
-    </section>
-
-    <section class="demo">
-      <h2>See a guard fire</h2>
-      <p>With Pi installed, clone the repository and run the demo from its root. It needs no API key and takes a few seconds.</p>
-      <div class="commands">
-        <kbd>git clone https://github.com/<wbr>MrBinnacle/skills.git</kbd>
-        <kbd>cd skills</kbd>
-        <kbd>node mechanisms/<wbr>verify-gate/<wbr>demo.mjs</kbd>
-      </div>
-      <p>An agent is asked for a 10% discount and writes a bug. In the first run it says “Done.” and the bug ships. In the second run the guard sends it back to run the tests, and it reports the failure. The agent’s replies are scripted, so you see what the guard does and not what a model makes of it.</p>
-      <figure>
-        <a class="shot" href="https://github.com/MrBinnacle/skills/blob/main/mechanisms/verify-gate/demo-dark.svg" tabindex="-1" aria-hidden="true"><picture>
-          <source media="(max-width: 767.98px) and (prefers-color-scheme: dark)" srcset="assets/demo-dark-narrow.svg" width="480" height="1488">
-          <source media="(max-width: 767.98px)" srcset="assets/demo-light-narrow.svg" width="480" height="1488">
-          <source media="(prefers-color-scheme: dark)" srcset="assets/demo-dark.svg" width="1280" height="876">
-          <img src="assets/demo-light.svg" width="1280" height="876" loading="lazy" decoding="async" alt="Two runs of one coding task side by side. Without the verify-gate extension, the agent edits price.mjs, says it is done, and the project’s tests fail afterwards. With it, the gate sends the agent back, the agent runs npm test, and it reports the failure.">
-        </picture></a>
-        <p class="shot-link"><a href="https://github.com/MrBinnacle/skills/blob/main/mechanisms/verify-gate/demo-dark.svg">Open the demo picture full size</a></p>
-        <figcaption>The pictures are one run of that command, drawn by <a href="https://github.com/MrBinnacle/skills/blob/main/mechanisms/verify-gate/render-demo.mjs"><code>render-demo.mjs</code></a>. Pi’s agent loop, its edit and bash tools, npm test and the extension are real. The model’s replies are scripted, so the demo needs Pi and no API key; this picture is from Pi 1.5.0. It has run on Windows only.</figcaption>
-      </figure>
     </section>
 
     <section class="kept">
