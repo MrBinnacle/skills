@@ -137,7 +137,7 @@ def case_documented_path_that_does_not_exist_is_refused(tmp: Path) -> None:
     root = _tree(tmp)
     readme = root / "CATALOG.md"
     text = readme.read_text(encoding="utf-8")
-    anchor = "templates/         global operating-rules template\n"
+    anchor = "docs/adr/          architecture decision records\n"
     if anchor not in text:
         fail("case_documented_path_that_does_not_exist_is_refused", f"anchor absent: {anchor!r}")
         return

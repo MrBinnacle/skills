@@ -207,7 +207,7 @@ def case_evidence_table_projects_the_card_rows() -> None:
 def case_disposition_is_linked() -> None:
     body = CATALOG.read_text(encoding="utf-8")
     target = "dispositions/2026-08-15-S295-admission-triage.md"
-    check("CATALOG links the S295 disposition record", f"]({target})" in body)
+    check("CATALOG names the S295 disposition record", f"]({target})" in body or f"`{target}`" in body)
     check("the linked disposition record exists", DISPOSITION.is_file())
 
 

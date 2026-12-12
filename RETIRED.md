@@ -13,7 +13,7 @@ A screen is a different kind of evidence: the same task run with the skill and w
 by a deterministic check ([skill-harness](https://github.com/MrBinnacle/skill-harness)). One
 published card, `pull-rebase`, carries such runs. Its verdict and the state of each receipt live
 in [its record](skills/engineering/pull-rebase/EVIDENCE.md). No other published card and no
-candidate in [`_quarantine/`](_quarantine/README.md) carries a run with and without the skill.
+candidate in `_quarantine/` (not published) carries a run with and without the skill.
 
 Admission does not decide whether a card loads in every session. That is a second bar, set by
 [ADR 0008](docs/adr/0008-always-on-needs-two-occasions-or-a-controlled-result.md): two counted
@@ -44,7 +44,7 @@ skills the model still needs. Model progress becomes collection history, not sil
 
 ## On watch
 
-A card on a staged exit leaves the served set at once and is watched here before the removal is final. The rules are in [`AGENTS.md`](AGENTS.md) under "Staged retirement" and in [ADR 0007](docs/adr/0007-retirement-is-staged-for-three-exits.md). The retiring changeset opens a row. Only the rotation pass edits it afterwards.
+A card on a staged exit leaves the served set at once and is watched here before the removal is final. The rules are in [ADR 0007](docs/adr/0007-retirement-is-staged-for-three-exits.md). The retiring changeset opens a row. Only the rotation pass edits it afterwards.
 
 | Card | Removed (release, install SHA, clock start) | Route | Signal (quoted predicate) | Watch closes | Sessions observed | Events (dated) | Status |
 |---|---|---|---|---|---|---|---|
@@ -86,7 +86,7 @@ not predicted**. The card's own evidence record answered, verbatim:
 
 The defect was not repairable by rewriting. An occurrence can only be found, and none appeared
 across the card's whole life. This was not a new reading either: the
-[S295 admission triage](dispositions/2026-08-15-S295-admission-triage.md) recorded the card as
+S295 admission triage (not published) recorded the card as
 `RECURRENCE-THIN` on 2026-08-15 and declined to act, and an evaluation-chain pass on 2026-08-28
 found this card broke its evidence chain at the first link while four others reached at least
 the third.
@@ -97,7 +97,7 @@ processed under this gate and none were admitted". Those candidates were process
 gate, so the gate agreeing with an outcome it produced is not independent evidence that the gate
 works. That is this collection's own "don't grade your own homework" doctrine, applied to a card.
 
-Two things outlive it, and both moved into [`AGENTS.md`](AGENTS.md) in the same change that
+Two things outlive it, and both moved into the maintainer's instructions (not published) in the same change that
 removed the directory, as ordinary hygiene rather than a resurrected card:
 
 - **The topology rule** (the card's Gate 3): decide model-invocable against procedure by asking

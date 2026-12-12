@@ -56,7 +56,8 @@ COUNT_PATTERNS = (
     ("ceiling", re.compile(r"(\w+)\s+with\s+a\s+ceiling-likely\s+screen\s+result")),
 )
 
-DISPOSITION_LINK_RE = re.compile(r"\]\((dispositions/[^)]+\.md)\)")
+# A link, or a code-span path: the record is not published (#754), so a public page names it without a link.
+DISPOSITION_LINK_RE = re.compile(r"\]\((dispositions/[^)]+\.md)\)|`(dispositions/[^`]+\.md)`")
 
 
 def fail(msg: str) -> NoReturn:
@@ -91,11 +92,11 @@ def disposition_path(root: Path, admission_body: str) -> Path:
     if not link:
         fail(
             "CATALOG.md Admission method: does not link a disposition record "
-            "(no ](dispositions/....md) link). The counts the section states "
+            "(no ](dispositions/....md) link or `dispositions/....md` path). The counts the section states "
             "derive from that record, so the link is what ties the check to "
             "the record it counts."
         )
-    return root / link.group(1)
+    return root / (link.group(1) or link.group(2))
 
 
 def derive_disposition_counts(disposition: Path) -> dict[str, int]:

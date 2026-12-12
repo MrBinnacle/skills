@@ -49,7 +49,7 @@ adding it does not bump this policy's version. [precondition added 2026-10-20]
 
 A Claude Code mod this collection authored is held under `mods/`, beside the cards. The
 authorship precondition above applies to it. The four questions do not, because they test
-whether a skill deserves a place in the context window and a mod loads nothing into it. A mod
+whether a skill deserves a place in the context window, and a mod is not a skill. A mod
 enters on its own conditions, recorded in
 [ADR 0009](docs/adr/0009-the-collection-also-ships-mods-it-authored.md). The four questions and
 what counts as answering them are unchanged, so this section does not bump this policy's
@@ -61,8 +61,7 @@ A card that passes all four questions must still take the published form:
 frontmatter, size bounds, the evidence rows, and harness neutrality (its
 `SKILL.md` names the action, not one harness's tool, hook or path; the
 harness-specific recipe lives in a sibling file). Those rules live in
-[`AGENTS.md`](AGENTS.md): frontmatter, sizes and harness neutrality under
-"Authoring conventions", the evidence rows under "Repository layout".
+the maintainer's instructions (not published).
 `scripts/validate_card_files.py` checks the description length, the size
 bounds and the evidence rows; `scripts/validate_harness_neutrality.py`
 checks harness neutrality. They decide form, not worth, and adding one does not
@@ -82,7 +81,7 @@ distilled the retired card's first three gates — layer triage, recurrence, and
 measured worth — and that distillation already happened, so the policy loses a
 pointer rather than any of its substance. The card's remaining gates were
 authoring guidance for a candidate that had already cleared admission; the
-topology rule among them now lives in [`AGENTS.md`](AGENTS.md) as a rule in its
+topology rule among them now lives in the maintainer's instructions (not published) as a rule in its
 own right.
 
 ## Naming: "the gate"

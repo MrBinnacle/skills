@@ -18,7 +18,7 @@ context, full skill loads when invoked" (`https://code.claude.com/docs/en/slash-
 70 to 80 tokens per card per session on Claude Code 2.1.305.
 
 Before this ADR, the only rule for that choice was the topology rule in
-[`AGENTS.md`](../../AGENTS.md) → "Authoring conventions". It asks who does the strategic
+`AGENTS.md` (not published) → "Authoring conventions". It asks who does the strategic
 thinking, and it says nothing about evidence. Eleven of the fourteen published cards loaded in
 every session. Five of those eleven had one counted occasion.
 
@@ -39,7 +39,7 @@ evidence type.
 
 - **Counted occasion.** The integer that opens the card's `Occasions counted` row. That row is
   `ADMISSION.md` criterion 2 in the card's own file: independent occurrences, counted after the
-  fact, with fan-out from one run counted once ([`AGENTS.md`](../../AGENTS.md) → "Recording a new
+  fact, with fan-out from one run counted once (`AGENTS.md` (not published) → "Recording a new
   occurrence", step 3). `scripts/validate_card_files.py` already requires the integer to equal
   the dated references in the row and each date to be recorded elsewhere in the card. The bar
   is two, the same `INDEPENDENT_OCCASIONS` threshold below which the card must carry the

@@ -1,6 +1,6 @@
 # The collection also ships mods it authored
 
-Status: proposed, 2026-10-23. Accepted when the owner merges the pull request that adds it.
+Status: accepted, 2026-10-23, when the owner merged the pull request that adds it (#622).
 Widens the scope stated in `CLAUDE.md` § Scope and non-goals. Leaves the four admission
 questions in [`ADMISSION.md`](../../ADMISSION.md), [ADR 0004](0004-a-plugin-is-its-own-root.md)
 and [ADR 0006](0006-the-collection-holds-only-what-it-authored.md) unchanged. Applies the prices

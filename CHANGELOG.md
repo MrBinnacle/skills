@@ -948,10 +948,6 @@ installed users when a version is released, not on every merge to `main`. See
 
 - [#294](https://github.com/MrBinnacle/skills/pull/294) [`f684fc5`](https://github.com/MrBinnacle/skills/commit/f684fc5ced160075b9bc8fb182bf3933d86a00ad) Thanks [@MrBinnacle](https://github.com/MrBinnacle)! - An observation log on the S432 disposition record. Step 1 of the `uniform-eol` re-test is complete: the guard named in the candidate's own retirement trigger is built and merged, comparing the working file's dominant separator against the bytes git would check out and resolving the repository from the written path. Step 2, the observation window, is open with one entry: a deliberate conversion of a tracked uniformly-CRLF file in this repository read 53 / 53 in the diffstat for a zero-content change and was caught by name and direction. One observation is not the branch condition. No verdict changes, and the candidate stays in `_quarantine/`.
 
-All notable changes to the collection. A release is a delivery event: changed cards reach
-installed users when a version is released, not on every merge to `main`. See
-[ADR 0002](docs/adr/0002-a-release-is-a-delivery-event.md) for what a version promises.
-
 ## v1.6.0 — 2026-09-07
 
 ### Minor Changes

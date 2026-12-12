@@ -1,13 +1,13 @@
 # Catalog
 
-The checked detail behind the [README](README.md): how cards are admitted, what form each takes, and what each card's own `EVIDENCE.md` says. CI checks the tables here against the cards and fails on any disagreement.
+The checked detail behind the [README](README.md): how cards are admitted, what form each takes, and what each card's own `EVIDENCE.md` says. `scripts/validate_scoreboard.py` and `scripts/check_prose_claims.py` check the tables here against the cards and fail on any disagreement. The maintainer runs them before each merge. No hosted workflow runs them.
 
 ## About the collection
 
 A skill card is a Markdown file that Claude Code loads as instructions. This repository publishes
 cards in three groups: `engineering`, `orchestration`, and `meta`. The
-[card evidence](#card-evidence) table below names every published card, and CI checks that table
-against the cards themselves and fails on any disagreement, so it is where to read what ships today.
+[card evidence](#card-evidence) table below names every published card, and the checks above compare that table
+with the cards themselves and fail on any disagreement, so it is where to read what ships today.
 
 An installed always-on card's `description` is read at startup whether or not the card ever
 fires, so breadth you never use is still paid for on every turn. A card run by hand costs nothing
@@ -68,15 +68,16 @@ identical tasks is large enough to produce one on its own.
 [Why naive skill benchmarks mislead](https://github.com/MrBinnacle/skill-harness/blob/main/docs/findings/why-naive-skill-benchmarks-mislead.md)
 carries the measurement behind that second sentence.
 
-The [admission triage record](dispositions/2026-08-15-S295-admission-triage.md) applied
+The S295 admission triage record (`dispositions/2026-08-15-S295-admission-triage.md`, not
+published) applied
 `admission-policy v1` to the cards published on 2026-08-15. It retired nothing, because retirement
 runs through this repository's rituals rather than through a triage pass. What it found is the
 part worth reading: most of the cards it surveyed did not pass all four criteria on recorded
 evidence, and the systemic gap was criterion 2, recurrence counted independently. The record
 carries the counts.
 
-Candidates that have not cleared the gate sit in [`_quarantine/`](_quarantine/README.md), in the
-open. That directory's own README states what being there does and does not claim.
+Candidates that have not cleared the gate are kept outside this repository. They are not
+published, and nothing here depends on them.
 
 ## Card map
 
@@ -115,8 +116,8 @@ integer that opens the card's `Occasions counted` row.
 | [`subagent-handback`](skills/orchestration/subagent-handback/EVIDENCE.md) | origin-trace | 7 |
 | [`dead-predicate`](skills/meta/dead-predicate/EVIDENCE.md) | origin-trace | 5 |
 
-CI checks this table against the records and fails on any disagreement, so the records are the
-place to change a row. Nothing generates it.
+The checks named at the top of this page compare this table with the records and fail on any
+disagreement, so the records are the place to change a row. Nothing generates it.
 
 Standing-cost figures come from the pinned `skill-harness` audit. After changing a card's
 frontmatter, run `python scripts/refresh_standing_costs.py` and commit the refreshed snapshot.
@@ -132,15 +133,15 @@ invoke it on its own. You run it by name, as `/<plugin>:<card>`, for example
 `/mrbinnacle-engineering:clirunner-env`.
 
 Clearing the bar allows a card to be always-on. It does not require it: a procedure with side
-effects stays by hand under the topology rule in [`AGENTS.md`](AGENTS.md). Each card's
+effects stays by hand under the topology rule in the maintainer's instructions (not published). Each card's
 frontmatter is the record of which it is, and `scripts/validate_card_files.py` refuses a
 model-invocable card below the bar. A card that clears the bar later can return to always-on.
 [ADR 0008](docs/adr/0008-always-on-needs-two-occasions-or-a-controlled-result.md) records the
-decision and why a thin card runs by hand rather than leaving for `_quarantine/`.
+decision and why a thin card runs by hand rather than leaving the published set.
 
 ## What the cards cover
 
-Every published card appears once below, in the groups the [README](README.md) uses. The
+Every published card appears once below, grouped by the failure it addresses. The
 [Card map](#card-map) above groups the same cards by form.
 
 ### A tool, test or agent reports success over wrong work
@@ -209,13 +210,13 @@ apply to a card with no receipt:
 
 Each card's Screen result row names the registry fact behind its choice.
 `scripts/validate_conformance.py` refuses a bare `UNMEASURED` and any sub-reason outside the
-harness vocabulary. Its test suite checks that vocabulary against the harness commit CI pins.
+harness vocabulary. Its test suite checks that vocabulary against the pinned harness commit.
 
 Each card states its own state in its own record, and that record is the only place the state is
 asserted. This page states no tally of the card set, deliberately: a number written here would
 need re-checking every time a card enters or leaves, and a reader who caught one stale number
 would be right to distrust every other claim on the page. Numbers belong in the
-[card evidence](#card-evidence) table, which CI checks against the records on every run.
+[card evidence](#card-evidence) table, which the checks compare with the records before each merge.
 `scripts/validate_scoreboard.py` derives the states from the records and checks any tally the page
 does state.
 
@@ -283,8 +284,9 @@ malformed URL (#408).
 /plugin install mrbinnacle-engineering
 ```
 
-The other two plugins are `mrbinnacle-orchestration` and `mrbinnacle-meta`. Install only the
-buckets you want.
+The other plugins are `mrbinnacle-orchestration`, `mrbinnacle-meta`, and the two Claude Code mods
+`binnacle-hud` and `tips-anywhere`. Install only the ones you want. Pi installs from the
+[README](README.md).
 
 **Installer.** `npx skills add` writes three things under the directory you run it in: every card
 as a real directory in `.agents/skills/`, a symbolic link to each of those in `.claude/skills/`,
@@ -310,10 +312,9 @@ directory ranks by installs only. It carries none of the evidence records descri
 
 The marketplace names each plugin and its bucket folder, and each bucket's
 `.claude-plugin/plugin.json` names that plugin's cards and version. Together they are the
-machine-readable statement of what ships. CI rejects any state where they and the published tree
+machine-readable statement of what ships. `scripts/validate_conformance.py` rejects any state where they and the published tree
 disagree, in either direction: a path a plugin names with no card at it, and a published card no
-plugin names. That is standing obligation **O7** in
-[`SECURITY.md`](SECURITY.md).
+plugin names. That is standing obligation **O7** in that script.
 
 **What a version promises.** The install path and the card format, not the card set. Admitting or retiring a card is a minor change, so the cards you can install are expected to change under a minor release; moving the install path or changing the format of a card would be a major one. A card's name is covered too, so renaming one is a major change. You resolve a card by its name, and a rename stops your existing reference working. Moving a card from always-on to by hand is a major change as well, because the card stops firing on its own and nothing else tells you; moving it back is minor ([ADR 0008](docs/adr/0008-always-on-needs-two-occasions-or-a-controlled-result.md)). That narrowing is deliberate, and [ADR 0002](docs/adr/0002-a-release-is-a-delivery-event.md) records why, with [ADR 0003](docs/adr/0003-a-cards-name-is-part-of-the-declared-surface.md) recording why the name is inside it.
 
@@ -325,11 +326,10 @@ skills/
   orchestration/   disciplines for multi-agent work
   meta/            skills about the skill system itself
 
-_quarantine/       candidate cards that have not cleared admission
-templates/         global operating-rules template
-
-CLAUDE.md          rules for working in this repository
-AGENTS.md          conventions for agents working here
+mechanisms/        Pi extensions, including the Pi Binnacle HUD
+mods/              Claude Code mods: binnacle-hud and tips-anywhere
+scripts/           the checks named on this page, and their tests
+docs/adr/          architecture decision records
 ```
 
 Every published card directory contains these four:
@@ -343,20 +343,3 @@ evals/evals.json    the card's evaluation cases
 
 Cards may carry more. A card that needs supporting prose adds it as a further Markdown file, and
 `im-down` and `im-up` each ship the Python scripts and fixtures their procedures call.
-
-`_quarantine/` holds candidates, which are not published skills and are not required to carry that
-set. [`_quarantine/README.md`](_quarantine/README.md) states what is missing from them and what
-admission still requires.
-
-`templates/BASE-OPERATING-RULES.md` holds the project-agnostic operating rules the owner uses
-across repositories: anti-anchoring, decision escalation, layer placement, verification, and
-context hygiene. Copy it to:
-
-```text
-~/.claude/CLAUDE.md
-```
-
-to use those rules globally. It sits under `templates/` rather than at the repository root because
-a root-level `CLAUDE.md` is loaded automatically as instructions for the repository that contains
-it, and this template is meant to be copied elsewhere. `CLAUDE.md` at the root holds the rules for
-working on this repository.

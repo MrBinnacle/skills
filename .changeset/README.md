@@ -21,13 +21,13 @@ Action for installed users: <text>
 
 Write `None.` as the text when an installed user has nothing to do. A release headed "Major
 Changes" sends a user looking for a break, and this line answers whether there is one. The
-line is optional for `minor` and `patch`. CI runs `python scripts/check_installed_user_action.py`,
+line is optional for `minor` and `patch`. The maintainer runs `python scripts/check_installed_user_action.py` before merge,
 which refuses a major changeset whose last non-blank line does not start with
 `Action for installed users:` and carry text after the colon, and names the file.
 
 **Cutting a release** is a deliberate step (there is no auto-release CI). The merge of the
 version-bump pull request is the delivery event — changed cards reach installed users then,
-not when a tag is pushed. See [AGENTS.md](../AGENTS.md) step 4 and
+not when a tag is pushed. See
 [ADR 0002](../docs/adr/0002-a-release-is-a-delivery-event.md).
 
 When you want to roll the pending changesets into a version, run:
@@ -44,7 +44,7 @@ preamble back above it, since `changeset version` inserts the section directly u
 title. Set `GITHUB_TOKEN` (a token with `public_repo` scope, such as `gh auth token`) before
 running it, because the changelog generator looks up each changeset's pull request, and push
 every commit you want credited first. `release_gate.py --write` stamps every plugin
-version in `.claude-plugin/marketplace.json` from `package.json` and reports release fitness
+version in each plugin's `.claude-plugin/plugin.json` from `package.json` and reports release fitness
 (every stale surface in one run). Commit the result and merge only when the gate is green.
 
 Before you commit, read the new `CHANGELOG.md` section as a reader outside the repository
@@ -59,8 +59,7 @@ and that each entry describes its change rather than giving a command.
    Actions to create and approve pull requests". Select **Approve workflows to run** on it, then
    merge it. The release gate is red on `main` and on every PR until it merges. Tag the release
    squash commit `v<version>` as well, because no workflow pushes a tag. The pin check verifies
-   the tag only once it resolves, so the tag and the pin merge can land in either order
-   ([AGENTS.md](../AGENTS.md) step 4).
+   the tag only once it resolves, so the tag and the pin merge can land in either order.
 2. Refresh the install receipt in `docs/product/runtime-delivery-matrix.md`. The receipt cites
    the first passing push run of `tests.yml` on `main` at the new version. `tests.yml` and
    `release-receipt.yml` have been untracked since #630 (2026-10-24), so no such run exists.

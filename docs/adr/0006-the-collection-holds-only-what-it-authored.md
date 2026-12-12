@@ -2,7 +2,7 @@
 
 Status: accepted, 2026-09-14 (recorded 2026-10-20). Resolves
 [#310](https://github.com/MrBinnacle/skills/issues/310). Extends the publication ruling in
-[`dispositions/2026-09-04-S404-notion-proposal-review.md`](../../dispositions/2026-09-04-S404-notion-proposal-review.md)
+`dispositions/2026-09-04-S404-notion-proposal-review.md` (not published)
 line 206 from publication to possession.
 
 ## Decision
@@ -24,7 +24,7 @@ package.
 The rule is about whole skill packages. A card this collection wrote may still reproduce or
 adapt text from another project under that project's license. `AGENTS.md` §"Source of truth &
 maintainer workflow", promotion step 2, already governs that case: name the source and license,
-and attribute in place ([`AGENTS.md:132-137`](../../AGENTS.md)). This record does not change
+and attribute in place (`AGENTS.md:132-137`, not published). This record does not change
 that step. The rule also does not reach the non-skill files vendored from the owner's own
 `MrBinnacle/skill-harness` repository, `styles/Taste/` and `scripts/vendor/`. They are not skills,
 and their source of truth is this collection's owner.
@@ -47,7 +47,7 @@ the repository. It is archived outside every repository.
 
 The S404 review already refused to publish an upstream-owned skill as a card while endorsing its
 use: "Compose it; do not republish another author's skill under this collection's identity."
-([`dispositions/2026-09-04-S404-notion-proposal-review.md:206`](../../dispositions/2026-09-04-S404-notion-proposal-review.md)).
+(`dispositions/2026-09-04-S404-notion-proposal-review.md:206`, not published).
 That ruling governed publication. It said nothing about whether the tree may hold another
 author's package as an unpromoted candidate, and from `26e1b2b` to `b8017fb` the tree held one.
 `ADMISSION.md` was silent on authorship, and that silence is what let the candidate land. This
@@ -56,7 +56,7 @@ record closes that gap.
 The permitted side has a precedent in this repository's own process. `AGENTS.md` §"Repair is
 skill authoring, so stack the skill that does it" tells the repair pass to "Run the repair through
 `writing-for-agents` (Pocock plugin, `productivity/writing-for-agents`)"
-([`AGENTS.md:616`](../../AGENTS.md)). That sentence composes another author's skill by name and
+(`AGENTS.md:616`, not published). That sentence composes another author's skill by name and
 holds none of its files. It is the shape this record permits.
 
 ## Considered and rejected
