@@ -1,6 +1,6 @@
 # Catalog
 
-The checked detail behind the [README](README.md): how cards are admitted, what form each takes, and what each card's own `EVIDENCE.md` says. `scripts/test_readme_admission_lead.py` checks the card evidence table against the cards and that the card map names its three forms, and `scripts/validate_scoreboard.py` checks the controlled results and any tally against the records. Both fail on any disagreement. The maintainer runs them before each merge. No hosted workflow runs them.
+The checked detail behind the [README](README.md): how cards are admitted, what form each takes, and what each card's own `EVIDENCE.md` says. `scripts/test_readme_admission_lead.py` checks the card evidence table against the cards, and `scripts/validate_scoreboard.py` checks the controlled results and any tally against the records. Both fail on any disagreement. The maintainer runs them before each merge. No hosted workflow runs them.
 
 ## About the collection
 
