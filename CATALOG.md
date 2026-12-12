@@ -1,6 +1,6 @@
 # Catalog
 
-The checked detail behind the [README](README.md): how cards are admitted, what form each takes, and what each card's own `EVIDENCE.md` says. `scripts/test_readme_admission_lead.py` checks the card map and card evidence tables against the cards, and `scripts/validate_scoreboard.py` checks the controlled results and any tally against the records. Both fail on any disagreement. The maintainer runs them before each merge. No hosted workflow runs them.
+The checked detail behind the [README](README.md): how cards are admitted, what form each takes, and what each card's own `EVIDENCE.md` says. `scripts/test_readme_admission_lead.py` checks the card evidence table against the cards and that the card map names its three forms, and `scripts/validate_scoreboard.py` checks the controlled results and any tally against the records. Both fail on any disagreement. The maintainer runs them before each merge. No hosted workflow runs them.
 
 ## About the collection
 
@@ -210,7 +210,8 @@ apply to a card with no receipt:
 
 Each card's Screen result row names the registry fact behind its choice.
 `scripts/validate_conformance.py` refuses a bare `UNMEASURED` and any sub-reason outside the
-harness vocabulary. Its test suite checks that vocabulary against the pinned harness commit.
+harness vocabulary. Its test suite checks that vocabulary against a `skill-harness` checkout when
+`SKILL_HARNESS_ROOT` names one, and says it skipped the check when it does not.
 
 Each card states its own state in its own record, and that record is the only place the state is
 asserted. This page states no tally of the card set, deliberately: a number written here would
