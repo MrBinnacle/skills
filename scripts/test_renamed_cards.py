@@ -27,7 +27,8 @@ import validate_scoreboard as scoreboard  # noqa: E402
 ROOT = SCRIPT_DIR.parent
 CHANGELOG = ROOT / "CHANGELOG.md"
 RETIRED = ROOT / "RETIRED.md"
-AGENTS = ROOT / "AGENTS.md"
+# The 2026-12-01 rewrite of AGENTS.md moved the release procedure from AGENTS.md to AGENTS-REFERENCE.md.
+AGENTS = ROOT / "AGENTS-REFERENCE.md"
 
 RELEASE_HEADING = "v2.0.0"
 RENAME_PR = "286"
@@ -116,7 +117,7 @@ def case_every_rename_is_mapped(renames: dict[str, str], cards: set[str]) -> Non
 
 def case_release_step_names_the_listing() -> None:
     check(
-        "the AGENTS.md release procedure names the skills.sh listing",
+        "the AGENTS-REFERENCE.md release procedure names the skills.sh listing",
         LISTING_URL in AGENTS.read_text(encoding="utf-8"),
         f"{LISTING_URL} not found",
     )

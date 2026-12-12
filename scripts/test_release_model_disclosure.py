@@ -259,7 +259,8 @@ def case_count_scan_can_fail() -> None:
 # immutability constraint, the token prerequisite, and the maintainer as the actor.
 
 
-AGENTS = ROOT / "AGENTS.md"
+# The 2026-12-01 rewrite of AGENTS.md moved the release procedure from AGENTS.md to AGENTS-REFERENCE.md.
+AGENTS = ROOT / "AGENTS-REFERENCE.md"
 
 
 def release_procedure(text: str) -> str:
@@ -276,12 +277,12 @@ def case_agents_procedure_describes_delivery_event_not_tag_by_hand() -> None:
     body = release_procedure(AGENTS.read_text(encoding="utf-8"))
     collapsed = " ".join(body.split())
     check(
-        "AGENTS.md release procedure does not say 'tag by hand if wanted'",
+        "AGENTS-REFERENCE.md release procedure does not say 'tag by hand if wanted'",
         "tag by hand if wanted" not in collapsed,
         collapsed,
     )
     check(
-        "AGENTS.md release procedure states the merge is the delivery event",
+        "AGENTS-REFERENCE.md release procedure states the merge is the delivery event",
         "delivery event" in collapsed.lower() and "merge" in collapsed.lower(),
         collapsed,
     )
@@ -299,17 +300,17 @@ def case_agents_names_the_release_fitness_command() -> None:
     body = release_procedure(AGENTS.read_text(encoding="utf-8"))
     collapsed = " ".join(body.split())
     check(
-        "AGENTS.md names the release gate command",
+        "AGENTS-REFERENCE.md names the release gate command",
         "release_gate.py" in collapsed,
         collapsed,
     )
     check(
-        "AGENTS.md names --write so the post-bump gate can pass lockstep",
+        "AGENTS-REFERENCE.md names --write so the post-bump gate can pass lockstep",
         "--write" in collapsed,
         collapsed,
     )
     check(
-        "AGENTS.md states the gate reports all failures at once",
+        "AGENTS-REFERENCE.md states the gate reports all failures at once",
         "every stale surface" in collapsed.lower() and "one run" in collapsed.lower(),
         collapsed,
     )
@@ -321,12 +322,12 @@ def case_agents_states_release_immutability() -> None:
     body = release_procedure(AGENTS.read_text(encoding="utf-8"))
     collapsed = " ".join(body.split())
     check(
-        "AGENTS.md states release immutability is enabled",
+        "AGENTS-REFERENCE.md states release immutability is enabled",
         "release immutability" in collapsed.lower() and "enabled" in collapsed.lower(),
         collapsed,
     )
     check(
-        "AGENTS.md states a tag name cannot be reused once spent",
+        "AGENTS-REFERENCE.md states a tag name cannot be reused once spent",
         "tag name" in collapsed.lower() and "cannot be reused" in collapsed.lower(),
         collapsed,
     )
@@ -338,7 +339,7 @@ def case_agents_states_the_token_prerequisite() -> None:
     body = release_procedure(AGENTS.read_text(encoding="utf-8"))
     collapsed = " ".join(body.split())
     check(
-        "AGENTS.md states the GITHUB_TOKEN prerequisite",
+        "AGENTS-REFERENCE.md states the GITHUB_TOKEN prerequisite",
         "GITHUB_TOKEN" in collapsed,
         collapsed,
     )
@@ -351,7 +352,7 @@ def case_agents_names_who_performs_the_delivering_merge() -> None:
     body = release_procedure(AGENTS.read_text(encoding="utf-8"))
     collapsed = " ".join(body.split())
     check(
-        "AGENTS.md names the maintainer as who performs the delivering merge",
+        "AGENTS-REFERENCE.md names the maintainer as who performs the delivering merge",
         "maintainer" in collapsed.lower() and "merge" in collapsed.lower(),
         collapsed,
     )
@@ -367,17 +368,17 @@ def case_agents_procedure_follows_the_authoring_discipline() -> None:
     body = release_procedure(AGENTS.read_text(encoding="utf-8"))
     collapsed = " ".join(body.split()).lower()
     check(
-        "AGENTS.md procedure names the mechanism (the merge is the delivery event)",
+        "AGENTS-REFERENCE.md procedure names the mechanism (the merge is the delivery event)",
         "delivery event" in collapsed,
         collapsed,
     )
     check(
-        "AGENTS.md procedure states the consequence (the gate blocks before the merge)",
+        "AGENTS-REFERENCE.md procedure states the consequence (the gate blocks before the merge)",
         "block" in collapsed and "before" in collapsed,
         collapsed,
     )
     check(
-        "AGENTS.md procedure uses active voice (the maintainer merges)",
+        "AGENTS-REFERENCE.md procedure uses active voice (the maintainer merges)",
         "the maintainer merges" in collapsed,
         collapsed,
     )
