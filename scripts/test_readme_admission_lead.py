@@ -88,16 +88,43 @@ def occasions(rows: dict[str, str]) -> int:
     return int(counted.group(1)) if counted else -1
 
 
+ROW_RE = re.compile(
+    r"\| \[`([^`]+)`\]\(([^)\n]+)\) \| (measured|origin-trace|unmeasured) \| (\d+) \|"
+)
+
+
 def readme_table(body: str) -> dict[str, tuple[str, int]]:
+    """Card rows by name. A row it cannot read, a repeated card or a link to another card's record is an error."""
     result: dict[str, tuple[str, int]] = {}
-    for card, stated_posture, count in re.findall(
-        r"^\| \[`([^`]+)`\]\([^\n]+/EVIDENCE\.md\) \| "
-        r"(measured|origin-trace|unmeasured) \| (\d+) \|$",
-        body,
-        re.MULTILINE,
-    ):
+    for line in body.splitlines():
+        if not line.startswith("| [`"):
+            continue
+        row = ROW_RE.fullmatch(line)
+        if row is None:
+            raise ValueError(f"unreadable card row: {line}")
+        card, link, stated_posture, count = row.groups()
+        if not link.endswith(f"/{card}/EVIDENCE.md"):
+            raise ValueError(f"{card} row links {link}, not its own EVIDENCE.md")
+        if card in result:
+            raise ValueError(f"{card} has more than one row")
         result[card] = (stated_posture, int(count))
     return result
+
+
+def case_table_reader_refuses_bad_rows() -> None:
+    good = "| [`a`](skills/x/a/EVIDENCE.md) | measured | 3 |"
+    check("a well-formed row is read", readme_table(good) == {"a": ("measured", 3)})
+    for label, text in (
+        ("an unreadable row", good + "\n| [`b`](skills/x/b/EVIDENCE.md) | measured | many |"),
+        ("a repeated card", good + "\n" + good.replace("3", "9")),
+        ("a link to another card", "| [`a`](skills/x/b/EVIDENCE.md) | measured | 3 |"),
+    ):
+        try:
+            readme_table(text)
+            refused = False
+        except ValueError:
+            refused = True
+        check(f"the card table reader refuses {label}", refused)
 
 
 def case_admission_method_leads() -> None:
@@ -179,7 +206,11 @@ def case_card_map_names_four_types() -> None:
 
 
 def case_evidence_table_projects_the_card_rows() -> None:
-    table = readme_table(section(CATALOG.read_text(encoding="utf-8"), "Card evidence"))
+    try:
+        table = readme_table(section(CATALOG.read_text(encoding="utf-8"), "Card evidence"))
+    except ValueError as exc:
+        check("the card evidence table is readable row by row", False, str(exc))
+        return
     check(
         "the origin-trace posture is keyed to a tier the scoreboard recognises",
         ORIGIN_TRACE_TIER in scoreboard.ORIGIN_TIERS,
@@ -226,6 +257,7 @@ def main() -> None:
     case_admission_method_leads()
     case_three_instruments_are_referenced()
     case_card_map_names_four_types()
+    case_table_reader_refuses_bad_rows()
     case_evidence_table_projects_the_card_rows()
     case_disposition_is_linked()
     case_public_copy_avoids_banned_vocabulary()
