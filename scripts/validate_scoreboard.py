@@ -227,11 +227,13 @@ def check_controlled_section_restates_nothing(root: Path) -> None:
 
     Two rules, and the second is the one drift needs.
 
-    1. The published cards named in the section, as code spans such as
-       `pull-rebase`, are exactly the cards whose records carry a controlled
-       result. Naming a published card that is not measured, or omitting one
-       that is, is the count-drift this file already refuses, at card identity.
-       A name that is no published card is not read.
+    1. A published card counts as named when its name sits directly between two
+       backticks in the section's Markdown source, as in `pull-rebase`. The
+       match is on source bytes; the script does not render Markdown, so a
+       padded span, a span inside an HTML comment, or backticks GitHub renders
+       as plain text are judged by those bytes alone. The published cards named
+       this way must be exactly the cards whose records carry a controlled
+       result. A name that is no published card is not read.
 
     2. No measured verdict appears in the section at all. A verdict, a date or a
        receipt restated in prose is a SECOND COPY of a value the card's own

@@ -249,6 +249,21 @@ def case_names_are_code_spans() -> None:
         refused=True,
     )
     _section_edit(
+        "a card name without backticks is not counted",
+        lambda s: s.replace("[`pull-rebase`](skills/engineering/pull-rebase/EVIDENCE.md)", "pull-rebase"),
+        refused=True,
+    )
+    _section_edit(
+        "a code span that ends with a card's name is not counted",
+        lambda s: s.replace("[`pull-rebase`](skills/engineering/pull-rebase/", "[`x-pull-rebase`](skills/engineering/x-pull-rebase/"),
+        refused=True,
+    )
+    _section_edit(
+        "an unlinked code span still counts as naming the card",
+        lambda s: s.replace("[`pull-rebase`](skills/engineering/pull-rebase/EVIDENCE.md)", "`pull-rebase`"),
+        refused=False,
+    )
+    _section_edit(
         "a prose word that contains a card's name is not read as that card",
         lambda s: s + "\nA slim-down of the prose.\n",
         refused=False,
