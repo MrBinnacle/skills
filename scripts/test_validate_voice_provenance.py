@@ -31,6 +31,7 @@ Run directly:  python scripts/test_validate_voice_provenance.py
 """
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 import tempfile
@@ -616,6 +617,9 @@ def case_live_instruction_surfaces_name_glossary() -> None:
         ("PRODUCT.md", "GLOSSARY.md"),
     ):
         body = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        # Claude Code loads CLAUDE.md with its `@AGENTS.md` import expanded; read what it loads.
+        if rel == "CLAUDE.md" and re.search(r"(?m)^@AGENTS\.md\s*$", body):
+            body += "\n" + (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
         check(f"{rel} names GLOSSARY.md", needle in body)
         # Live surfaces must not still point at the old root filename as the
         # glossary. CHANGELOG/ADR/quarantine hits are out of scope for this check.

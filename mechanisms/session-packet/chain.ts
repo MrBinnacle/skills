@@ -8,7 +8,9 @@ import type { StoredPacket } from "./repo";
 
 async function manifestOf(packet: StoredPacket): Promise<Record<string, unknown> | undefined> {
   try {
-    return extract(await packet.read());
+    const text = await packet.read();
+    if (text.includes(SCAFFOLD_MARKER)) return undefined;
+    return extract(text);
   } catch {
     return undefined;
   }
@@ -20,14 +22,7 @@ async function manifestOf(packet: StoredPacket): Promise<Record<string, unknown>
  */
 export async function latestPacketId(packets: readonly StoredPacket[]): Promise<string | null> {
   for (const packet of packets) {
-    let id: unknown;
-    try {
-      const text = await packet.read();
-      if (text.includes(SCAFFOLD_MARKER)) continue;
-      id = extract(text).packet_id;
-    } catch {
-      continue;
-    }
+    const id = (await manifestOf(packet))?.packet_id;
     if (typeof id === "string" && id) return id;
   }
   return null;
