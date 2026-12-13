@@ -99,14 +99,20 @@ back positive:
 
 ```sh
 # A probe: does file ${1} carry $MARKER? grep exits 1 on no match, 2+ on an error.
-probe() { grep -q "$MARKER" "${1}"; case $? in 0) echo HIT;; 1) echo MISS;; *) echo ERROR;; esac; }
+probe() { if grep -q -- "$MARKER" "${1}"; then echo HIT; else case $? in 1) echo MISS;; *) echo ERROR;; esac; fi; }
 
 # WRONG — a mistyped $MARKER prints MISS for every readable path, the same line as a true negative
 for p in "$SUSPECT_1" "$SUSPECT_2"; do echo "$(probe "$p") $p"; done
 
-# RIGHT — the known-good control comes back HIT before any MISS is believed
+# RIGHT — the control must HIT, and an unreadable suspect fails the run
 [ "$(probe "$KNOWN_GOOD")" = HIT ] || { echo "HARNESS BROKEN, findings void"; exit 1; }
-for p in "$SUSPECT_1" "$SUSPECT_2"; do echo "$(probe "$p") $p"; done
+failed=0
+for p in "$SUSPECT_1" "$SUSPECT_2"; do
+  result=$(probe "$p")
+  printf '%s %s\n' "$result" "$p"
+  case "$result" in HIT|MISS) ;; *) failed=1 ;; esac
+done
+[ "$failed" -eq 0 ] || exit 2
 ```
 
 **A detector that scanned zero inputs and exits 0 is a vacuous check.** A
