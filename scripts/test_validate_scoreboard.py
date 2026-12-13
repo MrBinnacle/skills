@@ -225,6 +225,51 @@ def case_in_progress_card_is_not_counted() -> None:
         )
 
 
+def _section_edit(label: str, edit, refused: bool) -> None:
+    """Apply edit to the controlled section and check the verdict the script gives."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = _tree(Path(tmp))
+        readme = _readme(root)
+        text = readme.read_text(encoding="utf-8")
+        section = _controlled_section(text)
+        poisoned = text.replace(section, edit(section), 1)
+        assert poisoned != text, "poisoning did not change the README"
+        readme.write_text(poisoned, encoding="utf-8", newline="\n")
+        result = _run(root)
+        out = result.stdout + result.stderr
+        ok = (result.returncode != 0 and "disagree about which cards" in out) if refused else result.returncode == 0
+        check(label, ok, f"exit {result.returncode}: {out.strip()}")
+
+
+def case_names_are_code_spans() -> None:
+    """A card counts as named only as a code span, never as a substring of other text."""
+    _section_edit(
+        "a longer name that contains a measured card's name is refused",
+        lambda s: s.replace("[`pull-rebase`](skills/engineering/pull-rebase/", "[`pull-rebase-v2`](skills/engineering/pull-rebase-v2/"),
+        refused=True,
+    )
+    _section_edit(
+        "a card name without backticks is not counted",
+        lambda s: s.replace("[`pull-rebase`](skills/engineering/pull-rebase/EVIDENCE.md)", "pull-rebase"),
+        refused=True,
+    )
+    _section_edit(
+        "a code span that ends with a card's name is not counted",
+        lambda s: s.replace("[`pull-rebase`](skills/engineering/pull-rebase/", "[`x-pull-rebase`](skills/engineering/x-pull-rebase/"),
+        refused=True,
+    )
+    _section_edit(
+        "an unlinked code span still counts as naming the card",
+        lambda s: s.replace("[`pull-rebase`](skills/engineering/pull-rebase/EVIDENCE.md)", "`pull-rebase`"),
+        refused=False,
+    )
+    _section_edit(
+        "a prose word that contains a card's name is not read as that card",
+        lambda s: s + "\nA slim-down of the prose.\n",
+        refused=False,
+    )
+
+
 def main() -> int:
     print("validate_scoreboard: controlled-section restatement controls")
     case_live_tree_passes()
@@ -234,6 +279,7 @@ def main() -> int:
     case_dropping_a_measured_card_is_refused()
     case_missing_section_is_refused()
     case_in_progress_card_is_not_counted()
+    case_names_are_code_spans()
     if _FAILURES:
         print(f"\nFAILED: {len(_FAILURES)} control(s): {', '.join(_FAILURES)}")
         return 1

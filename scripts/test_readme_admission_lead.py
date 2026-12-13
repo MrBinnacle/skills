@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -88,16 +89,72 @@ def occasions(rows: dict[str, str]) -> int:
     return int(counted.group(1)) if counted else -1
 
 
-def readme_table(body: str) -> dict[str, tuple[str, int]]:
+ROW_RE = re.compile(
+    r"\| \[`([^`]+)`\]\(([^)\n]+)\) \| (measured|origin-trace|unmeasured) \| (\d+) \|"
+)
+
+
+def readme_table(body: str, root: Path) -> dict[str, tuple[str, int]]:
+    """Card rows by name. Every line from the separator to the next blank line must be a card row; a row
+    it cannot read, a repeated card, a link to another card's record, or a link that is not, byte for byte,
+    the record path of a published card under root is an error."""
+    # A string match, not is_file(): NTFS ignores case, so skills/Engineering/... is a file on
+    # Windows and a dead link on GitHub.
+    records = {(card / "EVIDENCE.md").relative_to(root).as_posix() for card in scoreboard.iter_skill_dirs(root)}
     result: dict[str, tuple[str, int]] = {}
-    for card, stated_posture, count in re.findall(
-        r"^\| \[`([^`]+)`\]\([^\n]+/EVIDENCE\.md\) \| "
-        r"(measured|origin-trace|unmeasured) \| (\d+) \|$",
-        body,
-        re.MULTILINE,
-    ):
+    lines = body.splitlines()
+    start = next((i for i, ln in enumerate(lines) if re.fullmatch(r"\|?[\s:|-]*-[\s:|-]*", ln)), None)
+    if start is None:
+        raise ValueError("no table separator line")
+    for line in lines[start + 1 :]:
+        if not line.strip():
+            break
+        row = ROW_RE.fullmatch(line)
+        if row is None:
+            raise ValueError(f"unreadable card row: {line}")
+        card, link, stated_posture, count = row.groups()
+        if not link.endswith(f"/{card}/EVIDENCE.md"):
+            raise ValueError(f"{card} row links {link}, not its own EVIDENCE.md")
+        if link not in records or not (root / link).is_file():
+            raise ValueError(f"{card} row links {link}, which is not a published card's record")
+        if card in result:
+            raise ValueError(f"{card} has more than one row")
         result[card] = (stated_posture, int(count))
     return result
+
+
+def case_table_reader_refuses_bad_rows() -> None:
+    head = "| Card | Evidence posture | Occasions counted |\n|---|---|---:|\n"
+    good = "| [`a`](skills/x/a/EVIDENCE.md) | measured | 3 |"
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        for card, files in (("a", ("SKILL.md", "EVIDENCE.md")), ("b", ("SKILL.md", "EVIDENCE.md")),
+                            ("c", ("EVIDENCE.md",)), ("d", ("SKILL.md",))):
+            (root / "skills/x" / card).mkdir(parents=True)
+            for name in files:
+                (root / "skills/x" / card / name).write_text("x", encoding="utf-8")
+        check("a well-formed row is read", readme_table(head + good, root) == {"a": ("measured", 3)})
+        bad_link = "not a published card's record"
+        for label, text, reason in (
+            ("a link to no file", good.replace("skills/x/", "skills/y/"), bad_link),
+            ("a case-changed bucket", good.replace("skills/x/", "skills/X/"), bad_link),
+            ("a record with no card", good.replace("`a`", "`c`").replace("x/a/", "x/c/"), bad_link),
+            ("a card with no record", good.replace("`a`", "`d`").replace("x/a/", "x/d/"), bad_link),
+            ("an unreadable row", good + "\n| [`b`](skills/x/b/EVIDENCE.md) | measured | many |", "unreadable card row"),
+            ("a repeated card", good + "\n" + good.replace("3", "9"), "more than one row"),
+            ("a link to another card", "| [`a`](skills/x/b/EVIDENCE.md) | measured | 3 |", "not its own EVIDENCE.md"),
+            ("an unlinked row", good + "\n| `a` | measured | 9 |", "unreadable card row"),
+            ("a bold row", good + "\n| **[`b`](skills/x/b/EVIDENCE.md)** | measured | 9 |", "unreadable card row"),
+            ("an indented row", good + "\n | [`b`](skills/x/b/EVIDENCE.md) | measured | 9 |", "unreadable card row"),
+            ("a row without a leading pipe", good + "\n[`b`](skills/x/b/EVIDENCE.md) | measured | 9 |", "unreadable card row"),
+            ("a table with no separator line", head.splitlines()[0] + "\n" + good, "no table separator line"),
+        ):
+            try:
+                readme_table(text if label == "a table with no separator line" else head + text, root)
+                why = "read without error"
+            except ValueError as error:
+                why = str(error)
+            check(f"the card table reader refuses {label}", reason in why, why)
 
 
 def case_admission_method_leads() -> None:
@@ -179,7 +236,8 @@ def case_card_map_names_four_types() -> None:
 
 
 def case_evidence_table_projects_the_card_rows() -> None:
-    table = readme_table(section(CATALOG.read_text(encoding="utf-8"), "Card evidence"))
+    # A row the reader refuses raises ValueError, whose message names the row.
+    table = readme_table(section(CATALOG.read_text(encoding="utf-8"), "Card evidence"), ROOT)
     check(
         "the origin-trace posture is keyed to a tier the scoreboard recognises",
         ORIGIN_TRACE_TIER in scoreboard.ORIGIN_TIERS,
@@ -207,7 +265,7 @@ def case_evidence_table_projects_the_card_rows() -> None:
 def case_disposition_is_linked() -> None:
     body = CATALOG.read_text(encoding="utf-8")
     target = "dispositions/2026-08-15-S295-admission-triage.md"
-    check("CATALOG links the S295 disposition record", f"]({target})" in body)
+    check("CATALOG names the S295 disposition record", f"]({target})" in body or f"`{target}`" in body)
     check("the linked disposition record exists", DISPOSITION.is_file())
 
 
@@ -226,6 +284,7 @@ def main() -> None:
     case_admission_method_leads()
     case_three_instruments_are_referenced()
     case_card_map_names_four_types()
+    case_table_reader_refuses_bad_rows()
     case_evidence_table_projects_the_card_rows()
     case_disposition_is_linked()
     case_public_copy_avoids_banned_vocabulary()

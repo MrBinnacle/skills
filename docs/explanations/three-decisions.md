@@ -15,7 +15,7 @@ thing that repaired one.
 ## A mechanism chosen before the requirement was clear
 
 On Windows, a text-mode write turns a whole LF file into CRLF and still reports success. The
-[`uniform-eol` admission record](../../dispositions/2026-09-08-S432-uniform-eol-admission-retest.md)
+`uniform-eol` admission record (not published)
 counted four such conversions across three repositories. Its first draft argued for a hook. It
 cited "retrieval measured 0 of 4" and read a rubric rule as though it were a measurement.
 
@@ -38,7 +38,7 @@ undecided.
 ## A brief that set the reviewer's limits
 
 Pull request #245, merged on 2026-09-06, records the
-[case](../../_quarantine/reviewer-horizon/worked-case.md). A reviewer was asked how to migrate
+case (not published). A reviewer was asked how to migrate
 14 cards to two new authoring rules. It was sent those two rules and one size rule, not the
 section they came from. Its answer conflicted with a rule it had never been sent, and the first
 write-up blamed the reviewer.
@@ -59,7 +59,7 @@ default.
 
 Until 2026-09-15, maintainers installed the published cards as links back into a clone of this
 repository. The intent was that a `git pull` would update every installed copy, so drift between
-the two would be impossible. [`AGENTS.md`](../../AGENTS.md), under "Source of truth & maintainer
+the two would be impossible. `AGENTS.md` (not published), under "Source of truth & maintainer
 workflow", records what happened in that Windows linked-directory arrangement. Git recorded the
 linked files as ordinary tracked files, so a second repository tracked this repository's bytes
 in its own index, and neither index knew of the other. A routine checkout there removed one
