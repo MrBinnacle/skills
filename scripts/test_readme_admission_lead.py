@@ -95,10 +95,16 @@ ROW_RE = re.compile(
 
 
 def readme_table(body: str, root: Path | None = None) -> dict[str, tuple[str, int]]:
-    """Card rows by name. Every table row below the header must be a card row; a row it cannot read,
-    a repeated card, or a link to another card's record (or, given root, to no file) is an error."""
+    """Card rows by name. Every line from the separator to the next blank line must be a card row; a row
+    it cannot read, a repeated card, or a link to another card's record (or, given root, to no file) is an error."""
     result: dict[str, tuple[str, int]] = {}
-    for line in [ln for ln in body.splitlines() if ln.startswith("|")][2:]:
+    lines = body.splitlines()
+    start = next((i for i, ln in enumerate(lines) if re.fullmatch(r"\|?[\s:|-]*-[\s:|-]*", ln)), None)
+    if start is None:
+        raise ValueError("no table separator line")
+    for line in lines[start + 1 :]:
+        if not line.strip():
+            break
         row = ROW_RE.fullmatch(line)
         if row is None:
             raise ValueError(f"unreadable card row: {line}")
@@ -133,6 +139,8 @@ def case_table_reader_refuses_bad_rows() -> None:
         ("a link to another card", "| [`a`](skills/x/b/EVIDENCE.md) | measured | 3 |"),
         ("an unlinked row", good + "\n| `a` | measured | 9 |"),
         ("a bold row", good + "\n| **[`b`](skills/x/b/EVIDENCE.md)** | measured | 9 |"),
+        ("an indented row", good + "\n | [`b`](skills/x/b/EVIDENCE.md) | measured | 9 |"),
+        ("a row without a leading pipe", good + "\n[`b`](skills/x/b/EVIDENCE.md) | measured | 9 |"),
     ):
         try:
             readme_table(head + text)
@@ -221,11 +229,8 @@ def case_card_map_names_four_types() -> None:
 
 
 def case_evidence_table_projects_the_card_rows() -> None:
-    try:
-        table = readme_table(section(CATALOG.read_text(encoding="utf-8"), "Card evidence"), ROOT)
-    except ValueError as exc:
-        check("the card evidence table is readable row by row", False, str(exc))
-        return
+    # A row the reader refuses raises ValueError, whose message names the row.
+    table = readme_table(section(CATALOG.read_text(encoding="utf-8"), "Card evidence"), ROOT)
     check(
         "the origin-trace posture is keyed to a tier the scoreboard recognises",
         ORIGIN_TRACE_TIER in scoreboard.ORIGIN_TIERS,

@@ -1,6 +1,6 @@
 # Catalog
 
-The checked detail behind the [README](README.md): how cards are admitted, what form each takes, and what each card's own `EVIDENCE.md` says. `scripts/test_readme_admission_lead.py` checks each row of the card evidence table against that card's own `EVIDENCE.md`. `scripts/validate_scoreboard.py` checks the controlled results list, and an origin tally written on one line, against the records. Each check reads only the forms this page uses. The maintainer runs them before each merge. No hosted workflow runs them.
+The checked detail behind the [README](README.md): how cards are admitted, what form each takes, and what each card's own `EVIDENCE.md` says. `scripts/test_readme_admission_lead.py` checks each row of the card evidence table against that card's own `EVIDENCE.md`. `scripts/validate_scoreboard.py` checks that the controlled results list names exactly the cards whose records carry a controlled result. The maintainer runs them before each merge. No hosted workflow runs them.
 
 ## About the collection
 
@@ -218,8 +218,8 @@ asserted. This page states no tally of the card set, deliberately: a number writ
 need re-checking every time a card enters or leaves, and a reader who caught one stale number
 would be right to distrust every other claim on the page. Numbers belong in the
 [card evidence](#card-evidence) table, which `scripts/test_readme_admission_lead.py` compares row by row with the records before each merge.
-`scripts/validate_scoreboard.py` derives the states from the records and checks the controlled
-results list, and an origin tally written on one line as `<n> OBSERVED`, `<n> DESIGNED` and `<n> DISTILLED`.
+`scripts/validate_scoreboard.py` derives the states from the records and checks that the
+controlled results list names exactly the cards whose records carry a controlled result.
 
 ### Controlled results
 
