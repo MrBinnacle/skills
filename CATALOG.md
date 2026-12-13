@@ -1,13 +1,13 @@
 # Catalog
 
-The checked detail behind the [README](README.md): how cards are admitted, what form each takes, and what each card's own `EVIDENCE.md` says. `scripts/test_readme_admission_lead.py` checks the card evidence table against the cards, and `scripts/validate_scoreboard.py` checks the controlled results list and the three-tier origin tally against the records. Both fail on any disagreement. The maintainer runs them before each merge. No hosted workflow runs them.
+The checked detail behind the [README](README.md): how cards are admitted, what form each takes, and what each card's own `EVIDENCE.md` says. `scripts/test_readme_admission_lead.py` checks each row of the card evidence table against that card's own `EVIDENCE.md`. `scripts/validate_scoreboard.py` checks the controlled results list, and an origin tally written on one line, against the records. Each check reads only the forms this page uses. The maintainer runs them before each merge. No hosted workflow runs them.
 
 ## About the collection
 
 A skill card is a Markdown file that Claude Code loads as instructions. This repository publishes
 cards in three groups: `engineering`, `orchestration`, and `meta`. The
-[card evidence](#card-evidence) table below names every published card, and `scripts/test_readme_admission_lead.py` compares that
-table with the cards themselves and fails on any disagreement, so it is where to read what ships today.
+[card evidence](#card-evidence) table below names every published card, and `scripts/test_readme_admission_lead.py` compares each
+row of that table with the card's own record, so it is where to read what ships today.
 
 An installed always-on card's `description` is read at startup whether or not the card ever
 fires, so breadth you never use is still paid for on every turn. A card run by hand costs nothing
@@ -116,8 +116,8 @@ integer that opens the card's `Occasions counted` row.
 | [`subagent-handback`](skills/orchestration/subagent-handback/EVIDENCE.md) | origin-trace | 7 |
 | [`dead-predicate`](skills/meta/dead-predicate/EVIDENCE.md) | origin-trace | 5 |
 
-`scripts/test_readme_admission_lead.py` compares this table with the records and fails on any
-disagreement, so the records are the place to change a row. Nothing generates it.
+`scripts/test_readme_admission_lead.py` compares each row of this table with the card's record,
+so the records are the place to change a row. Nothing generates it.
 
 Standing-cost figures come from the pinned `skill-harness` audit. After changing a card's
 frontmatter, run `python scripts/refresh_standing_costs.py` and commit the refreshed snapshot.
@@ -217,9 +217,9 @@ Each card states its own state in its own record, and that record is the only pl
 asserted. This page states no tally of the card set, deliberately: a number written here would
 need re-checking every time a card enters or leaves, and a reader who caught one stale number
 would be right to distrust every other claim on the page. Numbers belong in the
-[card evidence](#card-evidence) table, which `scripts/test_readme_admission_lead.py` compares with the records before each merge.
+[card evidence](#card-evidence) table, which `scripts/test_readme_admission_lead.py` compares row by row with the records before each merge.
 `scripts/validate_scoreboard.py` derives the states from the records and checks the controlled
-results list and the three-tier origin tally.
+results list, and an origin tally written on one line as `<n> OBSERVED`, `<n> DESIGNED` and `<n> DISTILLED`.
 
 ### Controlled results
 

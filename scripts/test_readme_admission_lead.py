@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -93,18 +94,19 @@ ROW_RE = re.compile(
 )
 
 
-def readme_table(body: str) -> dict[str, tuple[str, int]]:
-    """Card rows by name. A row it cannot read, a repeated card or a link to another card's record is an error."""
+def readme_table(body: str, root: Path | None = None) -> dict[str, tuple[str, int]]:
+    """Card rows by name. Every table row below the header must be a card row; a row it cannot read,
+    a repeated card, or a link to another card's record (or, given root, to no file) is an error."""
     result: dict[str, tuple[str, int]] = {}
-    for line in body.splitlines():
-        if not line.startswith("| [`"):
-            continue
+    for line in [ln for ln in body.splitlines() if ln.startswith("|")][2:]:
         row = ROW_RE.fullmatch(line)
         if row is None:
             raise ValueError(f"unreadable card row: {line}")
         card, link, stated_posture, count = row.groups()
         if not link.endswith(f"/{card}/EVIDENCE.md"):
             raise ValueError(f"{card} row links {link}, not its own EVIDENCE.md")
+        if root is not None and not (root / link).is_file():
+            raise ValueError(f"{card} row links {link}, which is not a file")
         if card in result:
             raise ValueError(f"{card} has more than one row")
         result[card] = (stated_posture, int(count))
@@ -112,15 +114,28 @@ def readme_table(body: str) -> dict[str, tuple[str, int]]:
 
 
 def case_table_reader_refuses_bad_rows() -> None:
+    head = "| Card | Evidence posture | Occasions counted |\n|---|---|---:|\n"
     good = "| [`a`](skills/x/a/EVIDENCE.md) | measured | 3 |"
-    check("a well-formed row is read", readme_table(good) == {"a": ("measured", 3)})
+    check("a well-formed row is read", readme_table(head + good) == {"a": ("measured", 3)})
+    with tempfile.TemporaryDirectory() as td:
+        (Path(td) / "skills/x/a").mkdir(parents=True)
+        (Path(td) / "skills/x/a/EVIDENCE.md").write_text("x", encoding="utf-8")
+        check("a row linking an existing record is read", readme_table(head + good, Path(td)) == {"a": ("measured", 3)})
+        try:
+            readme_table(head + good.replace("skills/x/", "skills/y/"), Path(td))
+            refused = False
+        except ValueError:
+            refused = True
+        check("the card table reader refuses a link to no file", refused)
     for label, text in (
         ("an unreadable row", good + "\n| [`b`](skills/x/b/EVIDENCE.md) | measured | many |"),
         ("a repeated card", good + "\n" + good.replace("3", "9")),
         ("a link to another card", "| [`a`](skills/x/b/EVIDENCE.md) | measured | 3 |"),
+        ("an unlinked row", good + "\n| `a` | measured | 9 |"),
+        ("a bold row", good + "\n| **[`b`](skills/x/b/EVIDENCE.md)** | measured | 9 |"),
     ):
         try:
-            readme_table(text)
+            readme_table(head + text)
             refused = False
         except ValueError:
             refused = True
@@ -207,7 +222,7 @@ def case_card_map_names_four_types() -> None:
 
 def case_evidence_table_projects_the_card_rows() -> None:
     try:
-        table = readme_table(section(CATALOG.read_text(encoding="utf-8"), "Card evidence"))
+        table = readme_table(section(CATALOG.read_text(encoding="utf-8"), "Card evidence"), ROOT)
     except ValueError as exc:
         check("the card evidence table is readable row by row", False, str(exc))
         return
