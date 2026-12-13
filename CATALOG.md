@@ -1,6 +1,6 @@
 # Catalog
 
-The checked detail behind the [README](README.md): how cards are admitted, what form each takes, and what each card's own `EVIDENCE.md` says. `scripts/test_readme_admission_lead.py` checks each row of the card evidence table against that card's own `EVIDENCE.md`. `scripts/validate_scoreboard.py` compares the published cards that the controlled results list names with the cards whose records carry a controlled result. It does not read a name that is no published card. The maintainer runs them before each merge. No hosted workflow runs them.
+The checked detail behind the [README](README.md): how cards are admitted, what form each takes, and what each card's own `EVIDENCE.md` says. `scripts/test_readme_admission_lead.py` checks each row of the card evidence table against that card's own `EVIDENCE.md`. `scripts/validate_scoreboard.py` compares the published cards that the controlled results list names as code spans with the cards whose records carry a controlled result. It does not read a name that is no published card. The maintainer runs them before each merge. No hosted workflow runs them.
 
 ## About the collection
 
@@ -219,8 +219,8 @@ need re-checking every time a card enters or leaves, and a reader who caught one
 would be right to distrust every other claim on the page. Numbers belong in the
 [card evidence](#card-evidence) table, which `scripts/test_readme_admission_lead.py` compares row by row with the records before each merge.
 `scripts/validate_scoreboard.py` derives the states from the records and compares the published
-cards that the controlled results list names with the cards whose records carry a controlled
-result. It does not read a name that is no published card.
+cards that the controlled results list names as code spans with the cards whose records carry a
+controlled result. It does not read a name that is no published card.
 
 ### Controlled results
 
