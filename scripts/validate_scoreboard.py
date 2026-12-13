@@ -227,9 +227,10 @@ def check_controlled_section_restates_nothing(root: Path) -> None:
 
     Two rules, and the second is the one drift needs.
 
-    1. The cards named in the section are exactly the cards whose records carry
-       a controlled result. Naming a card that is not measured, or omitting one
-       that is, is the count-drift this file already refuses, at card identity.
+    1. The published cards named in the section are exactly the cards whose
+       records carry a controlled result. Naming a published card that is not
+       measured, or omitting one that is, is the count-drift this file already
+       refuses, at card identity. A name that is no published card is not read.
 
     2. No measured verdict appears in the section at all. A verdict, a date or a
        receipt restated in prose is a SECOND COPY of a value the card's own
