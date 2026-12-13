@@ -1,6 +1,6 @@
 # Catalog
 
-The checked detail behind the [README](README.md): how cards are admitted, what form each takes, and what each card's own `EVIDENCE.md` says. `scripts/test_readme_admission_lead.py` checks each row of the card evidence table against that card's own `EVIDENCE.md`. `scripts/validate_scoreboard.py` checks the controlled results list against the records; the docstring of its `check_controlled_section_restates_nothing` states the exact rule. The maintainer runs them before each merge. No hosted workflow runs them.
+The checked detail behind the [README](README.md): how cards are admitted, what form each takes, and what each card's own `EVIDENCE.md` says. `scripts/test_readme_admission_lead.py` checks each row of the card evidence table against that card's own `EVIDENCE.md`. `scripts/validate_scoreboard.py` checks the controlled results list against the records; rule 1 in the docstring of its `check_controlled_section_restates_nothing` states which cards the list counts as named. The maintainer runs them before each merge. No hosted workflow runs them.
 
 ## About the collection
 
@@ -219,8 +219,8 @@ need re-checking every time a card enters or leaves, and a reader who caught one
 would be right to distrust every other claim on the page. Numbers belong in the
 [card evidence](#card-evidence) table, which `scripts/test_readme_admission_lead.py` compares row by row with the records before each merge.
 `scripts/validate_scoreboard.py` derives the states from the records and checks the controlled
-results list against them. The docstring of its `check_controlled_section_restates_nothing`
-states the exact rule.
+results list against them. Rule 1 in the docstring of its `check_controlled_section_restates_nothing`
+states which cards the list counts as named.
 
 ### Controlled results
 
