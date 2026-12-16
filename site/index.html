@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>MRBINNACLE / skills</title>
-  <meta name="description" content="When your coding agent repeats a mistake: guards that fire on its actions in Pi, skill cards for Claude Code and Pi, and Claude Code mods.">
-  <meta property="og:description" content="When your coding agent repeats a mistake: guards that fire on its actions in Pi, skill cards for Claude Code and Pi, and Claude Code mods.">
-  <meta name="twitter:description" content="When your coding agent repeats a mistake: guards that fire on its actions in Pi, skill cards for Claude Code and Pi, and Claude Code mods.">
-  <meta property="og:title" content="MRBINNACLE / skills">
-  <meta name="twitter:title" content="MRBINNACLE / skills">
+  <title>Coding agent skills and guards for Claude Code and Pi | MrBinnacle</title>
+  <meta name="description" content="Skills for false success checks, deployment verification, subagent research and session handoffs. Pi guards and Binnacle HUD for Claude Code and Pi.">
+  <meta property="og:description" content="Skills for false success checks, deployment verification, subagent research and session handoffs. Pi guards and Binnacle HUD for Claude Code and Pi.">
+  <meta name="twitter:description" content="Skills for false success checks, deployment verification, subagent research and session handoffs. Pi guards and Binnacle HUD for Claude Code and Pi.">
+  <meta property="og:title" content="Coding agent skills and guards for Claude Code and Pi | MrBinnacle">
+  <meta name="twitter:title" content="Coding agent skills and guards for Claude Code and Pi | MrBinnacle">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://mrbinnacle.github.io/skills/">
   <link rel="canonical" href="https://mrbinnacle.github.io/skills/">
@@ -122,9 +122,14 @@
         <span>The deploy went out. The page still serves the old build.</span>
       </p>
       <p>Each of these happened in real work with a coding agent. This repository is what got built in response.</p>
-      <p class="actions"><a href="hud.html">Binnacle HUD</a> <a href="#verify-gate">See a guard fire in Pi</a> <a href="#packages">Explore cards</a> <a href="#install">Before you install Binnacle HUD</a></p>
+      <p>Choose the problem you want to solve:</p>
       <ul class="parts">
-        <li><strong>Guards</strong> are code that runs on the agent’s action, so nothing depends on the agent remembering an instruction. <span class="runs">Runs in <a href="https://pi.dev">Pi</a>.</span></li>
+        <li><a href="hud.html">Keep a thought while your agent works</a>. Binnacle HUD for Claude Code and Pi.</li>
+        <li><a href="#verify-gate">See a check-before-done guard in action</a>. Run the scripted Pi demo without an API key.</li>
+        <li><a href="#packages">Find a skill for a specific failure</a>. Read a card before installing it.</li>
+      </ul>
+      <ul class="parts">
+        <li><strong>Guards</strong> run on agent events. They do not depend on the agent remembering an instruction. <span class="runs">Runs in <a href="https://pi.dev">Pi</a>.</span></li>
         <li><strong>Cards</strong> are instructions an agent loads for one specific mistake. <span class="runs">Runs in Claude Code and Pi.</span></li>
         <li><strong>Mods</strong> add to Claude Code’s own interface. <span class="runs">Runs in Claude Code.</span></li>
       </ul>
@@ -170,12 +175,17 @@
     </section>
 
     <section class="install" id="packages">
-      <h2>What you can use</h2>
-      <p>Examples of the instruction cards for both Claude Code and Pi. These are failures they address. The <a href="https://github.com/MrBinnacle/skills/blob/main/CATALOG.md">catalog</a> records evidence and when the cards load.</p>
+      <h2>Find a skill by task</h2>
+      <p>Choose a task below. Each link opens the card or its setup instructions. The <a href="https://github.com/MrBinnacle/skills/blob/main/CATALOG.md">catalog</a> records the installed names, evidence and when the cards load.</p>
+      <p>To start without installing the collection, <a href="https://github.com/MrBinnacle/skills#try-one-skill-before-installing-the-collection">try one card on a real check in your own project</a>. Read the instructions before giving them to your agent.</p>
       <ul class="parts">
-        <li><strong>Engineering</strong> — <a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/vacuous-check/SKILL.md">vacuous-check</a>: a check passes on the wrong evidence. <a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/stale-deploy/SKILL.md">stale-deploy</a> (by hand): a deployment check matches the old build.</li>
-        <li><strong>Orchestration</strong> — <a href="https://github.com/MrBinnacle/skills/blob/main/skills/orchestration/decision-rights/SKILL.md">decision-rights</a> (by hand): a handoff confuses settled constraints with revisable proposals. <a href="https://github.com/MrBinnacle/skills/blob/main/skills/orchestration/subagent-handback/SKILL.md">subagent-handback</a>: an agent returns claims nobody checked.</li>
-        <li><strong>Meta</strong> — <a href="https://github.com/MrBinnacle/skills/blob/main/skills/meta/dead-predicate/SKILL.md">dead-predicate</a>: a router rule cannot match but appears to work.</li>
+        <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/vacuous-check/SKILL.md">Detect false success checks</a> — a check accepts failure output.</li>
+        <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/stale-deploy/SKILL.md">Verify deployment freshness</a> — check that the new build is live (by hand).</li>
+        <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/orchestration/subagent-handback/SKILL.md">Verify subagent research</a> — check tool access, return channels and claims.</li>
+        <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/im-down/SKILL.md">Save a session handoff</a> and <a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/im-up/SKILL.md">resume from it</a> in Claude Code (by hand; project configuration required; close can commit state). For Pi, see <a href="https://github.com/MrBinnacle/skills/blob/main/mechanisms/session-packet/README.md">session-packet</a>.</li>
+        <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/pretooluse-prose/SKILL.md">Debug Claude Code PreToolUse Bash guards</a> — when a guard blocks prose that mentions a command.</li>
+        <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/pull-rebase/SKILL.md">Git pull and rebase safety</a> — check the configured pull strategy before rewriting local commits.</li>
+        <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/orchestration/decision-rights/SKILL.md">Set decision rights for agent handoffs</a> (by hand) and <a href="https://github.com/MrBinnacle/skills/blob/main/skills/meta/dead-predicate/SKILL.md">debug skill routing triggers</a>.</li>
       </ul>
       <p>Pi also loads the verify-gate, eol-guard, reviewer and session-packet extensions and Binnacle HUD. Claude Code offers the card bundles, Binnacle HUD and <a href="https://github.com/MrBinnacle/skills/blob/main/mods/tips-anywhere/README.md">tips-anywhere</a>, which brings Claude Code’s notes to the phone app.</p>
     </section>
@@ -185,7 +195,7 @@
       <p><strong>HUD is not a confidentiality boundary.</strong> Claude Code forwards heads-ups automatically with no opt-out. Pi’s observer makes additional model calls by default, and saved session text can reach a model.</p>
       <p>In Claude Code, the mod gives heads-ups to Claude automatically and has no setting to stop that. If you would rather read each note before Claude does, do not install this version. In Pi, the HUD does not automatically forward notes in its default <code>panel</code> mode. The HUD omits saved note headlines from observer input and still checks exact repeats locally. A reworded repeat can still be raised, including in <code>forward</code> mode after the first note was dismissed. Unless you turn it off, Pi’s observer makes extra calls to your session’s model, which can use your provider’s quota or credit. <code>/hud observer off</code> stops new reviews.</p>
       <p>The Log and the Memory draft belong to one session, and a copy of a Pi session can keep both. In Pi, a Send lasts for one window, until its session starts again, and each window needs its own Send. While the v4.4.0 HUD is loaded, it asks Pi to stop automatic cache refreshes. This does not change ordinary request caching or global settings. Another extension can override the decision, and a refresh already in flight cannot be recalled. This can increase the cost or latency of a later request. Pi saves the Log, Memory draft and notes in its session file. By default the agent’s shell tool has the path to that file. The agent can read saved text into its requests; the observer can then read the resulting tool output. Forget does not erase earlier records. If you used v4.3.5 or earlier, Pi can send old Memory lines again when the HUD is removed or downgraded, so start a new session first. In Claude Code, a resumed session can keep sending Memory you approved earlier, and the HUD cannot list or withdraw it. To stop using it, start a new session or run <code>/clear</code>.</p>
-      <p>In Claude Code, whether a Log thought stays out of every later model request has not been verified. Memory’s Send question shows your draft lines. In a few local runs on Claude Code 2.1.332, the question’s text was in no recorded request, and neither were the lines unless Send was chosen. That is not a privacy guarantee.</p>
+      <p>In released v4.4.0 on Claude Code 2.1.346 (Windows, scripted local gateway), kept Log thoughts were absent from inspected requests and files under the test config folder. Other versions, the phone and automatic compaction with a kept thought were not covered. This is not a privacy guarantee. Memory status describes prompt assembly, not delivery; replaced or withdrawn lines can remain in the transcript. After a Memory removal, press Tab before typing new wording in v4.4.0. See <a href="hud.html#memory">the host-specific limits</a>.</p>
       <p><strong>If you used Pi with HUD v4.3.0 to v4.3.4,</strong> its saved notes can hold private <code>!!</code> output. That text can still reach a model through session history, a file read, or note forwarding. Earlier HUD versions also replayed saved headlines directly to the observer. Updating does not remove that text. Pi’s <code>context_edit</code> is not a verified privacy control either. Read <a href="hud.html#pi-observer">the limits</a> before you continue an old session or send its notes.</p>
       <p><a href="hud.html#install">Host-specific HUD installation and first use</a>.</p>
     </section>
@@ -203,14 +213,14 @@
       </div>
       <div class="route">
         <h2>Install in Pi</h2>
-        <p>Use <a href="https://github.com/MrBinnacle/skills#pi">the install command in the README</a>.</p>
+        <p>Choose <a href="https://github.com/MrBinnacle/skills#pi">the full package</a> or read <a href="https://github.com/MrBinnacle/skills#try-just-the-verification-guard">the instructions to select only the verification guard in Pi 1.7.0</a>.</p>
       </div>
     </section>
 
     <section class="kept">
       <h2>How it is kept</h2>
       <p><a href="https://github.com/MrBinnacle/skills/blob/main/ADMISSION.md">ADMISSION.md</a> is the rule for which cards get in, and <a href="https://github.com/MrBinnacle/skills/blob/main/RETIRED.md">RETIRED.md</a> lists the ones that left. The <a href="https://github.com/MrBinnacle/skills/blob/main/docs/product/runtime-delivery-matrix.md">runtime delivery matrix</a> records which installs were checked, on what, and when. The <a href="https://github.com/MrBinnacle/skills/blob/main/CHANGELOG.md">changelog</a> says what each version changed.</p>
-      <p>A version promises the install path, a card's name and the card format. The set of cards is not part of the promise: cards are added and retired in minor releases, so what you can install is expected to change. Renaming a card is a major release, because you install a card by its name. <a href="https://github.com/MrBinnacle/skills/blob/main/docs/adr/0002-a-release-is-a-delivery-event.md">The first decision record</a> says why, and <a href="https://github.com/MrBinnacle/skills/blob/main/docs/adr/0003-a-cards-name-is-part-of-the-declared-surface.md">a second one</a> says why the name is part of it.</p>
+      <p>A version promises the install path, a card's name and the card format. The set of cards is not part of the promise: cards are added and retired in minor releases, so what you can install is expected to change. Changing an installed card name is a major release if it breaks the installed command or path. Public-facing titles can change without changing the installed name. <a href="https://github.com/MrBinnacle/skills/blob/main/docs/adr/0002-a-release-is-a-delivery-event.md">The first decision record</a> says why, and <a href="https://github.com/MrBinnacle/skills/blob/main/docs/adr/0003-a-cards-name-is-part-of-the-declared-surface.md">a second one</a> says why the name is part of it.</p>
       <ul class="isnt">
         <li><a href="https://github.com/MrBinnacle/skills/blob/main/CATALOG.md#not-a-catalog"><svg class="icon" aria-hidden="true" focusable="false" width="20" height="20"><use href="#ph-prohibit"/></svg>Not a catalog</a></li>
         <li><a href="https://github.com/MrBinnacle/skills/blob/main/CATALOG.md#not-proof-that-these-skills-work"><svg class="icon" aria-hidden="true" focusable="false" width="20" height="20"><use href="#ph-prohibit"/></svg>Not proof that these skills work</a></li>
