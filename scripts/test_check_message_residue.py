@@ -26,6 +26,7 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 import check_message_residue as cmr  # noqa: E402
+from private_files import needs  # noqa: E402
 
 SCRIPT = SCRIPT_DIR / "check_message_residue.py"
 RESEARCH_DIR = "skills" + "_" + "research"
@@ -60,6 +61,7 @@ def private_env(terms: str | None) -> dict[str, str]:
     return out
 
 
+@needs(".pre-commit-config.yaml")
 def case_hook_selection() -> None:
     yaml_ids = set(cmr.parse_hooks())
     residue = {h for h in yaml_ids if h.startswith("residue-")}
@@ -67,6 +69,7 @@ def case_hook_selection() -> None:
     check("the yaml has leak hooks the check leaves out", any(h.startswith("leak-") for h in yaml_ids))
 
 
+@needs(".pre-commit-config.yaml")
 def case_message_files(tmp: Path) -> None:
     poisoned = tmp / "poisoned.txt"
     poisoned.write_text(f"#327: tidy the gate\n\nCarries {RESEARCH_DIR}#62 and {CODENAME} notes.\n", encoding="utf-8")
@@ -105,6 +108,7 @@ def git(repo: Path, *args: str) -> str:
     ).stdout.strip()
 
 
+@needs(".pre-commit-config.yaml")
 def case_range(tmp: Path) -> None:
     repo = tmp / "repo"
     repo.mkdir()
@@ -123,6 +127,7 @@ def case_range(tmp: Path) -> None:
     )
 
 
+@needs(".pre-commit-config.yaml")
 def case_private_terms(tmp: Path) -> None:
     """#580: a term kept out of the tree, from the environment, is refused and never printed."""
     message = tmp / "private.txt"

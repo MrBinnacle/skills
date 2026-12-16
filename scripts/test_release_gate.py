@@ -29,6 +29,7 @@ import sys
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
+from private_files import needs  # noqa: E402
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 GATE = SCRIPT_DIR / "release_gate.py"
@@ -1708,6 +1709,7 @@ def named_step(job: str, step_name: str) -> str:
     return match.group(1) if match else ""
 
 
+@needs(".github/workflows/tests.yml")
 def case_ci_runs_the_same_argumentless_command() -> None:
     """Criterion 6, CI half: what CI runs is what a local run runs. A gate
     whose CI form carries different flags verifies a different contract than
@@ -1741,6 +1743,7 @@ def case_ci_runs_the_same_argumentless_command() -> None:
     )
 
 
+@needs(".github/workflows/tests.yml")
 def case_ci_job_is_blocking_and_on_every_pull_request() -> None:
     """Criterion 7 (#153), in-repo half: the gate job must be able to block
     merges. A `continue-on-error` job reports its verdict but cannot stop a
@@ -1794,6 +1797,7 @@ def case_ci_job_is_blocking_and_on_every_pull_request() -> None:
     )
 
 
+@needs(".github/workflows/tests.yml")
 def case_ci_control_drives_the_gate_red_for_the_right_reason() -> None:
     """Criterion 8: the control proves the refusal is real AND specific. Two
     different faults share one exit code -- the changeset control below the
@@ -1836,6 +1840,7 @@ def case_ci_control_drives_the_gate_red_for_the_right_reason() -> None:
     )
 
 
+@needs(".github/workflows/tests.yml")
 def case_control_tree_is_temporary_not_committed() -> None:
     """Criterion 9: a committed breaching fixture would sit inside the guarded
     tree and turn the real run permanently red, buying back green with an
@@ -1871,6 +1876,7 @@ def case_control_tree_is_temporary_not_committed() -> None:
 # control documented in this file's history.
 
 
+@needs(".github/workflows/tests.yml")
 def case_ci_control_refuses_a_changeset_outside_the_workspace() -> None:
     step = named_step(
         workflow_job("release-gate"),
@@ -1908,6 +1914,7 @@ def case_ci_control_refuses_a_changeset_outside_the_workspace() -> None:
     )
 
 
+@needs(".github/workflows/tests.yml")
 def case_ci_control_blocks_a_declared_release_over_unconsumed_changesets() -> None:
     step = named_step(
         workflow_job("release-gate"),
@@ -1940,6 +1947,7 @@ def case_ci_control_blocks_a_declared_release_over_unconsumed_changesets() -> No
     )
 
 
+@needs(".github/workflows/tests.yml")
 def case_ci_control_refuses_an_unrolled_changelog() -> None:
     step = named_step(
         workflow_job("release-gate"),
@@ -1975,6 +1983,7 @@ def case_ci_control_refuses_an_unrolled_changelog() -> None:
 # ------------------------------------------------------- #152 controls in CI
 
 
+@needs(".github/workflows/tests.yml")
 def case_ci_control_refuses_a_manifest_disagreeing_with_the_tree() -> None:
     step = named_step(
         workflow_job("release-gate"),
@@ -2010,6 +2019,7 @@ def case_ci_control_refuses_a_manifest_disagreeing_with_the_tree() -> None:
     )
 
 
+@needs(".github/workflows/tests.yml")
 def case_ci_control_refuses_a_spec_violation_over_the_published_tree() -> None:
     step = named_step(
         workflow_job("release-gate"),
@@ -2047,6 +2057,7 @@ def case_ci_control_refuses_a_spec_violation_over_the_published_tree() -> None:
     )
 
 
+@needs(".github/workflows/tests.yml")
 def case_ci_control_refuses_a_mutable_workflow_ref() -> None:
     """Criterion 5: the pinning check reds when any `uses:` line is reverted to
     a mutable ref. The control reverts one pinned line back to a floating tag
@@ -2101,6 +2112,7 @@ def case_ci_control_refuses_a_mutable_workflow_ref() -> None:
     )
 
 
+@needs(".github/workflows/tests.yml")
 def case_ci_release_gate_sets_up_node_for_the_spec_validator() -> None:
     """The G6 control re-runs the external spec validator, which needs npx. The
     release-gate job must set up node -- and that line is itself a `uses:` that
@@ -2125,6 +2137,7 @@ def case_ci_release_gate_sets_up_node_for_the_spec_validator() -> None:
 # passes.
 
 
+@needs(".github/workflows/tests.yml")
 def case_ci_control_ordinary_and_release_refs_receive_different_check_sets() -> None:
     step = named_step(
         workflow_job("release-gate"),

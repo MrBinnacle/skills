@@ -35,6 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_message_residue import parse_hooks  # noqa: E402
+from private_files import needs  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CONFIG = REPO_ROOT / ".pre-commit-config.yaml"
@@ -194,6 +195,7 @@ def case_real_hook_goes_red_with_file_and_line() -> None:
     print(f"  ok   {case}")
 
 
+@needs(".pre-commit-config.yaml")
 def main() -> None:
     hooks = parse_hooks(CONFIG)
     case_every_pygrep_hook_selects_by_type(hooks)

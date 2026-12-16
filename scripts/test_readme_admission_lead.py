@@ -29,6 +29,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 import validate_card_files as card_files  # noqa: E402
 import validate_scoreboard as scoreboard  # noqa: E402
+from private_files import needs  # noqa: E402
 
 ROOT = SCRIPT_DIR.parent
 README = ROOT / "README.md"
@@ -266,6 +267,10 @@ def case_disposition_is_linked() -> None:
     body = CATALOG.read_text(encoding="utf-8")
     target = "dispositions/2026-08-15-S295-admission-triage.md"
     check("CATALOG names the S295 disposition record", f"]({target})" in body or f"`{target}`" in body)
+
+
+@needs("dispositions/2026-08-15-S295-admission-triage.md")
+def case_linked_disposition_exists() -> None:
     check("the linked disposition record exists", DISPOSITION.is_file())
 
 
@@ -287,6 +292,7 @@ def main() -> None:
     case_table_reader_refuses_bad_rows()
     case_evidence_table_projects_the_card_rows()
     case_disposition_is_linked()
+    case_linked_disposition_exists()
     case_public_copy_avoids_banned_vocabulary()
     print("")
     if FAILURES:

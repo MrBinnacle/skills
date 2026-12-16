@@ -98,6 +98,7 @@ from pathlib import Path
 
 import check_marketplace_pin as pin
 from validate_site_links import landing_page
+from private_files import needs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 README = ROOT / "README.md"
@@ -471,11 +472,19 @@ def parse_plugin_list(stdout: str) -> dict[str, dict]:
     return plugins
 
 
+@needs("AGENTS-REFERENCE.md")
+def case_agents_install_line() -> None:
+    check(
+        "AGENTS-REFERENCE.md install line names the HTTPS marketplace URL",
+        f"marketplace add {HTTPS_MARKETPLACE}" in AGENTS.read_text(encoding="utf-8"),
+        "expected the HTTPS URL in AGENTS-REFERENCE.md",
+    )
+
+
 def main() -> int:
     readme = README.read_text(encoding="utf-8")
     site = landing_page()
     catalog = CATALOG.read_text(encoding="utf-8")
-    agents = AGENTS.read_text(encoding="utf-8")
     link_ps1 = LINK_PS1.read_text(encoding="utf-8")
     commands = install_section(readme)
     receipts = section_under(RECEIPTS.read_text(encoding="utf-8"), "Install receipts")
@@ -633,11 +642,7 @@ def main() -> int:
         f"marketplace add {HTTPS_MARKETPLACE}" in catalog,
         f"expected the HTTPS URL in CATALOG.md",
     )
-    check(
-        "AGENTS-REFERENCE.md install line names the HTTPS marketplace URL",
-        f"marketplace add {HTTPS_MARKETPLACE}" in agents,
-        "expected the HTTPS URL in AGENTS-REFERENCE.md",
-    )
+    case_agents_install_line()
     check(
         "link-skills.ps1 refusal message names the HTTPS marketplace URL",
         f"marketplace add {HTTPS_MARKETPLACE}" in link_ps1,

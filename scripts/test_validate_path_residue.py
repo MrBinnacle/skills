@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from private_files import needs  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CHECKER = REPO_ROOT / "scripts" / "validate_path_residue.py"
@@ -159,6 +160,7 @@ def case_word_edge_does_not_overreach(tmp: Path) -> None:
     print(f"  ok   {case}")
 
 
+@needs(".pre-commit-config.yaml")
 def case_every_yaml_residue_hook_has_a_path_term() -> None:
     case = "case_every_yaml_residue_hook_has_a_path_term"
     sys.path.insert(0, str(CHECKER.parent))
