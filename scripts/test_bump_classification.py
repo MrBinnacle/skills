@@ -260,6 +260,7 @@ def manifest_lockstep(
     marketplace_name: str = "fixture-skills",
     plugin_name: str = "fixture-engineering",
     description: str = "fixture",
+    repository: str | None = None,
 ) -> None:
     """Marketplace + bucket plugin.json naming exactly `cards`, version in lockstep."""
     source = f"./skills/{SKILLS_BUCKET}"
@@ -272,7 +273,13 @@ def manifest_lockstep(
                 "plugins": [
                     {
                         "name": plugin_name,
-                        "source": source,
+                        "source": {
+                            "source": "git-subdir",
+                            "url": f"https://example.invalid/{repository}.git",
+                            "path": f"skills/{SKILLS_BUCKET}",
+                        }
+                        if repository
+                        else source,
                         "description": description,
                     }
                 ],
@@ -321,6 +328,7 @@ def make_tree(
       rename_evidence - old-card's EVIDENCE.md is renamed within the card (#598)
       rename_marketplace - the marketplace `name` changes (ADR 0005 route)
       rename_plugin      - the plugin `name` changes (ADR 0005 route)
+      move_repository    - the entry's source URL changes (ADR 0005 amendment)
       describe_plugin    - only a plugin description in marketplace.json changes
       break_manifest     - marketplace.json at HEAD is not valid JSON
       to_by_hand         - old-card gains disable-model-invocation: true (ADR 0008)
@@ -395,7 +403,8 @@ def make_tree(
         return cards
 
     # Base manifests name the base cards at the base version.
-    manifest_lockstep(root, base_cards, base_version)
+    old_home = "old-home" if branch_change == "move_repository" else None
+    manifest_lockstep(root, base_cards, base_version, repository=old_home)
 
     # A release plan lives at the base commit: `changeset version` consumes
     # what main already held, then deletes the files in the release PR.
@@ -454,6 +463,8 @@ def make_tree(
         route_edit = {"marketplace_name": "renamed-skills"}
     elif branch_change == "rename_plugin":
         route_edit = {"plugin_name": "renamed-engineering"}
+    elif branch_change == "move_repository":
+        route_edit = {"repository": "new-home"}
     elif branch_change == "describe_plugin":
         route_edit = {"description": "a reworded description"}
 
@@ -725,6 +736,26 @@ def case_case5_plugin_rename_declared_minor_is_refused(tmp: Path) -> None:
 def case_case5_plugin_rename_declared_major_passes(tmp: Path) -> None:
     root = make_tree(tmp, declared="major", branch_change="rename_plugin")
     expect_pass("case 5: a plugin rename declared major PASSES", root)
+
+
+def case_case5_repository_move_declared_major_passes(tmp: Path) -> None:
+    """The old address stops serving. Case 3 refused this price until 2026-12-15."""
+    root = make_tree(tmp, declared="major", branch_change="move_repository")
+    expect_pass("case 5: a repository move declared major PASSES", root)
+
+
+def case_case5_repository_move_declared_patch_passes(tmp: Path) -> None:
+    """The old address redirects, so no installed user loses anything."""
+    root = make_tree(tmp, declared="patch", branch_change="move_repository")
+    expect_pass("case 5: a repository move declared patch PASSES", root)
+
+
+def case_case5_repository_move_declared_minor_is_refused(tmp: Path) -> None:
+    """A move either costs an installed user the route or costs nothing."""
+    root = make_tree(tmp, declared="minor", branch_change="move_repository")
+    expect_g10_refusal(
+        "case 5: a repository move declared minor is refused", root, "G10:", "minor"
+    )
 
 
 def case_case3_description_edit_declared_major_is_refused(tmp: Path) -> None:
@@ -2014,6 +2045,9 @@ CASES = (
     case_case3_commented_major_is_refused,
     case_case3_non_card_directory_declared_minor_is_refused,
     case_case5_marketplace_rename_declared_major_passes,
+    case_case5_repository_move_declared_major_passes,
+    case_case5_repository_move_declared_patch_passes,
+    case_case5_repository_move_declared_minor_is_refused,
     case_case5_marketplace_rename_declared_patch_is_refused,
     case_case5_plugin_rename_declared_minor_is_refused,
     case_case5_plugin_rename_declared_major_passes,
