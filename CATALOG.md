@@ -139,7 +139,9 @@ model-invocable card below the bar. A card that clears the bar later can return 
 [ADR 0008](docs/adr/0008-always-on-needs-two-occasions-or-a-controlled-result.md) records the
 decision and why a thin card runs by hand rather than leaving the published set.
 
-## Find a skill by task
+## What the cards cover
+
+### Find a skill by task
 
 Choose a card by the problem you need to solve. The names in the first column are the installed identifiers, not the product titles. See [which cards load in every session](#which-cards-load-in-every-session) before choosing how to invoke one. The [Card map](#card-map) groups the same cards by form.
 
