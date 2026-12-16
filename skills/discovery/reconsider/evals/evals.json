@@ -1,0 +1,33 @@
+{
+  "skill_name": "reconsider",
+  "note": "Structural contract only. No run, score or verdict; preserve evidence limits.",
+  "cases": [
+    {
+      "id": 1,
+      "prompt": "Given the latest release, do we still need our custom workaround?",
+      "expected_output": "Recover original premises and support floor; recommend retain, narrow, remove, replace, reopen or investigate.",
+      "assertions": [
+        "Checks independently surviving justifications.",
+        "Does not infer old behavior is obsolete merely because one premise changed."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Why are we still using this repository path?",
+      "expected_output": "Verify exact commit and tree path; report unknown on errors.",
+      "assertions": [
+        "Distinguishes absent from unreadable.",
+        "Checks possible move before claiming disappearance."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Can we remove the guard now that another guard handles it?",
+      "expected_output": "Test real entry routes or identify the smallest discriminating observation.",
+      "assertions": [
+        "Distinguishes coverage from intent.",
+        "Keeps independently justified protections."
+      ]
+    }
+  ]
+}

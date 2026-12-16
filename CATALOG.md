@@ -5,7 +5,7 @@ The checked detail behind the [README](README.md): how cards are admitted, what 
 ## About the collection
 
 A skill card is a Markdown file that Claude Code loads as instructions. This repository publishes
-cards in three groups: `engineering`, `orchestration`, and `meta`. The
+cards in four groups: `engineering`, `orchestration`, `discovery`, and `meta`. The
 [card evidence](#card-evidence) table below names every published card, and `scripts/test_readme_admission_lead.py` compares each
 row of that table with the card's own record, so it is where to read what ships today.
 
@@ -88,7 +88,7 @@ These cards use three forms:
 | Type | What it is | Cards |
 |---|---|---|
 | Trap | A warning and recovery path for a command or platform behavior that can report success after doing the wrong work. | `pull-rebase`, `stale-deploy`, `clirunner-env`, `mocked-stub`, `pretooluse-prose`, `vacuous-check` |
-| Procedure | An ordered set of actions for a boundary, handoff, or verification task. | `im-down`, `im-up`, `closure-mode`, `subagent-handback`, `decision-rights`, `dead-predicate`, `halt-as-deliverable`, `binnacle-advantage` |
+| Procedure | An ordered set of actions for a boundary, handoff, or verification task. | `im-down`, `im-up`, `closure-mode`, `subagent-handback`, `decision-rights`, `dead-predicate`, `halt-as-deliverable`, `binnacle-advantage`, `reconsider`, `what-else` |
 | Schema | A fixed output shape for comparable parallel reviews. | `disposition-schema` |
 
 ## Card evidence
@@ -104,6 +104,8 @@ integer that opens the card's `Occasions counted` row.
 | Card | Evidence posture | Occasions counted |
 |---|---|---:|
 | [`binnacle-advantage`](skills/engineering/binnacle-advantage/EVIDENCE.md) | unmeasured | 0 |
+| [`reconsider`](skills/discovery/reconsider/EVIDENCE.md) | unmeasured | 0 |
+| [`what-else`](skills/discovery/what-else/EVIDENCE.md) | unmeasured | 0 |
 | [`clirunner-env`](skills/engineering/clirunner-env/EVIDENCE.md) | origin-trace | 1 |
 | [`closure-mode`](skills/engineering/closure-mode/EVIDENCE.md) | origin-trace | 1 |
 | [`pull-rebase`](skills/engineering/pull-rebase/EVIDENCE.md) | measured | 1 |
@@ -165,6 +167,13 @@ Choose a card by the problem you need to solve. You can read the instructions an
 |---|---|
 | [`pretooluse-prose`](skills/engineering/pretooluse-prose/SKILL.md) | **Debug Claude Code PreToolUse Bash guards.** A command guard reads prose that mentions the command it polices, and blocks the text instead of the action. |
 | [`dead-predicate`](skills/meta/dead-predicate/SKILL.md) | **Debug skill routing triggers.** A router's silence reads as "no prompt needed it" when the cause is a predicate that cannot match. |
+
+### You want to think further
+
+| Card | What it does |
+|---|---|
+| [`what-else`](skills/discovery/what-else/SKILL.md) | **Find what the current framing misses.** Looks for another explanation, a better way to check, or a use nobody has considered. |
+| [`reconsider`](skills/discovery/reconsider/SKILL.md) | **Reopen a decision.** Checks whether the reasons behind it still hold. |
 
 ### A tool you build on just improved
 

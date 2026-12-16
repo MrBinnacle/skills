@@ -2,6 +2,14 @@
   "skill_harness_version": "0.4.0",
   "calibrated_on": "2026-12-16",
   "cards": {
+    "reconsider": {
+      "standing_cost_tokens": 0,
+      "skill_md_sha256": "b0d31d9ce87584b72b4b83a93e3766f0e862ded70a2f1a245e7ccd85765309c3"
+    },
+    "what-else": {
+      "standing_cost_tokens": 0,
+      "skill_md_sha256": "1daf8db8c7f02323a5345de43b12a16c98b35b385834b62c8b5293717a5561b6"
+    },
     "binnacle-advantage": {
       "standing_cost_tokens": 0,
       "skill_md_sha256": "c9184ac6b617f0df785cf0b82d5ce49e930a26a86f42caa82040ae705757128f"

@@ -1,0 +1,14 @@
+{
+  "name": "binnacle-discovery",
+  "version": "4.4.0",
+  "description": "Think past the current framing, and reopen decisions whose reasons may have changed.",
+  "author": {
+    "name": "MrBinnacle",
+    "url": "https://github.com/MrBinnacle"
+  },
+  "license": "MIT",
+  "skills": [
+    "./reconsider",
+    "./what-else"
+  ]
+}
