@@ -1,0 +1,7 @@
+---
+"mrbinnacle-skills": minor
+---
+
+The collection now admits skills on what they help a person accomplish, not only on a mistake they prevent. `ADMISSION.md` states the question, and ADR 0010 records the change. A card that rests on no failure counts zero occasions, says what it contributes and where that was seen, and runs only when you call it.
+
+New card, `binnacle-advantage`: after your coding agent or a library ships something new, it shows which changes touch your own code, helps you put the best one to work, and starts next time where you stopped.

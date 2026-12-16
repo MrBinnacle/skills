@@ -1,0 +1,18 @@
+# EVIDENCE — binnacle-advantage
+
+Provenance record per the collection's evidence convention (see CATALOG.md →
+"Evidence records"). Fields are honest by construction: UNMEASURED means exactly that.
+
+| Field | Value |
+|---|---|
+| **Origin** | DESIGNED 2026-12-16. Built to get value out of tool updates, not after an incident. It began as an instruction-only draft the same day. The first run by hand showed that finding which changes touch the user's code was the slow part, so that part became `advantage.py`. |
+| **Contribution** | After a tool updates, a person can see which changes touch their own code and pick up where the last look ended. Seen 2026-12-16: on the maintainer's Pi extensions, Pi 1.8.0 to 1.10.0, 42 changes, 5 naming something in that code, each with file and line. The run covered finding the changes. It did not cover a model carrying one through to a finished improvement. |
+| **Occasions counted** | 0 — this card rests on no counted failure. Its case is the Contribution row. |
+| **Dispatches recorded** | No recorded dispatch, measured 2026-12-16. The card is new, and the platform counter has not been read for it. |
+| **Validated against** | `test_advantage.py`, 9 cases, passing on Linux with Python 3.10 and 3.11. Loading was checked 2026-12-16 in Pi 1.8.0, Pi 1.10.0 and Claude Code 2.1.350 with a stand-in model: called by name, the instructions and the typed request reached the model; on an unrelated prompt, neither did. Not tested: Codex, Windows, or a live model. |
+| **Screen result** | UNMEASURED (mechanical_vacuous). No with-and-without run exists. |
+| **Paired verdict** | UNMEASURED (mechanical_vacuous). No claim is made that this beats asking the agent directly. |
+| **Evidence scope** | UNMEASURED (mechanical_vacuous) — no receipt. |
+| **Applicability scope** | For: a person who builds on a tool with a versioned changelog and wants to know what an update makes possible for their own work. Not established for: changelogs without version headings, or a measured gain over asking the agent directly. |
+| **Standing cost** | Zero standing context cost. Ships `disable-model-invocation: true`, so it is human-invoked and its description never sits in the model's always-on context. |
+| **Re-screen trigger** | An agent ships a native command that compares its own update with the user's code and remembers where it stopped. Or 90 days pass without anyone calling this card. |

@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""Find what changed in a tool since you last looked, and which changes touch your own code.
+
+Python 3.10+, standard library only. Sends nothing about you anywhere: it reads local files and,
+unless you pass a local --changelog, downloads one public changelog.
+
+  advantage.py delta pi --against ~/my-extensions     list changes since the baseline, yours first
+  advantage.py mark pi 3f2a9c1 applied "what and how verified"
+  advantage.py status pi                              what is still open
+  advantage.py close pi                               move the baseline forward, once nothing is open
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+from pathlib import Path
+
+RAW = "https://raw.githubusercontent.com/"
+SUBJECTS = {
+    "pi": ("pi", RAW + "earendil-works/pi/main/packages/coding-agent/CHANGELOG.md"),
+    "claude-code": ("claude", RAW + "anthropics/claude-code/main/CHANGELOG.md"),
+}
+DISPOSITIONS = ("applied", "test", "deferred", "irrelevant", "redundant", "unsafe")
+OPEN = (None, "test")
+VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?")
+HEADING = re.compile(r"^##\s+\[?v?(" + VERSION.pattern + r")\]?")
+SKIP_DIRS = {"node_modules", ".git", "sessions", "__pycache__", "dist", "backups", "missions", "cache"}
+SECRET = re.compile(r"auth|secret|token|credential|\.env|\.pem$|\.key$", re.I)
+TEXT = {".ts", ".js", ".mjs", ".cjs", ".tsx", ".py", ".sh", ".ps1", ".json", ".md", ".toml", ".yaml", ".yml", ".rs"}
+
+
+def key(version: str) -> tuple:
+    core, _, pre = version.partition("-")
+    return (*map(int, core.split(".")), pre == "", pre)
+
+
+def state_file(subject: str) -> Path:
+    root = os.environ.get("BINNACLE_STATE_DIR")
+    base = Path(root) if root else Path.home() / ".agents" / "state" / "binnacle-advantage"
+    return base / f"{subject}.json"
+
+
+def load(subject: str) -> dict:
+    path = state_file(subject)
+    if not path.is_file():
+        return {"subject": subject, "baseline": None, "changes": {}, "history": []}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as error:
+        sys.exit(f"The record at {path} is not valid JSON ({error}). Nothing was changed. Repair or move it.")
+
+
+def save(record: dict) -> Path:
+    """Replace the record in one step, so an interrupted run leaves the old one whole."""
+    path = state_file(record["subject"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as out:
+            json.dump(record, out, indent=1, ensure_ascii=False)
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+    return path
+
+
+def installed(subject: str) -> str | None:
+    command = shutil.which(SUBJECTS.get(subject, (subject,))[0])
+    if not command:
+        return None
+    try:
+        done = subprocess.run([command, "--version"], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    found = VERSION.search(done.stdout + done.stderr)
+    return found.group() if found else None
+
+
+def read_changelog(source: str) -> str:
+    if source.startswith("https://"):
+        with urllib.request.urlopen(source, timeout=60) as reply:
+            return reply.read().decode("utf-8")
+    return Path(source).expanduser().read_text(encoding="utf-8-sig")
+
+
+def parse(text: str) -> list[dict]:
+    """One change per top-level bullet. The ID depends on version and wording, not on position."""
+    changes, version, section, current = [], None, "", None
+    for line in text.splitlines():
+        heading = HEADING.match(line)
+        if heading:
+            version, section, current = heading.group(1), "", None
+        elif line.startswith("##"):
+            section, current = line.lstrip("# ").strip(), None
+        elif version and re.match(r"[-*]\s+\S", line):
+            current = {"version": version, "section": section, "text": line[1:].strip()}
+            changes.append(current)
+        elif current and line[:1] in (" ", "\t") and line.strip():
+            current["text"] += " " + line.strip()
+        elif not line.strip():
+            continue
+        else:
+            current = None
+    for change in changes:
+        stable = change["version"] + " " + " ".join(change["text"].split())
+        change["id"] = hashlib.sha256(stable.encode()).hexdigest()[:7]
+    return changes
+
+
+def names_in(text: str) -> set[str]:
+    """Code names a change mentions that are distinctive enough to search for."""
+    names = set()
+    for span in re.findall(r"`([^`]+)`", text):
+        for name in re.findall(r"[A-Za-z_][\w-]*(?:\.[A-Za-z_]\w*)*", span):
+            last = name.split(".")[-1]
+            mixed = re.search(r"[a-z][A-Z]|_", last)
+            if len(last) >= 6 and mixed:
+                names.add(last)
+    return names
+
+
+def scan(paths: list[str], wanted: set[str]) -> dict[str, list[str]]:
+    """Where each name appears in your files. Files that look like credentials are never opened."""
+    hits: dict[str, list[str]] = {}
+    if not wanted:
+        return hits
+    pattern = re.compile(r"(?<![\w])(" + "|".join(sorted(map(re.escape, wanted), key=len, reverse=True)) + r")(?![\w])")
+    for start in paths:
+        root = Path(start).expanduser()
+        if not root.exists():
+            sys.exit(f"--against path not found: {root}")
+        walk = [(str(root.parent), [], [root.name])] if root.is_file() else os.walk(root)
+        for folder, dirs, files in walk:
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not SECRET.search(d)]
+            for name in files:
+                path = Path(folder, name)
+                if path.suffix not in TEXT or SECRET.search(name) or name.startswith(("CHANGELOG", "package-lock")):
+                    continue
+                try:
+                    if path.stat().st_size > 1_000_000:
+                        continue
+                    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+                except OSError:
+                    continue
+                for number, line in enumerate(lines, 1):
+                    for found in pattern.findall(line):
+                        hits.setdefault(found, []).append(f"{path}:{number}")
+    return hits
+
+
+def is_open(change: dict) -> bool:
+    return change.get("disposition") in OPEN
+
+
+def show(change: dict, width: int) -> None:
+    text = change["text"] if len(change["text"]) <= width else change["text"][: width - 3] + "..."
+    print(f"  {change['id']}  {change['version']}  [{change['section'] or 'Changes'}] {text}")
+    for name, places in change.get("touches", {}).items():
+        more = f" (+{len(places) - 2} more)" if len(places) > 2 else ""
+        print(f"           touches {name}: {', '.join(places[:2])}{more}")
+
+
+def delta(args) -> int:
+    record = load(args.subject)
+    here = args.installed or installed(args.subject)
+    start = args.since or record["baseline"] or here
+    if not start:
+        sys.exit(f"No baseline for {args.subject} and no installed version found. Pass --since X.Y.Z.")
+    source = args.changelog or record.get("changelog") or SUBJECTS.get(args.subject, (None, None))[1]
+    if not source:
+        sys.exit(f"No known changelog for {args.subject}. Pass --changelog with a file or an https URL.")
+    everything = parse(read_changelog(source))
+    if not everything:
+        sys.exit(f"No versioned changes found in {source}. Nothing was recorded.")
+    latest = max((c["version"] for c in everything), key=key)
+    window = [c for c in everything if key(c["version"]) > key(start)]
+    touched = scan(args.against, set().union(*(names_in(c["text"]) for c in window), set()))
+    for change in window:
+        kept = record["changes"].get(change["id"], {})
+        change.update({k: kept[k] for k in ("disposition", "reason", "on") if k in kept})
+        found = {n: touched[n] for n in sorted(names_in(change["text"])) if n in touched}
+        if found or kept.get("touches"):
+            change["touches"] = found or kept["touches"]
+        record["changes"][change["id"]] = change
+    record.update(baseline=record["baseline"] or start, installed=here, latest=latest)
+    if args.changelog:
+        record["changelog"] = args.changelog
+    path = save(record)
+
+    pending = [c for c in window if is_open(c)]
+    yours = [c for c in pending if c.get("touches")]
+    rest = [c for c in pending if not c.get("touches")]
+    ahead = " (update available)" if here and key(latest) > key(here) else ""
+    print(f"{args.subject}: installed {here or 'unknown'}, latest {latest}{ahead}, looking from {start}")
+    print(f"{len(window)} changes, {len(window) - len(pending)} already settled, {len(yours)} touch your code")
+    if yours:
+        print("\nTOUCHES YOUR CODE")
+        for change in sorted(yours, key=lambda c: "reaking" not in c["section"]):
+            show(change, 400)
+    if rest:
+        print("\nEVERYTHING ELSE")
+        for change in rest:
+            show(change, args.width)
+    print(f"\nRecord: {path}")
+    return 0
+
+
+def mark(args) -> int:
+    record = load(args.subject)
+    unknown = [i for i in args.ids.split(",") if i not in record["changes"]]
+    if unknown:
+        sys.exit(f"No such change: {', '.join(unknown)}. Nothing was marked.")
+    if not args.reason.strip():
+        sys.exit("A disposition needs a reason. Nothing was marked.")
+    for ident in args.ids.split(","):
+        record["changes"][ident].update(disposition=args.disposition, reason=args.reason, on=str(datetime.date.today()))
+    save(record)
+    print(f"{len(args.ids.split(','))} marked {args.disposition}; {sum(map(is_open, record['changes'].values()))} open")
+    return 0
+
+
+def status(args) -> int:
+    record = load(args.subject)
+    if not record["baseline"]:
+        print(f"{args.subject}: no record yet")
+        return 0
+    counts: dict[str, int] = {}
+    for change in record["changes"].values():
+        counts[change.get("disposition") or "undecided"] = counts.get(change.get("disposition") or "undecided", 0) + 1
+    print(f"{args.subject}: baseline {record['baseline']}, seen to {record.get('latest')}; {counts or 'nothing open'}")
+    for change in record["changes"].values():
+        if is_open(change):
+            show(change, 160)
+    return 0
+
+
+def close(args) -> int:
+    record = load(args.subject)
+    if not record["changes"]:
+        sys.exit("Nothing to close. Run delta first.")
+    pending = [c for c in record["changes"].values() if is_open(c)]
+    if pending:
+        sys.exit(f"{len(pending)} changes are still open, so the baseline stays at {record['baseline']}. Run status.")
+    record["history"].append({"from": record["baseline"], "to": record["latest"], "on": str(datetime.date.today()),
+                              "changes": list(record["changes"].values())})
+    record.update(baseline=record["latest"], changes={})
+    print(f"{args.subject}: baseline is now {record['baseline']}. Record: {save(record)}")
+    return 0
+
+
+def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
+    top = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = top.add_subparsers(required=True)
+
+    def add(name, run):
+        sub = commands.add_parser(name)
+        sub.add_argument("subject", type=lambda s: s if re.fullmatch(r"[a-z0-9][a-z0-9._-]*", s) else sys.exit(
+            "Subject must be a short lowercase name such as pi or claude-code."))
+        sub.set_defaults(run=run)
+        return sub
+
+    sub = add("delta", delta)
+    sub.add_argument("--since", type=lambda s: s if VERSION.fullmatch(s) else sys.exit("--since needs a version such as 1.8.0"))
+    sub.add_argument("--installed")
+    sub.add_argument("--changelog", help="a local file or an https URL")
+    sub.add_argument("--against", nargs="*", default=[], help="your own code and settings to check")
+    sub.add_argument("--width", type=int, default=180)
+    sub = add("mark", mark)
+    sub.add_argument("ids", help="one ID, or several joined with commas")
+    sub.add_argument("disposition", choices=DISPOSITIONS)
+    sub.add_argument("reason")
+    add("status", status)
+    add("close", close)
+    args = top.parse_args()
+    return args.run(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

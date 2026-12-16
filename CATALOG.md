@@ -48,17 +48,19 @@ Code mods in `mods/` carry hooks.
 
 ## Admission method
 
-The [admission policy](ADMISSION.md) governs membership. It asks four questions: whether an
-unaided failure exists, whether it recurs independently, whether a skill is the correct control
-surface, and whether the evidence supports admission and retirement. A card is admitted only if
-all four answers are yes. An unanswered question counts as no.
+The [admission policy](ADMISSION.md) governs membership. It asks one question: does this
+capability make a demonstrable, worthwhile contribution to someone's ability to accomplish
+something valuable? Preventing a mistake that keeps happening is one kind of contribution. A card
+that rests on no failure counts zero occasions and states what it contributes instead, with the
+run where that was seen. [ADR 0010](docs/adr/0010-a-skill-enters-on-what-it-contributes.md)
+records why the rule widened on 2026-12-16.
 
 The policy's [naming table](ADMISSION.md#naming-the-gate) separates two live instruments. The
 **admission policy** states the rule. The **screen** runs a model on the same task with the
 candidate and without it. Screening happens in a separate repository,
 [`skill-harness`](https://github.com/MrBinnacle/skill-harness), which reports what the evidence
 supports about the difference and most often reports that it supports nothing. A third name was
-retired on 2026-08-31 along with the card it named, so the four questions are now answered
+retired on 2026-08-31 along with the card it named, so the admission question is now answered
 directly rather than through a reference method.
 
 Two limits belong beside any result that comes back. A task the model passes with the card
@@ -86,7 +88,7 @@ These cards use three forms:
 | Type | What it is | Cards |
 |---|---|---|
 | Trap | A warning and recovery path for a command or platform behavior that can report success after doing the wrong work. | `pull-rebase`, `stale-deploy`, `clirunner-env`, `mocked-stub`, `pretooluse-prose`, `vacuous-check` |
-| Procedure | An ordered set of actions for a boundary, handoff, or verification task. | `im-down`, `im-up`, `closure-mode`, `subagent-handback`, `decision-rights`, `dead-predicate`, `halt-as-deliverable` |
+| Procedure | An ordered set of actions for a boundary, handoff, or verification task. | `im-down`, `im-up`, `closure-mode`, `subagent-handback`, `decision-rights`, `dead-predicate`, `halt-as-deliverable`, `binnacle-advantage` |
 | Schema | A fixed output shape for comparable parallel reviews. | `disposition-schema` |
 
 ## Card evidence
@@ -101,6 +103,7 @@ integer that opens the card's `Occasions counted` row.
 
 | Card | Evidence posture | Occasions counted |
 |---|---|---:|
+| [`binnacle-advantage`](skills/engineering/binnacle-advantage/EVIDENCE.md) | unmeasured | 0 |
 | [`clirunner-env`](skills/engineering/clirunner-env/EVIDENCE.md) | origin-trace | 1 |
 | [`closure-mode`](skills/engineering/closure-mode/EVIDENCE.md) | origin-trace | 1 |
 | [`pull-rebase`](skills/engineering/pull-rebase/EVIDENCE.md) | measured | 1 |
@@ -162,6 +165,12 @@ Choose a card by the problem you need to solve. You can read the instructions an
 |---|---|
 | [`pretooluse-prose`](skills/engineering/pretooluse-prose/SKILL.md) | **Debug Claude Code PreToolUse Bash guards.** A command guard reads prose that mentions the command it polices, and blocks the text instead of the action. |
 | [`dead-predicate`](skills/meta/dead-predicate/SKILL.md) | **Debug skill routing triggers.** A router's silence reads as "no prompt needed it" when the cause is a predicate that cannot match. |
+
+### A tool you build on just improved
+
+| Card | What it does |
+|---|---|
+| [`binnacle-advantage`](skills/engineering/binnacle-advantage/SKILL.md) | **Put an update to work.** Shows which changes touch your own code, then turns the best one into a working improvement in your project. |
 
 ### Boundaries and handoffs
 

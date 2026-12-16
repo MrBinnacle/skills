@@ -17,6 +17,10 @@ A card marked *(by hand)* sets `disable-model-invocation: true`, so it runs only
 - [**pretooluse-prose**](pretooluse-prose/SKILL.md) — a Claude Code `PreToolUse` Bash guard receives the whole command string, so a heredoc or commit message that only names a banned command trips it; write such prose with a file-write tool, and anchor a matcher to command position outside quotes ([the receipt](pretooluse-prose/EVIDENCE.md)).
 - [**pull-rebase**](pull-rebase/SKILL.md) — with `pull.rebase=true` configured, `git pull --no-ff` still rebases and every local commit gets a new SHA, while `--ff-only` refuses on diverged history and rewrites nothing; check the setting before pulling, and recover through the reflog if a pull already rebased your work. The origin incident rewrote 22 local commits ([the receipt](pull-rebase/EVIDENCE.md)).
 
+### Put an update to work
+
+- [**binnacle-advantage**](binnacle-advantage/SKILL.md) *(by hand)* — after your coding agent or a library ships something new, see which changes touch your own code, put the best one to work in your project, and pick up next time where you stopped ([the receipt](binnacle-advantage/EVIDENCE.md)).
+
 ### Finish a phase or hand off a session
 
 These three are procedures, so each runs by hand whatever its evidence.
