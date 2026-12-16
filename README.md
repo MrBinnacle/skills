@@ -75,6 +75,18 @@ The pictures are one run of that command, drawn by [`render-demo.mjs`](mechanism
 
 ## Install
 
+### Try one skill before installing the collection
+
+Start with [Detect false success checks (`vacuous-check`)](https://github.com/MrBinnacle/skills/blob/v4.4.0/skills/engineering/vacuous-check/SKILL.md). Read the card, then use its method on a check in your own project: can the check report success when the operation fails? Ask your coding agent to trace the check and identify one input that should fail. Keep the review read-only until you decide whether to change the check.
+
+If you use the [Skills CLI](https://github.com/vercel-labs/skills/blob/v1.11.0/docs/commands.md#skills-use), version 1.11.0 documents a way to prepare a prompt for just that card:
+
+```sh
+npx skills@1.11.0 use MrBinnacle/skills@v4.4.0 --skill vacuous-check
+```
+
+The command fetches the card into a temporary directory and prints a prompt. It does not start an agent or install the collection. Read the prompt before giving it to an agent. No Binnacle code or paid model call is needed to read the card directly. The exact CLI command is based on the documented source syntax and has not yet been run against this release.
+
 ### Claude Code
 
 These commands install the engineering cards. For Binnacle HUD alone, use [its install steps](mods/binnacle-hud/README.md#install-the-mod).
