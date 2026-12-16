@@ -106,7 +106,7 @@ This installs the cards, the four guards and the Binnacle HUD. `pi list` confirm
 | [`binnacle-hud`](mechanisms/binnacle-hud/) | A panel for your thoughts, confirmed Memory and session observations. Send an open observer note yourself, or enable `forward` mode for eligible automatic delivery. | Pi |
 | [`binnacle-hud`](mods/binnacle-hud/README.md) | A side panel for your thoughts, confirmed Memory and Claude Code's built-in heads-ups, with automatic note routing. | Claude Code |
 | [`tips-anywhere`](mods/tips-anywhere/README.md) | Brings Claude Code's "You should know" notes to the phone app. | Claude Code |
-| [Cards](CATALOG.md) | A card for each mistake, grouped by subject. | Claude Code, Pi |
+| [Find a skill by task](CATALOG.md#find-a-skill-by-task) | False success checks, deployment verification, subagent research, session handoffs and more. | See each card's host and invocation requirements. |
 
 [mechanisms/](mechanisms/README.md) says what each guard fires on. Each mod's README says what it keeps and what it sends.
 
