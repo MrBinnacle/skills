@@ -15,7 +15,13 @@ The deploy went out. The page still serves the old build.
 
 Each of these happened in real work with a coding agent. This repository is what got built in response.
 
-- **Guards** are code that runs on the agent's action, so nothing depends on the agent remembering an instruction.
+Choose the problem you want to solve:
+
+- [Keep a thought while your agent works](https://mrbinnacle.github.io/skills/hud.html). Binnacle HUD for Claude Code and Pi.
+- [See a check-before-done guard in action](#see-a-guard-fire). Run the scripted Pi demo without an API key.
+- [Find a skill for a specific failure](CATALOG.md#find-a-skill-by-task). Read a card before installing it.
+
+- **Guards** run on agent events in Pi. They do not depend on the agent remembering an instruction.
 - **Cards** are instructions an agent loads for one specific mistake.
 - **Mods** add to Claude Code's own interface.
 
