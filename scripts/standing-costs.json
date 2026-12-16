@@ -36,11 +36,11 @@
     },
     "stale-deploy": {
       "standing_cost_tokens": 0,
-      "skill_md_sha256": "239dbf38a39b8e47ba05eb02550f578f69ed99e10a371179b7694dbd7a91d99b"
+      "skill_md_sha256": "75aad9e9a818a1f6b3f43362c27d1f06a452ada754e0b5a4b83bf3b0e1436f67"
     },
     "vacuous-check": {
       "standing_cost_tokens": 53,
-      "skill_md_sha256": "e49527e3242b9bc30dae38b3d895cb255741acd59911298c8c457b20f7663b99"
+      "skill_md_sha256": "2da05bf6a592f4fd73fac15dd41d67a5b767256d3f1f90b42732b222ac53b23d"
     },
     "dead-predicate": {
       "standing_cost_tokens": 53,

@@ -90,6 +90,13 @@ PATTERNS: Final[tuple[tuple[str, str, str], ...]] = (
         "say 'the harness's rules file' / 'the harness's settings'; a path goes in a sibling file",
     ),
     (
+        # Claude Code replaces $N (0-based) with an invocation argument, in fenced code too.
+        # `${N}` is left alone there (measured on 2.1.348, 2026-12-15) and is plain POSIX shell.
+        "claude-code-argument",
+        r"\$[0-9]",
+        "write `${1}`: one harness replaces a bare `$1` with an argument of the skill call",
+    ),
+    (
         "pi-name",
         r"\bPi extension\b|\bPi tool\b|\bin Pi\b|\bPi's\b",
         "say 'the harness' or 'an extension that runs on the tool call'",

@@ -135,7 +135,18 @@ def main() -> int:
         "Bash tool",
     )
 
+    expect_refusal(
+        "bare_positional_in_fenced_code_is_refused",
+        NEUTRAL_SKILL + '\n```sh\nprobe() { grep -q x "$1"; }\n```\n',
+        "claude-code-argument",
+        "$1",
+    )
+
     expect_pass("neutral_card_passes", NEUTRAL_SKILL)
+    expect_pass(
+        "braced_positional_passes",
+        NEUTRAL_SKILL + '\n```sh\nprobe() { grep -q x "${1}" "${2:-y}" "$#" "$@"; }\n```\n',
+    )
     expect_pass(
         "git_bash_is_not_the_bash_tool",
         NEUTRAL_SKILL + "\nThe shell here is Git Bash (MSYS).\n",
@@ -190,7 +201,7 @@ def main() -> int:
     if FAILURES:
         print(f"FAIL: {len(FAILURES)} case(s): {', '.join(FAILURES)}")
         return 1
-    print("PASS: validate_harness_neutrality suite, 12 cases")
+    print("PASS: validate_harness_neutrality suite, 14 cases")
     return 0
 
 
