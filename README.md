@@ -95,6 +95,28 @@ pi install git:github.com/MrBinnacle/skills@v4.4.0
 
 This installs the cards, the four guards and the Binnacle HUD. `pi list` confirms the install, and `pi remove` with the same source undoes it.
 
+#### Try just the verification guard
+
+If you only want Pi to request a check after an edit, you do not need the HUD, observer or other cards from this package. Pi 1.7.0 supports selecting individual resources from a package. In a scratch project, merge the following package entry into `.pi/settings.json` (do not replace existing settings):
+
+```json
+{
+  "packages": [
+    {
+      "source": "git:github.com/MrBinnacle/skills@v4.4.0",
+      "extensions": ["+mechanisms/verify-gate/index.ts"],
+      "skills": [],
+      "prompts": [],
+      "themes": []
+    }
+  ]
+}
+```
+
+Start Pi in that project, inspect the package selection with `pi config`, and review the project trust prompt before allowing its settings. Remove the entry to undo the selection. Resources from your other installed packages are unchanged; use a scratch profile if you need isolation from those too.
+
+This recipe follows [Pi 1.7.0's documented package filters](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/packages.md) and this release's manifest. The exact selective-load recipe has not yet been run. For an actual demonstration without model calls, use the [scripted guard demo](#see-a-guard-fire) above. The guard can request one continuation; it does not establish that the check is sufficient or that the work is correct.
+
 ## What is here
 
 | | What it does | Runs in |
