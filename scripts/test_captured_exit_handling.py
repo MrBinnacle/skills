@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 import sys
 from pathlib import Path
+from private_files import needs  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "tests.yml"
@@ -132,6 +133,7 @@ def case_suite_is_wired_into_tests_yml(text: str) -> None:
     )
 
 
+@needs(".github/workflows/tests.yml")
 def main() -> int:
     if not WORKFLOW.exists():
         print(f"FAIL workflow file not found: {WORKFLOW}")

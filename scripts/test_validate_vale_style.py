@@ -43,6 +43,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from private_files import needs  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CHECKER = REPO_ROOT / "scripts" / "validate_vale_style.py"
@@ -375,6 +376,7 @@ def case_workflow_runs_the_checker() -> None:
         )
 
 
+@needs("assets/tokens.json", ".vale.ini", "styles")
 def main() -> None:
     in_tempdir = (
         case_tree_wide_local_binding_rejected,

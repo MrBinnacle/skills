@@ -35,6 +35,7 @@ REPO_ROOT = SCRIPT_DIR.parent
 sys.path.insert(0, str(SCRIPT_DIR))
 import validate_conformance as conformance  # noqa: E402
 import validate_scoreboard as scoreboard  # noqa: E402
+from private_files import needs  # noqa: E402
 
 FAILURES: list[str] = []
 NOTES: list[str] = []
@@ -325,6 +326,7 @@ def case_cannot_check_is_distinct_from_pass(root: Path) -> None:
         )
 
 
+@needs("SECURITY.md")
 def case_a_clean_run_says_cannot_check_is_not_a_pass() -> None:
     """On the live tree the run is green. The green line must still say how
     many cells it did not verify."""
@@ -2742,6 +2744,7 @@ def case_o9_missing_section_is_red(root: Path) -> None:
     check("O9 is FAIL when RETIRED.md lost its On watch section", verdict == "FAIL", line)
 
 
+@needs("SECURITY.md")
 def case_o9_live_tree_has_the_section() -> None:
     result = run_checker(REPO_ROOT)
     check(
@@ -2905,6 +2908,7 @@ def security_section(root: Path) -> str:
     return rest if end == -1 else rest[:end]
 
 
+@needs("SECURITY.md")
 def case_obligations_match_the_security_section() -> None:
     section = security_section(REPO_ROOT)
     stated = OBLIGATION_RE.findall(section)
@@ -2921,6 +2925,7 @@ def case_obligations_match_the_security_section() -> None:
     )
 
 
+@needs("SECURITY.md")
 def case_version_is_declared_once() -> None:
     text = (REPO_ROOT / "SECURITY.md").read_text(encoding="utf-8")
     declarations = re.findall(r"This edition is `conformance v\d+`", text)
@@ -2940,6 +2945,7 @@ def case_version_is_declared_once() -> None:
     )
 
 
+@needs("SECURITY.md")
 def case_trial_exit_date_agrees_everywhere() -> None:
     date = conformance.TRIAL_EXIT_DATE
     security = (REPO_ROOT / "SECURITY.md").read_text(encoding="utf-8")
@@ -2954,6 +2960,7 @@ def case_trial_exit_date_agrees_everywhere() -> None:
     )
 
 
+@needs("SECURITY.md")
 def case_o5_is_not_promised_as_ci() -> None:
     section = security_section(REPO_ROOT)
     check(
@@ -2969,6 +2976,7 @@ def case_o5_is_not_promised_as_ci() -> None:
 # ---------------------------------------------------------------------------
 
 
+@needs("SECURITY.md")
 def case_live_tree_is_checked_and_conforms() -> None:
     result = run_checker(REPO_ROOT)
     check(

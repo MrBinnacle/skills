@@ -26,6 +26,7 @@ MALFORMED_APPLICABILITY = SCRIPT_DIR / "fixtures" / "card-malformed-applicabilit
 
 sys.path.insert(0, str(SCRIPT_DIR))
 import validate_card_files  # noqa: E402
+from private_files import needs  # noqa: E402
 
 FAILURES: list[str] = []
 
@@ -1099,6 +1100,7 @@ def case_live_thin_labels_match_the_counts() -> None:
     )
 
 
+@needs(".github/workflows/links.yml")
 def case_linkcheck_lane_runs_checker() -> None:
     workflow = (REPO_ROOT / ".github" / "workflows" / "links.yml").read_text(
         encoding="utf-8"

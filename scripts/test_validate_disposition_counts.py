@@ -37,6 +37,7 @@ REPO_ROOT = SCRIPT_DIR.parent
 
 sys.path.insert(0, str(SCRIPT_DIR))
 import validate_disposition_counts as disposition_counts  # noqa: E402
+from private_files import needs  # noqa: E402
 
 FAILURES: list[str] = []
 
@@ -99,6 +100,7 @@ def conforming_catalog() -> str:
     )
 
 
+@needs("dispositions/2026-08-15-S295-admission-triage.md")
 def case_live_tree_passes() -> None:
     result = run(REPO_ROOT)
     check(
@@ -108,6 +110,7 @@ def case_live_tree_passes() -> None:
     )
 
 
+@needs("dispositions/2026-08-15-S295-admission-triage.md")
 def case_live_expected_derived_from_tree() -> None:
     # The expected counts come from the live record through the check's own
     # parser; the stated counts come from the live README through its parser.

@@ -56,6 +56,7 @@ WORKFLOW = REPO_ROOT / ".github" / "workflows" / "tests.yml"
 
 sys.path.insert(0, str(SCRIPT_DIR))
 import validate_brand_kit as kit  # noqa: E402
+from private_files import needs  # noqa: E402
 
 FAILURES: list[str] = []
 
@@ -901,6 +902,7 @@ def case_missing_hex_surface_block_refused(tmp: Path) -> None:
     )
 
 
+@needs("assets/tokens.json")
 def case_live_stylesheet_surface_is_not_vacuous() -> None:
     """Non-vacuity for the surface this change added, against what ships.
 
@@ -1151,6 +1153,7 @@ def case_png_decoder_reads_every_filter() -> None:
     check("the PNG decoder reads RGBA through all five filters", got_rgba == expected, str(got_rgba))
 
 
+@needs("assets/tokens.json")
 def case_live_raster_icons_are_checked() -> None:
     """Non-vacuity against what ships: both site icons are named and decode."""
     tokens = json.loads((REPO_ROOT / "assets" / "tokens.json").read_text(encoding="utf-8"))
@@ -1492,6 +1495,7 @@ def case_missing_token_file_refused(tmp: Path) -> None:
 # --------------------------------------------------------------------------
 # The live tree.
 # --------------------------------------------------------------------------
+@needs("assets/tokens.json")
 def case_live_tree_passes() -> None:
     expect_pass("the live repository passes", REPO_ROOT)
 
@@ -1545,6 +1549,7 @@ def case_live_banners_carry_no_instrument_palette() -> None:
         )
 
 
+@needs("assets/tokens.json")
 def case_live_light_neutrals_are_declared() -> None:
     """The gap that blocked the hex check: a light banner with no tokens."""
     tokens = json.loads((REPO_ROOT / "assets" / "tokens.json").read_text(encoding="utf-8"))
@@ -1558,6 +1563,7 @@ def case_live_light_neutrals_are_declared() -> None:
     )
 
 
+@needs("assets/tokens.json")
 def case_live_published_digest_matches_the_live_list() -> None:
     """The value MrBinnacle/skill-harness#462 vendors against, checked at source."""
     tokens = json.loads((REPO_ROOT / "assets" / "tokens.json").read_text(encoding="utf-8"))
@@ -1571,6 +1577,7 @@ def case_live_published_digest_matches_the_live_list() -> None:
     )
 
 
+@needs("assets/tokens.json")
 def case_live_prose_surface_reads_the_whole_tree() -> None:
     """Non-vacuity for the widest surface, against what ships.
 
@@ -1611,6 +1618,7 @@ def case_live_prose_surface_reads_the_whole_tree() -> None:
     )
 
 
+@needs("assets/tokens.json")
 def case_live_notes_grant_no_permission_no_checker_implements() -> None:
     """#265: a note may not grant a permission that no checker enforces.
 
@@ -1670,6 +1678,7 @@ def case_live_notes_grant_no_permission_no_checker_implements() -> None:
     )
 
 
+@needs("assets/tokens.json")
 def case_live_site_is_a_claim_surface() -> None:
     """Both blocks read the shipped page, and the scanner sees its real text."""
     tokens = json.loads((REPO_ROOT / "assets" / "tokens.json").read_text(encoding="utf-8"))
@@ -1700,6 +1709,7 @@ def case_live_site_is_a_claim_surface() -> None:
     )
 
 
+@needs(".github/workflows/tests.yml")
 def case_workflow_runs_the_checker() -> None:
     workflow = WORKFLOW.read_text(encoding="utf-8")
     for fragment in (

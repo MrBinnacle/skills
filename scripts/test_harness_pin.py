@@ -38,6 +38,7 @@ WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 from validate_standing_costs import PINNED_HARNESS_VERSION  # noqa: E402
+from private_files import needs  # noqa: E402
 
 FAILURES: list[str] = []
 
@@ -182,6 +183,7 @@ def case_fixtures() -> None:
         )
 
 
+@needs(".github/workflows/tests.yml")
 def case_real_workflows() -> None:
     total = 0
     for path in sorted(WORKFLOWS.glob("*.yml")):
@@ -196,6 +198,7 @@ def case_real_workflows() -> None:
     check("at least one workflow step acquires skill-harness", total >= 1, f"found {total}")
 
 
+@needs(".github/workflows/tests.yml")
 def case_suite_is_wired_into_tests_yml() -> None:
     text = (WORKFLOWS / "tests.yml").read_text(encoding="utf-8")
     check(

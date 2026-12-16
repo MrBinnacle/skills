@@ -36,6 +36,7 @@ WORKFLOW = REPO_ROOT / ".github" / "workflows" / "tests.yml"
 sys.path.insert(0, str(SCRIPT_DIR))
 import validate_card_files as card_files  # noqa: E402
 import validate_eval_corpora as corpora  # noqa: E402
+from private_files import needs  # noqa: E402
 
 FAILURES: list[str] = []
 
@@ -622,6 +623,7 @@ def case_every_live_corpus_names_its_card() -> None:
     check("every live corpus names its card's frontmatter name", not mismatched, "; ".join(mismatched))
 
 
+@needs(".github/workflows/tests.yml")
 def case_workflow_runs_the_checker() -> None:
     """A checker no job runs is a checker that never fails."""
     workflow = WORKFLOW.read_text(encoding="utf-8")
