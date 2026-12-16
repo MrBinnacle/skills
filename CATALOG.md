@@ -167,14 +167,14 @@ Choose a card by the problem you need to solve. The names in the first column ar
 
 | Card | What it does |
 |---|---|
-| [`im-down`](skills/engineering/im-down/SKILL.md) | **Save a verified session handoff.** Writes the session's closing state as a packet the receiver can validate. |
-| [`im-up`](skills/engineering/im-up/SKILL.md) | **Resume a session from a verified handoff.** A session start checks the previous session's stated paths, predicates, and sequence against the repository. |
+| [`im-down`](skills/engineering/im-down/SKILL.md) | **Save a session handoff.** Writes the session's closing state as a packet the receiver can validate. |
+| [`im-up`](skills/engineering/im-up/SKILL.md) | **Resume a session from a handoff.** A session start checks the previous session's stated paths, predicates, and sequence against the repository. |
 | [`closure-mode`](skills/engineering/closure-mode/SKILL.md) | **Verify work before starting the next phase.** Runs the verification list at a boundary instead of handing it back as options. |
 | [`decision-rights`](skills/orchestration/decision-rights/SKILL.md) | **Set decision rights for agent handoffs.** Separates what the reader may re-examine from what the handoff has settled. |
 | [`disposition-schema`](skills/orchestration/disposition-schema/SKILL.md) | **Consolidate parallel agent reviews.** Fixes the output shape so parallel reviews can be compared. |
 | [`halt-as-deliverable`](skills/engineering/halt-as-deliverable/SKILL.md) | **Report a blocked validation.** Records a halt by your own gate as the result, rather than routing around it. |
 
-For Claude Code session handoffs, use `im-down` and `im-up` as a pair. They require project configuration and run by hand; `im-down` can commit session state. Read both procedures before using them. Pi has a separate [session-packet extension](mechanisms/session-packet/README.md) with different close and open behavior.
+For Claude Code session handoffs, use `im-down` and `im-up` as a pair. They require project configuration and run by hand; `im-down` can commit session state. Read both procedures before using them. Pi has a separate [session-packet extension](mechanisms/session-packet/README.md) with different close and open behavior. A passing packet check is not proof that all checks ran against the state being accepted; the released tools have known revision-binding and cache limitations. Verify the current repository state independently before acting on a packet.
 
 ## Evidence records
 
