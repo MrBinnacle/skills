@@ -18,9 +18,9 @@ Most of what lands is Markdown. Every card also ships an `evals/evals.json`, and
 and `im-up` cards ship the Python scripts their own procedures call. Those scripts run only
 when you run them.
 
-No card here has evidence that it helps. Where a card carries a controlled result, that result is
+No card has a conclusive controlled result showing that it improves agent performance. Where a card carries a controlled result, that result is
 `CANT_TELL_YET`. Most carry a dated record of the failure that produced them and no screen, and
-some carry neither. Which card is in which state comes from the cards' own `EVIDENCE.md` records,
+some carry neither. A record can establish the failure and a remedy without establishing that loading the card changes an agent's behavior. Which card is in which state comes from the cards' own `EVIDENCE.md` records,
 and the [card evidence](#card-evidence) table marks it card by card rather than tallying it. What
 every card does carry is a pre-registered retirement trigger: the specific change that would
 remove the failure the card addresses, named in advance. Membership is governed by the
@@ -143,7 +143,7 @@ decision and why a thin card runs by hand rather than leaving the published set.
 
 ### Find a skill by task
 
-Choose a card by the problem you need to solve. The names in the first column are the installed identifiers, not the product titles. See [which cards load in every session](#which-cards-load-in-every-session) before choosing how to invoke one. The [Card map](#card-map) groups the same cards by form.
+Choose a card by the problem you need to solve. You can read the instructions and use them in an ordinary review before installing anything. The names in the first column are the installed identifiers, not the product titles. See [which cards load in every session](#which-cards-load-in-every-session) before choosing how to invoke one. The [Card map](#card-map) groups the same cards by form.
 
 ### A tool, test or agent reports success over wrong work
 
