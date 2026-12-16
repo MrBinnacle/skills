@@ -98,8 +98,8 @@ probe that never ran. Put a known-good case in the batch and require it to come
 back positive:
 
 ```sh
-# A probe: does file ${1} carry $MARKER? grep exits 1 on no match, 2+ on an error.
-probe() { if grep -q -- "$MARKER" "${1}"; then echo HIT; else case $? in 1) echo MISS;; *) echo ERROR;; esac; fi; }
+# grep: 1 means no match; 2+ means error.
+probe() { [ "${1}" != - ] || set -- ./-; if grep -q -- "$MARKER" "${1}"; then echo HIT; else case $? in 1) echo MISS;; *) echo ERROR;; esac; fi; }
 
 # WRONG — a mistyped $MARKER prints MISS for every readable path, the same line as a true negative
 for p in "$SUSPECT_1" "$SUSPECT_2"; do echo "$(probe "$p") $p"; done

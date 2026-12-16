@@ -34,22 +34,26 @@ def right_example() -> str:
     return "\n".join(probe + lines[starts[0] + 1 :]) + "\n"
 
 
-def run(script: str, marker: str, control: str, s1: str, s2: str) -> tuple[int, list[str]]:
+def run(script: str, marker: str, control: str, s1: str, s2: str,
+        literal_dash: bool = True, stdin: str = "") -> tuple[int, list[str]]:
     work = tempfile.mkdtemp(prefix="vc-")
     try:
         files = {"good.txt": "MARK-OK\n", "hit.txt": "MARK-OK\n", "plain.txt": "nothing\n",
                  "-hit.txt": "MARK-OK\n", "hgood.txt": "x -flag\n", "hhit.txt": "-flag\n"}
+        if literal_dash:
+            files["-"] = "MARK-OK\n"
         for name, body in files.items():
             Path(work, name).write_text(body, encoding="utf-8")
         os.mkdir(os.path.join(work, "adir"))
         env = {**os.environ, "MARKER": marker, "KNOWN_GOOD": control, "SUSPECT_1": s1, "SUSPECT_2": s2}
-        proc = subprocess.run(["sh", "-c", script], cwd=work, env=env, capture_output=True, text=True, timeout=30)
+        proc = subprocess.run(["sh", "-c", script], cwd=work, env=env, input=stdin, capture_output=True, text=True, timeout=30)
         return proc.returncode, proc.stdout.splitlines()
     finally:
         shutil.rmtree(work)
 
 
 # name, MARKER, KNOWN_GOOD, SUSPECT_1, SUSPECT_2, expected exit, expected stdout lines
+# Optional final fields override literal-dash fixture presence and stdin.
 CASES = (
     ("hit and true negative", "MARK-OK", "good.txt", "hit.txt", "plain.txt", 0, ["HIT hit.txt", "MISS plain.txt"]),
     ("missing suspect fails the run", "MARK-OK", "good.txt", "hit.txt", "missing.txt", 2, ["HIT hit.txt", "ERROR missing.txt"]),
@@ -59,6 +63,8 @@ CASES = (
     ("mistyped marker voids the batch", "MARK-0K", "good.txt", "hit.txt", "plain.txt", 1, ["HARNESS BROKEN, findings void"]),
     ("hyphen-named suspect is read as a file", "MARK-OK", "good.txt", "-hit.txt", "plain.txt", 0, ["HIT -hit.txt", "MISS plain.txt"]),
     ("hyphen-led marker is read as a pattern", "-flag", "hgood.txt", "hhit.txt", "plain.txt", 0, ["HIT hhit.txt", "MISS plain.txt"]),
+    ("literal dash is a file, not empty stdin", "MARK-OK", "good.txt", "-", "plain.txt", 0, ["HIT -", "MISS plain.txt"]),
+    ("absent literal dash cannot match stdin", "MARK-OK", "good.txt", "-", "plain.txt", 2, ["ERROR -", "MISS plain.txt"], False, "MARK-OK\n"),
 )
 
 
@@ -68,8 +74,8 @@ def main() -> int:
         return 1
     script = right_example()
     failed = []
-    for name, marker, control, s1, s2, want_rc, want_out in CASES:
-        rc, out = run(script, marker, control, s1, s2)
+    for name, marker, control, s1, s2, want_rc, want_out, *extra in CASES:
+        rc, out = run(script, marker, control, s1, s2, *extra)
         if rc != want_rc or out != want_out:
             failed.append(f"{name}: exit {rc} (want {want_rc}), stdout {out} (want {want_out})")
     if failed:
