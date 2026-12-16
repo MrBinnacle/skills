@@ -67,7 +67,7 @@ deploy makes no extra API call.
 
 ```bash
 poll_deploy() {
-  url=$1 marker=$2 max_attempts=${3:-24}; attempt=1; saw_http_error=false
+  url=${1} marker=${2} max_attempts=${3:-24}; attempt=1; saw_http_error=false
   while [ "$attempt" -le "$max_attempts" ]; do
     body=$(curl -fsS "$url") && {
       case $body in *"$marker"*) echo "LIVE: new content served"; return 0;; esac

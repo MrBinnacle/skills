@@ -97,8 +97,8 @@ probe that never ran. Put a known-good case in the batch and require it to come
 back positive:
 
 ```sh
-# A probe: does file $1 carry $MARKER? A missing file prints MISS too.
-probe() { grep -q "$MARKER" "$1" 2>/dev/null && echo HIT || echo MISS; }
+# A probe: does file ${1} carry $MARKER? A missing file prints MISS too.
+probe() { grep -q "$MARKER" "${1}" 2>/dev/null && echo HIT || echo MISS; }
 
 # WRONG — a mistyped path prints MISS, the same line as a true negative
 for p in "$SUSPECT_1" "$SUSPECT_2"; do echo "$(probe "$p") $p"; done
