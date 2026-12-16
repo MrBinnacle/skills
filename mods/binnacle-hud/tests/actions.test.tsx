@@ -16,7 +16,7 @@ const pane = (placement: 'dock' | 'inline', isFocused: boolean) => ({
 type Store = Record<string, any>
 const view = (ring: 0 | 1 | 2, expand = 0) => ({ ring, expand, failed: '' })
 
-const start = async ($: any, on: any, store: Store = {}) => {
+const start = async ($: any, on: any, store: Store = {}, focus: (e: { element?: string }) => object = () => ({ value: {} })) => {
   const versions: Record<string, number> = {}
   on('command.register', () => ({ value: { command: 'hud' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -27,7 +27,7 @@ const start = async ($: any, on: any, store: Store = {}) => {
     versions[e.key] = (versions[e.key] ?? 0) + 1
     return { value: { isSet: true, version: versions[e.key] } }
   })
-  on('ui.focus', { plugin: '*' }, () => ({ value: {} }))
+  on('ui.focus', { plugin: '*' }, (_: unknown, e: { element?: string }) => focus(e))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 }
 
@@ -124,6 +124,41 @@ test('the key line follows the ring: the field shows the Enter hint, a button do
   expect(store.view.ring).toBe(2)
   ui = await $.ui.mount(pane('dock', true))
   expect(await shown(ui)).not.toContain('enter keeps it')
+})
+
+// On a button, the host gives a key no hotkey takes to Claude's prompt (native,
+// 2.1.348). The README has the person remove a line and type the new wording.
+for (const [name, memory, button] of [
+  ['the only line', ['ship slice 1'], 'k-1'],
+  ['a line past the ninth', Array.from({ length: 11 }, (_, i) => `line ${i}`), 'k-0'],
+] as const) {
+  test(`removing ${name} puts the ring on the field, and the key line says so`, async ($, on) => {
+    const store: Store = { view: view(2), memory: [...memory] }
+    const moves: unknown[] = []
+    await start($, on, store, e => { moves.push(e.element); return { value: {} } })
+    let ui = await $.ui.mount(pane('dock', true))
+    expect(await shown(ui)).toContain('esc or any other key: prompt')
+    await ui.press({ key: button })
+    expect(store.memory.length).toBe(memory.length - 1)
+    expect(moves).toEqual(['thought'])
+    expect(store.view.ring).toBe(1)
+    await ui.unmount()
+    ui = await $.ui.mount(pane('dock', true))
+    expect(await shown(ui)).not.toContain('any other key')
+    expect(await shown(ui)).toContain('enter keeps it')
+  })
+}
+
+test('a refused move still removes the line, and the key line keeps naming the prompt', async ($, on) => {
+  const store: Store = { view: view(2), memory: ['ship slice 1'] }
+  await start($, on, store, () => ({ deny: 'planted' }))
+  let ui = await $.ui.mount(pane('dock', true))
+  await ui.press({ key: 'k-1' })
+  expect(store.memory).toEqual([])
+  expect(store.view.ring).toBe(2)
+  await ui.unmount()
+  ui = await $.ui.mount(pane('dock', true))
+  expect(await shown(ui)).toContain('esc or any other key: prompt')
 })
 
 // A click hands the ring to the first focusable element drawn, not to the
