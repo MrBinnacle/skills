@@ -122,9 +122,14 @@
         <span>The deploy went out. The page still serves the old build.</span>
       </p>
       <p>Each of these happened in real work with a coding agent. This repository is what got built in response.</p>
-      <p class="actions"><a href="hud.html">Binnacle HUD</a> <a href="#verify-gate">See a guard fire in Pi</a> <a href="#packages">Explore cards</a> <a href="#install">Before you install Binnacle HUD</a></p>
+      <p>Choose the problem you want to solve:</p>
       <ul class="parts">
-        <li><strong>Guards</strong> are code that runs on the agent’s action, so nothing depends on the agent remembering an instruction. <span class="runs">Runs in <a href="https://pi.dev">Pi</a>.</span></li>
+        <li><a href="hud.html">Keep a thought while your agent works</a>. Binnacle HUD for Claude Code and Pi.</li>
+        <li><a href="#verify-gate">See a check-before-done guard in action</a>. Run the scripted Pi demo without an API key.</li>
+        <li><a href="#packages">Find a skill for a specific failure</a>. Read a card before installing it.</li>
+      </ul>
+      <ul class="parts">
+        <li><strong>Guards</strong> run on agent events. They do not depend on the agent remembering an instruction. <span class="runs">Runs in <a href="https://pi.dev">Pi</a>.</span></li>
         <li><strong>Cards</strong> are instructions an agent loads for one specific mistake. <span class="runs">Runs in Claude Code and Pi.</span></li>
         <li><strong>Mods</strong> add to Claude Code’s own interface. <span class="runs">Runs in Claude Code.</span></li>
       </ul>
@@ -207,14 +212,14 @@
       </div>
       <div class="route">
         <h2>Install in Pi</h2>
-        <p>Use <a href="https://github.com/MrBinnacle/skills#pi">the install command in the README</a>.</p>
+        <p>Choose <a href="https://github.com/MrBinnacle/skills#pi">the full package</a> or read <a href="https://github.com/MrBinnacle/skills#try-just-the-verification-guard">the instructions to select only the verification guard in Pi 1.7.0</a>.</p>
       </div>
     </section>
 
     <section class="kept">
       <h2>How it is kept</h2>
       <p><a href="https://github.com/MrBinnacle/skills/blob/main/ADMISSION.md">ADMISSION.md</a> is the rule for which cards get in, and <a href="https://github.com/MrBinnacle/skills/blob/main/RETIRED.md">RETIRED.md</a> lists the ones that left. The <a href="https://github.com/MrBinnacle/skills/blob/main/docs/product/runtime-delivery-matrix.md">runtime delivery matrix</a> records which installs were checked, on what, and when. The <a href="https://github.com/MrBinnacle/skills/blob/main/CHANGELOG.md">changelog</a> says what each version changed.</p>
-      <p>A version promises the install path, a card's name and the card format. The set of cards is not part of the promise: cards are added and retired in minor releases, so what you can install is expected to change. Renaming a card is a major release, because you install a card by its name. <a href="https://github.com/MrBinnacle/skills/blob/main/docs/adr/0002-a-release-is-a-delivery-event.md">The first decision record</a> says why, and <a href="https://github.com/MrBinnacle/skills/blob/main/docs/adr/0003-a-cards-name-is-part-of-the-declared-surface.md">a second one</a> says why the name is part of it.</p>
+      <p>A version promises the install path, a card's name and the card format. The set of cards is not part of the promise: cards are added and retired in minor releases, so what you can install is expected to change. Changing an installed card name is a major release if it breaks the installed command or path. Public-facing titles can change without changing the installed name. <a href="https://github.com/MrBinnacle/skills/blob/main/docs/adr/0002-a-release-is-a-delivery-event.md">The first decision record</a> says why, and <a href="https://github.com/MrBinnacle/skills/blob/main/docs/adr/0003-a-cards-name-is-part-of-the-declared-surface.md">a second one</a> says why the name is part of it.</p>
       <ul class="isnt">
         <li><a href="https://github.com/MrBinnacle/skills/blob/main/CATALOG.md#not-a-catalog"><svg class="icon" aria-hidden="true" focusable="false" width="20" height="20"><use href="#ph-prohibit"/></svg>Not a catalog</a></li>
         <li><a href="https://github.com/MrBinnacle/skills/blob/main/CATALOG.md#not-proof-that-these-skills-work"><svg class="icon" aria-hidden="true" focusable="false" width="20" height="20"><use href="#ph-prohibit"/></svg>Not proof that these skills work</a></li>
