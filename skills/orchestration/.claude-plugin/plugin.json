@@ -6,6 +6,7 @@
     "name": "MrBinnacle",
     "url": "https://github.com/MrBinnacle"
   },
+  "license": "MIT",
   "skills": [
     "./decision-rights",
     "./disposition-schema",
