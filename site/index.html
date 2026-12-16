@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>MRBINNACLE / skills</title>
-  <meta name="description" content="When your coding agent repeats a mistake: guards that fire on its actions in Pi, skill cards for Claude Code and Pi, and Claude Code mods.">
-  <meta property="og:description" content="When your coding agent repeats a mistake: guards that fire on its actions in Pi, skill cards for Claude Code and Pi, and Claude Code mods.">
-  <meta name="twitter:description" content="When your coding agent repeats a mistake: guards that fire on its actions in Pi, skill cards for Claude Code and Pi, and Claude Code mods.">
-  <meta property="og:title" content="MRBINNACLE / skills">
-  <meta name="twitter:title" content="MRBINNACLE / skills">
+  <title>Coding agent skills and guards for Claude Code and Pi | MrBinnacle</title>
+  <meta name="description" content="Skills for false success checks, deployment verification, subagent research and session handoffs. Pi guards and Binnacle HUD for Claude Code and Pi.">
+  <meta property="og:description" content="Skills for false success checks, deployment verification, subagent research and session handoffs. Pi guards and Binnacle HUD for Claude Code and Pi.">
+  <meta name="twitter:description" content="Skills for false success checks, deployment verification, subagent research and session handoffs. Pi guards and Binnacle HUD for Claude Code and Pi.">
+  <meta property="og:title" content="Coding agent skills and guards for Claude Code and Pi | MrBinnacle">
+  <meta name="twitter:title" content="Coding agent skills and guards for Claude Code and Pi | MrBinnacle">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://mrbinnacle.github.io/skills/">
   <link rel="canonical" href="https://mrbinnacle.github.io/skills/">
@@ -170,12 +170,16 @@
     </section>
 
     <section class="install" id="packages">
-      <h2>What you can use</h2>
-      <p>Examples of the instruction cards for both Claude Code and Pi. These are failures they address. The <a href="https://github.com/MrBinnacle/skills/blob/main/CATALOG.md">catalog</a> records evidence and when the cards load.</p>
+      <h2>Find a skill by task</h2>
+      <p>Choose a task below. Each link opens the card or its setup instructions. The <a href="https://github.com/MrBinnacle/skills/blob/main/CATALOG.md">catalog</a> records the installed names, evidence and when the cards load.</p>
       <ul class="parts">
-        <li><strong>Engineering</strong> — <a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/vacuous-check/SKILL.md">vacuous-check</a>: a check passes on the wrong evidence. <a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/stale-deploy/SKILL.md">stale-deploy</a> (by hand): a deployment check matches the old build.</li>
-        <li><strong>Orchestration</strong> — <a href="https://github.com/MrBinnacle/skills/blob/main/skills/orchestration/decision-rights/SKILL.md">decision-rights</a> (by hand): a handoff confuses settled constraints with revisable proposals. <a href="https://github.com/MrBinnacle/skills/blob/main/skills/orchestration/subagent-handback/SKILL.md">subagent-handback</a>: an agent returns claims nobody checked.</li>
-        <li><strong>Meta</strong> — <a href="https://github.com/MrBinnacle/skills/blob/main/skills/meta/dead-predicate/SKILL.md">dead-predicate</a>: a router rule cannot match but appears to work.</li>
+        <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/vacuous-check/SKILL.md">Detect false success checks</a> — a check accepts failure output.</li>
+        <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/stale-deploy/SKILL.md">Verify deployment freshness</a> — check that the new build is live (by hand).</li>
+        <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/orchestration/subagent-handback/SKILL.md">Verify subagent research</a> — check tool access, return channels and claims.</li>
+        <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/im-down/SKILL.md">Save a session handoff</a> and <a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/im-up/SKILL.md">resume from it</a> in Claude Code (by hand; project configuration required; close can commit state). For Pi, see <a href="https://github.com/MrBinnacle/skills/blob/main/mechanisms/session-packet/README.md">session-packet</a>.</li>
+        <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/pretooluse-prose/SKILL.md">Debug Claude Code PreToolUse Bash guards</a> — when a guard blocks prose that mentions a command.</li>
+        <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/pull-rebase/SKILL.md">Git pull and rebase safety</a> — check the configured pull strategy before rewriting local commits.</li>
+        <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/orchestration/decision-rights/SKILL.md">Set decision rights for agent handoffs</a> (by hand) and <a href="https://github.com/MrBinnacle/skills/blob/main/skills/meta/dead-predicate/SKILL.md">debug skill routing triggers</a>.</li>
       </ul>
       <p>Pi also loads the verify-gate, eol-guard, reviewer and session-packet extensions and Binnacle HUD. Claude Code offers the card bundles, Binnacle HUD and <a href="https://github.com/MrBinnacle/skills/blob/main/mods/tips-anywhere/README.md">tips-anywhere</a>, which brings Claude Code’s notes to the phone app.</p>
     </section>
