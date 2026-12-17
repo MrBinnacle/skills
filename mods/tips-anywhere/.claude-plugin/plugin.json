@@ -1,5 +1,6 @@
 {
   "name": "tips-anywhere",
+  "displayName": "Tips Anywhere",
   "version": "4.4.0",
   "description": "Brings the You should know side agent's heads-up notes to every Claude app, the phone and tablet included, as a question with buttons: hand it to Claude, show the details, or dismiss it",
   "types": "./types/index.d.ts",
@@ -19,6 +20,13 @@
     "name": "MrBinnacle"
   },
   "license": "MIT",
+  "keywords": [
+    "mod",
+    "mobile",
+    "notifications"
+  ],
   "repository": "https://github.com/MrBinnacle/skills",
-  "homepage": "https://github.com/MrBinnacle/skills/tree/main/mods/tips-anywhere"
+  "homepage": "https://github.com/MrBinnacle/skills/tree/main/mods/tips-anywhere",
+  "documentationUrl": "https://github.com/MrBinnacle/skills/tree/main/mods/tips-anywhere#readme",
+  "supportUrl": "https://github.com/MrBinnacle/skills/issues"
 }
