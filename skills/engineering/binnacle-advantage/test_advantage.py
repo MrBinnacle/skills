@@ -107,6 +107,34 @@ class Advantage(unittest.TestCase):
         self.assertNotIn("auth.json", out)
         self.assertIn("1 touch your code", out)
 
+    def test_the_record_kept_inside_the_checked_folder_is_not_counted_as_your_code(self):
+        state = self.code / "state"
+        env = {**os.environ, "BINNACLE_STATE_DIR": str(state)}
+        args = [sys.executable, str(TOOL), "delta", "demo", "--changelog", str(self.log), "--against", str(self.code), "--since", "1.9.0"]
+        for _ in range(3):
+            done = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", env=env)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertIn("1 touch your code", done.stdout)
+            self.assertNotIn("demo.json:", done.stdout)
+
+    def test_a_new_target_drops_matches_found_in_the_old_one(self):
+        self.delta("--since", "1.9.0")
+        other = self.root / "other"
+        other.mkdir()
+        (other / "plain.ts").write_text("nothing shared here\n", encoding="utf-8")
+        out = self.run_tool("delta", "demo", "--changelog", str(self.log), "--against", str(other))
+        self.assertNotIn("ext.ts", out)
+        self.assertFalse(any(c.get("touches") for c in self.record()["changes"].values()))
+        out = self.run_tool("delta", "demo", "--changelog", str(self.log))  # no target: the last matches stand
+        self.assertNotIn("ext.ts", out)
+
+    def test_the_same_target_keeps_its_matches(self):
+        self.delta("--since", "1.9.0")
+        out = self.delta()
+        self.assertIn("ext.ts:2", out)
+        out = self.run_tool("delta", "demo", "--changelog", str(self.log))
+        self.assertIn("ext.ts:2", out)
+
     def test_settled_changes_survive_a_second_run_and_new_wording_positions(self):
         self.delta("--since", "1.9.0")
         self.run_tool("mark", "demo", self.ids()["Renamed"], "applied", "ran the suite")

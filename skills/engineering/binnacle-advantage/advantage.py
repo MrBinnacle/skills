@@ -141,11 +141,13 @@ def names_in(text: str) -> set[str]:
     return names
 
 
-def scan(paths: list[str], wanted: set[str]) -> dict[str, list[str]]:
-    """Where each name appears in your files. Files that look like credentials are never opened."""
+def scan(paths: list[str], wanted: set[str], skip: Path | None = None) -> dict[str, list[str]]:
+    """Where each name appears in your files. Files that look like credentials are never opened.
+    The folder in skip (the tool's own record) is never read, so the record cannot count as your code."""
     hits: dict[str, list[str]] = {}
     if not wanted:
         return hits
+    skip = skip.resolve() if skip else None
     pattern = re.compile(r"(?<![\w])(" + "|".join(sorted(map(re.escape, wanted), key=len, reverse=True)) + r")(?![\w])")
     for start in paths:
         root = Path(start).expanduser()
@@ -153,9 +155,11 @@ def scan(paths: list[str], wanted: set[str]) -> dict[str, list[str]]:
             sys.exit(f"--against path not found: {root}")
         walk = [(str(root.parent), [], [root.name])] if root.is_file() else os.walk(root)
         for folder, dirs, files in walk:
-            dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not SECRET.search(d)]
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not SECRET.search(d) and Path(folder, d).resolve() != skip]
             for name in files:
                 path = Path(folder, name)
+                if skip and path.resolve().parent == skip:
+                    continue
                 if path.suffix not in TEXT or SECRET.search(name) or name.startswith(("CHANGELOG", "package-lock")):
                     continue
                 try:
@@ -240,14 +244,19 @@ def delta(args) -> int:
         sys.exit(f"No versioned changes found in {source}. Nothing was recorded.")
     latest = max((c["version"] for c in everything), key=key)
     window = [c for c in everything if key(c["version"]) > key(start)]
-    touched = scan(args.against, set().union(*(names_in(c["text"]) for c in window), set()))
+    touched = scan(args.against, set().union(*(names_in(c["text"]) for c in window), set()), state_file(args.subject).parent)
+    # Matches found against other files describe other code. Keep them only when this run checks nothing new.
+    target = sorted(str(Path(a).expanduser().resolve()) for a in args.against)
+    keep = not target or target == record.get("against")
     for change in window:
         kept = record["changes"].get(change["id"], {})
         change.update({k: kept[k] for k in ("disposition", "reason", "on") if k in kept})
         found = {n: touched[n] for n in sorted(names_in(change["text"])) if n in touched}
-        if found or kept.get("touches"):
+        if found or (keep and kept.get("touches")):
             change["touches"] = found or kept["touches"]
         record["changes"][change["id"]] = change
+    if target:
+        record["against"] = target
     record.update(baseline=record["baseline"] or start, installed=here, latest=latest)
     if args.changelog:
         record["changelog"] = args.changelog
