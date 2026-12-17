@@ -307,7 +307,7 @@ malformed URL (#408).
 /plugin install mrbinnacle-engineering
 ```
 
-The other plugins are `mrbinnacle-orchestration`, `mrbinnacle-meta`, and the two Claude Code mods
+The other plugins are `binnacle-discovery`, `mrbinnacle-orchestration`, `mrbinnacle-meta`, and the two Claude Code mods
 `binnacle-hud` and `tips-anywhere`. Install only the ones you want. Pi installs from the
 [README](README.md).
 
@@ -348,6 +348,7 @@ skills/
   engineering/     workflow disciplines for shipping software
   orchestration/   disciplines for multi-agent work
   meta/            skills about the skill system itself
+  discovery/       skills for exploring options and reopening decisions
 
 mechanisms/        Pi extensions, including the Pi Binnacle HUD
 mods/              Claude Code mods: binnacle-hud and tips-anywhere

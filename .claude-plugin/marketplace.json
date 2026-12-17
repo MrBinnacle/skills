@@ -5,7 +5,7 @@
     "url": "https://github.com/MrBinnacle/skills"
   },
   "metadata": {
-    "description": "Skill cards for specific mistakes coding agents make in real work, and Claude Code mods."
+    "description": "Skills, guards and Claude Code mods for thinking and working with coding agents."
   },
   "plugins": [
     {

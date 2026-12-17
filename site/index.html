@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Coding agent skills and guards for Claude Code and Pi | MrBinnacle</title>
-  <meta name="description" content="Skills for false success checks, deployment verification, subagent research and session handoffs. Pi guards and Binnacle HUD for Claude Code and Pi.">
-  <meta property="og:description" content="Skills for false success checks, deployment verification, subagent research and session handoffs. Pi guards and Binnacle HUD for Claude Code and Pi.">
-  <meta name="twitter:description" content="Skills for false success checks, deployment verification, subagent research and session handoffs. Pi guards and Binnacle HUD for Claude Code and Pi.">
-  <meta property="og:title" content="Coding agent skills and guards for Claude Code and Pi | MrBinnacle">
-  <meta name="twitter:title" content="Coding agent skills and guards for Claude Code and Pi | MrBinnacle">
+  <title>Agent skills, guards and developer tools | MrBinnacle</title>
+  <meta name="description" content="Explore possibilities, apply new capabilities, work alongside coding agents and verify their work. Skills and developer tools for Claude Code and Pi.">
+  <meta property="og:description" content="Explore possibilities, apply new capabilities, work alongside coding agents and verify their work. Skills and developer tools for Claude Code and Pi.">
+  <meta name="twitter:description" content="Explore possibilities, apply new capabilities, work alongside coding agents and verify their work. Skills and developer tools for Claude Code and Pi.">
+  <meta property="og:title" content="Agent skills, guards and developer tools | MrBinnacle">
+  <meta name="twitter:title" content="Agent skills, guards and developer tools | MrBinnacle">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://mrbinnacle.github.io/skills/">
   <link rel="canonical" href="https://mrbinnacle.github.io/skills/">
@@ -116,23 +116,48 @@
     <!-- Copy below is README.md's own wording (opening, Binnacle HUD, See a guard fire, Install, How it is kept, Contribute). Change it there first. -->
     <section class="hero">
       <h1>Less prompting. Better plumbing.</h1>
-      <p class="incidents">
-        <span>The agent says “Done.” It never ran the tests.</span>
-        <span>The check passed. It could not have failed.</span>
-        <span>The deploy went out. The page still serves the old build.</span>
-      </p>
-      <p>Each of these happened in real work with a coding agent. This repository is what got built in response.</p>
-      <p>Choose the problem you want to solve:</p>
+      <p>Tools for thinking and working with coding agents.</p>
+      <p>Explore possibilities you haven't considered. Reconsider decisions when circumstances change. Put new technological capabilities to work. Keep your thoughts separate from the agent's execution, and check the work before calling it done.</p>
+      <p>Built from real work with coding agents, for use in real projects.</p>
+      <p>Choose what you want to accomplish.</p>
       <ul class="parts">
-        <li><a href="hud.html">Keep a thought while your agent works</a>. Binnacle HUD for Claude Code and Pi.</li>
-        <li><a href="#verify-gate">See a check-before-done guard in action</a>. Run the scripted Pi demo without an API key.</li>
-        <li><a href="#packages">Find a skill for a specific failure</a>. Read a card before installing it.</li>
+        <li><a href="#binnacle-discovery">Think beyond the current approach</a>. Binnacle Discovery.</li>
+        <li><a href="#binnacle-advantage">Put newly released capabilities to work</a>. Binnacle Advantage.</li>
+        <li><a href="hud.html">Keep a thought while your agent works</a>. Binnacle HUD.</li>
+        <li><a href="#verify-gate">Check work before accepting it</a>. Engineering cards and guards.</li>
+        <li><a href="https://github.com/MrBinnacle/skills/blob/main/CATALOG.md#boundaries-and-handoffs">Carry work across sessions</a>. Session handoff.</li>
       </ul>
+      <p>Skills provide reusable methods. Guards respond to agent events. Interface extensions change how you work alongside the agent.</p>
+    </section>
+
+    <section class="feature" id="binnacle-discovery" aria-labelledby="discovery-h">
+      <h2 id="discovery-h">Binnacle Discovery</h2>
+      <p><strong>Explore what you haven't considered.</strong></p>
+      <p>Two skills in the <code>binnacle-discovery</code> plugin:</p>
       <ul class="parts">
-        <li><strong>Guards</strong> run on agent events. They do not depend on the agent remembering an instruction. <span class="runs">Runs in <a href="https://pi.dev">Pi</a>.</span></li>
-        <li><strong>Cards</strong> are instructions an agent loads for one specific mistake. <span class="runs">Runs in Claude Code and Pi.</span></li>
-        <li><strong>Mods</strong> add to Claude Code’s own interface. <span class="runs">Runs in Claude Code.</span></li>
+        <li>What Else? Discover overlooked possibilities, explanations and approaches. Try <code>/what-else what could we do with what we already have?</code></li>
+        <li>Reconsider. Find out whether the reasons behind an existing decision still hold. Try <code>/reconsider do we still need our custom runner?</code></li>
       </ul>
+      <p>Invoke either skill when you need it, then ask in your own words. In Pi, use <code>/skill:what-else</code> or <code>/skill:reconsider</code>. Both are explicitly invoked, not always-on instructions.</p>
+      <p>To get them, run this at the prompt of a Claude Code terminal session, version 2.1.275 or later:</p>
+      <div class="commands">
+        <kbd>/plugin install binnacle-discovery --marketplace https://github.com/<wbr>MrBinnacle/<wbr>skills.git</kbd>
+      </div>
+      <p>The Pi package includes them. For an older Claude Code, see <a href="#host-install">the install steps</a>.</p>
+      <p>The What Else method helped drop an unsupported cost-waste flag. Reconsider narrowed a claim about guard coverage. Both methods were applied by hand. Neither skill has demonstrated superiority to asking a plain question. See the <a href="https://github.com/MrBinnacle/skills/blob/main/skills/discovery/what-else/EVIDENCE.md">What Else evidence</a> and <a href="https://github.com/MrBinnacle/skills/blob/main/skills/discovery/reconsider/EVIDENCE.md">Reconsider evidence</a> for host versions and test limits.</p>
+    </section>
+
+    <section class="feature" id="binnacle-advantage" aria-labelledby="advantage-h">
+      <h2 id="advantage-h">Binnacle Advantage</h2>
+      <p><strong>Your tools have improved. Put those improvements to work.</strong></p>
+      <p>Start with a new release or technological advancement. Investigate what changed, identify what matters to your projects, and implement and verify useful improvements within your authorized environment.</p>
+      <p>The objective is to get something working better than before.</p>
+      <p>Try <code>/binnacle-advantage the latest Pi update</code> in Claude Code or <code>/skill:binnacle-advantage the latest Pi update</code> in Pi. The <a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/binnacle-advantage/EVIDENCE.md">Advantage evidence</a> records the changelog trial and its limits.</p>
+      <p>It comes with the engineering cards:</p>
+      <div class="commands">
+        <kbd>/plugin install mrbinnacle-engineering --marketplace https://github.com/<wbr>MrBinnacle/<wbr>skills.git</kbd>
+      </div>
+      <p>The Pi package includes it. For an older Claude Code, see <a href="#host-install">the install steps</a>.</p>
     </section>
 
     <section class="feature" id="binnacle-hud" aria-labelledby="feature-h">
@@ -209,7 +234,7 @@
           <kbd>/plugin marketplace add https://github.com/<wbr>MrBinnacle/skills.git</kbd>
           <kbd>/plugin install mrbinnacle-engineering</kbd>
         </div>
-        <p>Install <code>mrbinnacle-orchestration</code>, <code>mrbinnacle-meta</code>, <code>binnacle-hud</code> and <code>tips-anywhere</code> the same way if you want them. They appear after <code>/reload-plugins</code>. If you install both <code>binnacle-hud</code> and <code>tips-anywhere</code>, do not choose <strong>Hand to Claude</strong> on the phone: Claude can get the note twice.</p>
+        <p>Install <code>binnacle-discovery</code>, <code>mrbinnacle-orchestration</code>, <code>mrbinnacle-meta</code>, <code>binnacle-hud</code> and <code>tips-anywhere</code> the same way if you want them. They appear after <code>/reload-plugins</code>. If you install both <code>binnacle-hud</code> and <code>tips-anywhere</code>, do not choose <strong>Hand to Claude</strong> on the phone: Claude can get the note twice.</p>
       </div>
       <div class="route">
         <h2>Install in Pi</h2>

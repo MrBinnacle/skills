@@ -9,21 +9,84 @@
 
 Less prompting. Better plumbing.
 
-The agent says "Done." It never ran the tests.<br>
-The check passed. It could not have failed.<br>
-The deploy went out. The page still serves the old build.
+Tools for thinking and working with coding agents.
 
-Each of these happened in real work with a coding agent. This repository is what got built in response.
+Explore possibilities you haven't considered. Reconsider decisions when circumstances change. Put new technological capabilities to work. Keep your thoughts separate from the agent's execution, and check the work before calling it done.
 
-Choose the problem you want to solve:
+Built from real work with coding agents, for use in real projects.
 
-- [Keep a thought while your agent works](https://mrbinnacle.github.io/skills/hud.html). Binnacle HUD for Claude Code and Pi.
-- [See a check-before-done guard in action](#see-a-guard-fire). Run the scripted Pi demo without an API key.
-- [Find a skill for a specific failure](CATALOG.md#find-a-skill-by-task). Read a card before installing it.
+Choose what you want to accomplish.
 
-- **Guards** run on agent events in Pi. They do not depend on the agent remembering an instruction.
-- **Cards** are instructions an agent loads for one specific mistake.
-- **Mods** add to Claude Code's own interface.
+- [Think beyond the current approach](#binnacle-discovery). Binnacle Discovery.
+- [Put newly released capabilities to work](#binnacle-advantage). Binnacle Advantage.
+- [Keep a thought while your agent works](https://mrbinnacle.github.io/skills/hud.html). Binnacle HUD.
+- [Check work before accepting it](#see-a-guard-fire). Engineering cards and guards.
+- [Carry work across sessions](CATALOG.md#boundaries-and-handoffs). Session handoff.
+
+Skills provide reusable methods. Guards respond to agent events. Interface extensions change how you work alongside the agent.
+
+## Binnacle Discovery
+
+**Explore what you haven't considered.**
+
+Two skills in the `binnacle-discovery` plugin:
+
+- What Else? Discover overlooked possibilities, explanations and approaches. Try `/what-else what could we do with what we already have?`
+- Reconsider. Find out whether the reasons behind an existing decision still hold. Try `/reconsider do we still need our custom runner?`
+
+Invoke either skill when you need it, then ask in your own words. In Pi, use `/skill:what-else` or `/skill:reconsider`. Both are explicitly invoked, not always-on instructions.
+
+To get them, run this at the prompt of a Claude Code terminal session, version 2.1.275 or later:
+
+```text
+/plugin install binnacle-discovery --marketplace https://github.com/MrBinnacle/skills.git
+```
+
+The [Pi package](#pi) includes them. For an older Claude Code, see [the install steps](#claude-code).
+
+The What Else method helped drop an unsupported cost-waste flag. Reconsider narrowed a claim about guard coverage. Both methods were applied by hand. Neither skill has demonstrated superiority to asking a plain question. See the [What Else evidence](skills/discovery/what-else/EVIDENCE.md) and [Reconsider evidence](skills/discovery/reconsider/EVIDENCE.md) for host versions and test limits.
+
+## Binnacle Advantage
+
+**Your tools have improved. Put those improvements to work.**
+
+Start with a new release or technological advancement. Investigate what changed, identify what matters to your projects, and implement and verify useful improvements within your authorized environment.
+
+The objective is to get something working better than before.
+
+Try `/binnacle-advantage the latest Pi update` in Claude Code or `/skill:binnacle-advantage the latest Pi update` in Pi. The [Advantage evidence](skills/engineering/binnacle-advantage/EVIDENCE.md) records the changelog trial and its limits.
+
+It comes with the engineering cards:
+
+```text
+/plugin install mrbinnacle-engineering --marketplace https://github.com/MrBinnacle/skills.git
+```
+
+The [Pi package](#pi) includes it. For an older Claude Code, see [the install steps](#claude-code).
+
+### Command examples
+
+Use these commands in Claude Code. In Pi, start each skill name with `/skill:`.
+
+```text
+/what-else surprise me
+/what-else what environments could we support?
+/what-else why does this keep happening?
+/what-else what could we build with what we already have?
+/what-else how else could we establish that this works?
+
+/reconsider why are we still doing this?
+/reconsider do we still need our custom runner?
+/reconsider our decision not to support Windows
+/reconsider the admission policy
+/reconsider given the latest release, does this constraint still make sense?
+
+/binnacle-advantage the latest Pi update
+/binnacle-advantage what can we now stop maintaining ourselves?
+/binnacle-advantage apply the latest advancements across my active projects
+/binnacle-advantage reduce my agent operating costs
+/binnacle-advantage what can I now offer customers that I couldn't before?
+```
 
 ## Binnacle HUD: a heads-up display for Claude Code and Pi
 
@@ -89,7 +152,7 @@ The command fetches the card into a temporary directory and prints a prompt. It 
 
 ### Claude Code
 
-These commands install the engineering cards. For Binnacle HUD alone, use [its install steps](mods/binnacle-hud/README.md#install-the-mod).
+These commands install the engineering cards, including Binnacle Advantage. For Binnacle Discovery, put `binnacle-discovery` in the second command. For Binnacle HUD alone, use [its install steps](mods/binnacle-hud/README.md#install-the-mod).
 
 Run these one at a time. Claude Code reads a paste of both as one malformed URL.
 
@@ -101,7 +164,7 @@ Run these one at a time. Claude Code reads a paste of both as one malformed URL.
 /plugin install mrbinnacle-engineering
 ```
 
-Install `mrbinnacle-orchestration`, `mrbinnacle-meta`, `binnacle-hud` and `tips-anywhere` the same way if you want them. They appear after `/reload-plugins`. If you install both `binnacle-hud` and `tips-anywhere`, do not choose **Hand to Claude** on the phone: Claude can get the note twice.
+Install `binnacle-discovery`, `mrbinnacle-orchestration`, `mrbinnacle-meta`, `binnacle-hud` and `tips-anywhere` the same way if you want them. They appear after `/reload-plugins`. If you install both `binnacle-hud` and `tips-anywhere`, do not choose **Hand to Claude** on the phone: Claude can get the note twice.
 
 `claude plugin details mrbinnacle-engineering` shows what a plugin adds to each session. `claude plugin uninstall mrbinnacle-engineering` removes it.
 
