@@ -17,11 +17,11 @@ When local has diverged from origin (e.g., 22 local commits + N remote commits),
 
 Any of these conditions:
 
-- `git config pull.rebase` returns `true` (globally or per-repo)
-- `git config branch.<current>.rebase` is `true`
-- A `[pull] rebase = true` block exists in `.git/config` or `~/.gitconfig`
+- `git config pull.rebase` returns `true`, `merges` or `interactive` (globally or per-repo)
+- `git config branch.<current>.rebase` is `true`, `merges` or `interactive`
+- A `[pull] rebase` entry with one of those values exists in `.git/config` or `~/.gitconfig`
 
-The `git config` manual for git 2.56.0, checked 2026-10-05, also lets both keys take `merges` and `interactive`, which rebase too.
+The `git config` manual for git 2.56.0, checked 2026-10-05, lists `true`, `merges` and `interactive` as the values of both keys that rebase. The pre-flight below lists their other spellings.
 
 The trap fires whether you pass `--no-ff` or no flag at all: the configured pull strategy is rebase, so a merge-side flag is simply ignored and your commits are rebased. **`--ff-only` is the exception**: on diverged history it refuses and rewrites nothing. Measured on git 2.56.0, 2026-10-05, in a scratch repository with `pull.rebase=true` and one local and one remote commit: `git pull --ff-only` exited 128 with `fatal: Not possible to fast-forward, aborting.`, and the local commit kept its SHA. That makes `--ff-only` a loud guard rail rather than a silent SHA rewrite, but not a usable everyday pull, since it also refuses every legitimate diverged sync.
 
@@ -32,7 +32,7 @@ git config --get pull.rebase
 git config --get branch.$(git branch --show-current).rebase
 ```
 
-If either returns `true`, do NOT use `git pull` for divergence resolution. Use the explicit two-step:
+If either returns a value that rebases, do NOT use `git pull` for divergence resolution. Every value rebases except a false literal (`false`, `no`, `off` or `0`, in any letter case) or an unset key (`--get` prints nothing and exits 1). That covers `true` and its spellings `yes`, `on` and `1`, `merges` or `m`, and `interactive` or `i` (the `git config` manual for git 2.56.0, checked 2026-12-16). Treat an empty line as rebase too: a key written with no value is true, and `--get` prints it as an empty line (measured on git 2.56.0, 2026-12-16). Use the explicit two-step:
 
 ```bash
 git fetch origin <branch>
