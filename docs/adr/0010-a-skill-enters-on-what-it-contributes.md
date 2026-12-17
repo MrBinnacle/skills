@@ -39,6 +39,10 @@ result loads only when someone calls it, so it costs nothing until it is wanted.
 card with no failure is watched for someone reaching for it: two independent requests for the job
 it did, inside the same window, bring it back.
 
+**A new bucket enters the marketplace as a mod does.** Its entry names the current release until the
+next one ships, as ADR 0009 describes for a mod, and it cannot be installed in between. Merge a new
+bucket with the release that ships it, so that window stays short.
+
 ## Considered and rejected
 
 **Separate admission rules for corrective and constructive skills.** Rejected. Many useful skills

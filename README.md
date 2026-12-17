@@ -122,7 +122,7 @@ If you only want Pi to request a check after an edit, you do not need the HUD, o
   "packages": [
     {
       "source": "git:github.com/MrBinnacle/skills@v4.4.0",
-      "extensions": ["+mechanisms/verify-gate/index.ts"],
+      "extensions": ["mechanisms/verify-gate/index.ts"],
       "skills": [],
       "prompts": [],
       "themes": []
@@ -133,7 +133,7 @@ If you only want Pi to request a check after an edit, you do not need the HUD, o
 
 Start Pi in that project, inspect the package selection with `pi config`, and review the project trust prompt before allowing its settings. Remove the entry to undo the selection. Resources from your other installed packages are unchanged; use a scratch profile if you need isolation from those too.
 
-This recipe follows [Pi 1.7.0's documented package filters](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/packages.md) and this release's manifest. The exact selective-load recipe has not yet been run. For an actual demonstration without model calls, use the [scripted guard demo](#see-a-guard-fire) above. The guard can request one continuation; it does not establish that the check is sufficient or that the work is correct.
+This recipe follows [Pi 1.7.0's documented package filters](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/packages.md) and this release's manifest. With this filter, Pi 1.7.0 (Windows), 1.8.0 and 1.10.0 (Linux) each resolved only the verification guard from v4.4.0 in a scratch profile. Removing the package entry cleared the selection. For an actual demonstration without model calls, use the [scripted guard demo](#see-a-guard-fire) above. The guard can request one continuation; it does not establish that the check is sufficient or that the work is correct.
 
 ## What is here
 

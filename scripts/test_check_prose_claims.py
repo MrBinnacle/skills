@@ -128,6 +128,36 @@ def case_group_readme_inventing_a_card_is_refused(tmp: Path) -> None:
     )
 
 
+def case_one_word_card_named_only_in_prose_is_refused(tmp: Path) -> None:
+    """A one-word card counts as named only when it links to its own SKILL.md."""
+    root = _tree(tmp)
+    readme = root / "skills" / "discovery" / "README.md"
+    text = readme.read_text(encoding="utf-8")
+    link = "[**reconsider**](reconsider/SKILL.md)"
+    if link not in text:
+        fail("case_one_word_card_named_only_in_prose_is_refused", f"anchor absent: {link!r}")
+        return
+    readme.write_text(text.replace(link, "**reconsider**"), encoding="utf-8")
+    expect_refusal(
+        "case_one_word_card_named_only_in_prose_is_refused",
+        root,
+        "does not name: reconsider",
+    )
+
+
+def case_group_readme_inventing_a_one_word_card_is_refused(tmp: Path) -> None:
+    """A linked one-word card that is not on disk."""
+    root = _tree(tmp)
+    readme = root / "skills" / "discovery" / "README.md"
+    text = readme.read_text(encoding="utf-8") + "\n- [**invented**](invented/SKILL.md) - planted.\n"
+    readme.write_text(text, encoding="utf-8")
+    expect_refusal(
+        "case_group_readme_inventing_a_one_word_card_is_refused",
+        root,
+        "enumerates a card that is not in",
+    )
+
+
 def case_documented_path_that_does_not_exist_is_refused(tmp: Path) -> None:
     """A layout block naming a directory that is not there.
 
@@ -520,6 +550,8 @@ CASES = (
     case_reworded_claim_sentence_is_refused,
     case_group_readme_omitting_a_card_is_refused,
     case_group_readme_inventing_a_card_is_refused,
+    case_one_word_card_named_only_in_prose_is_refused,
+    case_group_readme_inventing_a_one_word_card_is_refused,
     case_documented_path_that_does_not_exist_is_refused,
     case_nested_layout_is_read_with_its_indentation,
     case_edited_vendor_contract_is_refused,

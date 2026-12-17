@@ -204,8 +204,9 @@ def case_landing_page_states_the_same_promise() -> None:
         text[:400],
     )
     check(
-        "the landing page states that renaming a card is a major release",
-        bool(re.search(r"[Rr]enaming a card is a major release", text)),
+        "the landing page prices breaking installed renames as major and separates public titles",
+        "Changing an installed card name is a major release if it breaks the installed command or path." in text
+        and "Public-facing titles can change without changing the installed name." in text,
         text[:400],
     )
     check(

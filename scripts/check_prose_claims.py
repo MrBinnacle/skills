@@ -109,6 +109,10 @@ from vendor.population import (  # noqa: E402
 #: A card name as a group README writes it: bold, kebab-case.
 CARD_IN_PROSE = re.compile(r"\*\*([a-z0-9]+(?:-[a-z0-9]+)+)\*\*")
 
+#: A one-word card name is ordinary bold prose on its own, so it counts as a claim
+#: only when it links to its own SKILL.md.
+SINGLE_WORD_CARD_LINK = re.compile(r"\[\*\*([a-z0-9]+)\*\*\]\(\1/SKILL\.md\)")
+
 #: A fenced block that draws a layout. The language tag is `text` in every
 #: current instance; an untagged block is included because the claim is in the
 #: content, not the tag.
@@ -180,7 +184,8 @@ def check_group_enumerations(root: Path) -> list[str]:
     failures: list[str] = []
     for group in groups:
         on_disk = sorted(d.name for d in group.iterdir() if d.is_dir() and (d / "SKILL.md").is_file())
-        named = sorted(set(CARD_IN_PROSE.findall((group / "README.md").read_text(encoding="utf-8"))))
+        readme = (group / "README.md").read_text(encoding="utf-8")
+        named = sorted(set(CARD_IN_PROSE.findall(readme)) | set(SINGLE_WORD_CARD_LINK.findall(readme)))
         # Only names that ARE cards in this group can be enumeration claims; a
         # bold kebab-case phrase naming something else is prose, not a claim.
         declared = sorted(n for n in named if n in set(on_disk)) + sorted(
@@ -205,7 +210,7 @@ def check_group_enumerations(root: Path) -> list[str]:
 
 
 def _looks_like_a_card_claim(name: str, group: Path) -> bool:
-    """Whether a bold kebab-case name is asserting a card in THIS group.
+    """Whether a bold name is asserting a card in this group.
 
     A group README legitimately mentions a card from another group, or a tool.
     The claim under test is "this group contains this card", so a name counts
