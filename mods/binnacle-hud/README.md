@@ -65,6 +65,8 @@ Claude Code can keep sending the Memory lines that a session already had when yo
 - **In v4.3.5, the status can be wrong after you resume.** It can say "Not sent." while Claude still has the old lines. If you send Memory before your first prompt, it can say "In Claude's instructions" when the lines are not there. Do not rely on it in a resumed session.
 - **Since v4.4.0,** the HUD says "Can't confirm Memory." in a resumed session. It says the same when it first loads partway through a session, or cannot read how many prompts the session has had.
 
+**`/clear` empties the HUD. Before you run it, copy out every thought and Memory line you want to keep.** Claude Code resets each mod's session state on `/clear`, so the Log, the Memory draft, the record of your last Send, the heads-up list and any failed keeps are gone. The HUD gives no warning first, and it writes no file, so nothing brings them back. Recorded on 2026-11-28 in [#742](https://github.com/MrBinnacle/skills/pull/742), on Claude Code 2.1.332: with mod 4.3.4, the Log read "empty" after `/clear`, and a probe showed that `/clear` resets every session-state value a mod keeps. This was not run again on later versions of the mod.
+
 To stop using the old lines, start a new session or run `/clear`. In the tests below, neither carried the old lines over (`/clear` was tested only on unreleased code after v4.3.5). Earlier requests are not recalled, and the old session still has the lines if you resume it.
 
 ## Heads-ups reach Claude with no key press
@@ -157,7 +159,7 @@ If you type text after `/log`, the mod keeps nothing and asks you to use the dia
 
 - Keeping a thought starts no model turn, and the mod adds nothing to the conversation or the unfinished Claude prompt.
 - The command line and the mod's reply are part of the conversation, so neither one carries the thought.
-- The Log lasts until you leave the session. A new session starts with an empty Log. In a test on unreleased code after v4.3.5, so did a session resumed in a new Claude Code process. Copy out any thought you need before you exit.
+- The Log lasts until you leave the session or run `/clear`. A new session starts with an empty Log, and so does the conversation after `/clear`. In a test on unreleased code after v4.3.5, so did a session resumed in a new Claude Code process. Copy out any thought you need before you exit.
 - The Log keeps the newest 100 thoughts. When a new thought arrives, the oldest one is dropped. The list of thoughts that failed to save also keeps its newest 100.
 - The mod keeps the first 2000 characters of a thought or a Memory line and drops the rest. When the mod cuts a thought it kept, `/log` says so in its reply, and the HUD says so in a notice. A thought that failed to save is cut the same way, without a notice.
 - In the side panel, a long thought, a Memory line, or the details of an opened heads-up shows at most three lines, so the field stays in view. The strip shows an opened heads-up whole, because it hides the field while the heads-ups are open. This needs Claude Code 2.1.326 or later. An older Claude Code shows the whole text, because it refuses the setting that stops a row at three lines.
