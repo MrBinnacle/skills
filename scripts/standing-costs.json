@@ -32,7 +32,7 @@
     },
     "im-up": {
       "standing_cost_tokens": 0,
-      "skill_md_sha256": "0a43ca03a978706a31835aaebe3c18b1ac7c63b6739055a42cefd33baefd5ad8"
+      "skill_md_sha256": "009bbd3913dc50c3f34d0d5235b39141f1444375a0bebe18f75c9e36859d0d9e"
     },
     "mocked-stub": {
       "standing_cost_tokens": 0,

@@ -47,6 +47,73 @@ describe("validatePacket receipts", () => {
     expect(typeof receipt.checks[0]!.duration_ms).toBe("number");
   });
 
+  for (const command of ["git commit --allow-empty -qm moved", "git checkout -qb drifted"]) {
+    test(`a passing receiver check that moves the repository (${command}) is REJECTED as an assertion (MRB-350)`, async () => {
+      const { root, packetPath, text } = await soundPacket();
+      const cfg = config({ receiverChecks: [{ name: "mover", command }] });
+      const receipt = await validatePacket({ text, packetPath, mode: "receive", repoRoot: root, config: cfg, exec: nodeExec });
+      expect(receipt.verdict).toBe("REJECTED");
+      if (!("checks" in receipt)) throw new Error("unreadable receipt");
+      expect(receipt.checks[0]!.exit_code).toBe(0);
+      expect(receipt.errors.some((e) => e.startsWith("repository moved during validation"))).toBe(true);
+      expect(receipt.packet_assertions_held).toBe(false);
+      expect(receipt.failed_receiver_checks).toEqual([]);
+    });
+  }
+
+  test("a check that passes on another branch is REJECTED even when a later check moves back (MRB-350)", async () => {
+    const { root, packetPath, text } = await soundPacket();
+    const cfg = config({ receiverChecks: [
+      { name: "away", command: "git checkout -qb other" },
+      { name: "there", command: "git rev-parse HEAD" },
+      { name: "back", command: "git checkout -q main" },
+    ] });
+    const receipt = await validatePacket({ text, packetPath, mode: "receive", repoRoot: root, config: cfg, exec: nodeExec });
+    expect(receipt.verdict).toBe("REJECTED");
+    expect(receipt.errors.some((e) => e.startsWith("repository moved during validation"))).toBe(true);
+    if (!("checks" in receipt)) throw new Error("unreadable receipt");
+    expect(receipt.packet_assertions_held).toBe(false);
+    expect(receipt.checks.map((c) => c.name)).toEqual(["away"]);
+  });
+
+  test("a probe that moves the branch and a check that moves it back is REJECTED (MRB-350)", async () => {
+    const { root, packetPath } = await soundPacket();
+    const probe = "git checkout -qb other";
+    const m = extract(fixture("fixture-clean.md"));
+    m.repository = { ...m.repository, root, head: await git(root, "rev-parse", "HEAD"), branch: "main" };
+    m.tests = [];
+    m.claims = [{ id: "away", text: "probe", status: "verified", probe: { kind: "command", value: probe }, evidence: "test" }];
+    const text = renderPacket(m);
+    writeFileSync(packetPath, text);
+    const cfg = config({ trustedProbeCommands: [probe], receiverChecks: [{ name: "undo", command: "git checkout -q main" }] });
+    const receipt = await validatePacket({ text, packetPath, mode: "receive", repoRoot: root, config: cfg, exec: nodeExec });
+    expect(receipt.verdict).toBe("REJECTED");
+    if (!("checks" in receipt)) throw new Error("unreadable receipt");
+    expect(receipt.checks).toEqual([]);
+    expect(receipt.packet_assertions_held).toBe(false);
+  });
+
+  test("a trusted claim probe that moves HEAD is REJECTED in produce mode (MRB-350)", async () => {
+    const { root, packetPath } = await soundPacket();
+    const probe = "git commit --allow-empty -qm moved";
+    const m = extract(fixture("fixture-clean.md"));
+    m.repository = { ...m.repository, root, head: await git(root, "rev-parse", "HEAD"), branch: "main" };
+    m.tests = [];
+    m.claims = [{ id: "mover", text: "probe", status: "verified", probe: { kind: "command", value: probe }, evidence: "test" }];
+    const text = renderPacket(m);
+    writeFileSync(packetPath, text);
+    const cfg = config({ trustedProbeCommands: [probe] });
+    const receipt = await validatePacket({ text, packetPath, mode: "produce", repoRoot: root, config: cfg, exec: nodeExec });
+    expect(receipt.verdict).toBe("REJECTED");
+    expect(receipt.errors.some((e) => e.startsWith("repository moved during validation"))).toBe(true);
+  });
+
+  test("a receiver check that moves nothing is still ACCEPTED (MRB-350 control)", async () => {
+    const { root, packetPath, text } = await soundPacket();
+    const receipt = await validatePacket({ text, packetPath, mode: "receive", repoRoot: root, config: GREEN, exec: nodeExec });
+    expect(receipt.verdict).toBe("ACCEPTED");
+  });
+
   test("a receiver check that hangs is cut off by its timeout and fails, never read as success", async () => {
     const { root, packetPath, text } = await soundPacket();
     const limits: (number | undefined)[] = [];
