@@ -101,14 +101,14 @@ mode also carries:
 - `summary`: the same finding in plain words, last in the receipt.
 
 A verdict binds to one revision. HEAD and branch are read before the first
-claim probe, after each receiver check, and after the last one, in both modes.
-Any read that differs from the first rejects the packet, and
-`packet_assertions_held` is `false`. A check that switches branch, passes
-there, and is followed by a check that switches back is therefore rejected.
-The producer scripts apply the same reads to their checks and refuse to write
-a packet when one differs. A move made and undone inside one check or across
-the claim probes is not detected, and neither is a content change at the same
-HEAD.
+claim probe, after each command probe, after each receiver check, and after
+the last one, in both modes. At the first read that differs from the first,
+no later probe or check runs and nothing more is cached. The packet is
+rejected, and `packet_assertions_held` is `false`. A later probe or check
+therefore cannot move HEAD or branch back and hide the move. The producer
+scripts apply the same reads to their checks and refuse to write a packet
+when one differs. A move made and undone inside one probe or one check is not
+detected, and neither is a content change at the same HEAD.
 
 The verdict stays `REJECTED` either way. A defective receiver check is repaired
 by an ordinary reviewed commit to the gate; the receiver never edits the check
@@ -139,7 +139,8 @@ before it unreachable.
 
 A pass is stored only when HEAD and branch after the run still equal the
 first read. A run that ended away from it stores nothing and removes its
-entry, so a refused run never serves its pass to a later open.
+entry, and no later check runs, so no check that started on a moved revision
+can store a pass.
 
 The key is computed again after the check runs. When an input changed during
 the run, the pass is not stored, the entry under the earlier key is removed,

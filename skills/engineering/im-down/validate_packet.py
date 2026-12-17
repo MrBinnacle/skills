@@ -393,8 +393,15 @@ def validate_recorded_checks(data: dict) -> list[str]:
 
 
 def validate_repository(
-    data: dict, repo_root: Path, allowed_commands: set[str] | None = None
+    data: dict, repo_root: Path, allowed_commands: set[str] | None = None,
+    entry_identity: tuple[str, str] | None = None,
 ) -> tuple[list[str], list[str]]:
+    """Check the packet's branch, HEAD and claim probes against the tree.
+
+    With `entry_identity`, probing stops at the first command probe that ends
+    away from it (MRB-350): a later probe could move HEAD or branch back and
+    hide the move, and the caller's next identity read then sees it.
+    """
     errors: list[str] = []
     notes: list[str] = []
     allowed = allowed_commands or set()
@@ -434,6 +441,12 @@ def validate_repository(
                 )
             else:
                 notes.append(f"claim {claim.get('id')} command probe passed: {value}")
+            if entry_identity is not None and repo_identity(repo_root) != entry_identity:
+                errors.append(
+                    f"claim {claim.get('id')} command probe moved HEAD or branch; "
+                    f"no later probe or check runs: {value}"
+                )
+                break
     return errors, notes
 
 
@@ -695,9 +708,11 @@ def rerun_checks(
     check passed and its output was dropped", and the second is the true one.
 
     Caching contract (issues #368, #371): a check that declares
-    `cache_inputs` is keyed by check_cache_key on the sha256 of those inputs'
-    bytes on disk plus Python version, `git --version` and the command
-    string. The open and the close both run checks here, so they share one
+    `cache_inputs` is keyed by check_cache_key: the key version, the
+    resolved repository root, the command string, Python version,
+    `git --version` and the sha256 of those inputs' bytes on disk. A pass is
+    stored only when its key and the repository's HEAD and branch are the
+    same after the run as before it. The open and the close both run checks here, so they share one
     cache under one key rule. A key that matches its last passing run
     is not re-run; the entry is reported `cached` with the key and the time of
     the run that produced it. Only passing runs are cached. Checks with no
@@ -726,6 +741,10 @@ def rerun_checks(
         results.append(entry)
         if disagreement:
             errors.append(disagreement)
+            if repo_identity(repo_root) != entry_identity:
+                # Every later check would start on a revision the packet never
+                # named, and could move back and hide the move (MRB-350).
+                break
 
     if cache is not None and cache_path is not None:
         if force_run:
@@ -767,7 +786,7 @@ def main() -> int:
         entry_identity = repo_identity(args.repo_root.resolve()) if args.repo_root else None
         if args.repo_root:
             repo_errors, repo_notes = validate_repository(
-                data, args.repo_root.resolve(), trusted_commands(config)
+                data, args.repo_root.resolve(), trusted_commands(config), entry_identity
             )
             errors.extend(repo_errors)
             notes.extend(repo_notes)
@@ -794,6 +813,8 @@ def main() -> int:
             # switched off by omitting an argument is not a verification.
             if config is None or args.repo_root is None:
                 errors.append("receive mode requires --config and --repo-root")
+            elif repo_identity(args.repo_root.resolve()) != entry_identity:
+                pass  # a probe moved HEAD or branch; the drift read below rejects
             else:
                 checks, check_errors = rerun_checks(
                     config, args.repo_root.resolve(), entry_identity

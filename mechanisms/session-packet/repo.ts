@@ -139,6 +139,8 @@ export async function validateRepository(args: {
   headPolicy?: HeadPolicy;
   /** Consulted by the ancestor policy only. */
   squashMerged?: SquashMergeProbe;
+  /** Probing stops at the first command probe that ends away from it (MRB-350). */
+  entryIdentity?: readonly [string, string];
 }): Promise<RepositoryResult> {
   const { data, repoRoot, exec } = args;
   const allowed = new Set(args.allowedCommands ?? []);
@@ -197,6 +199,11 @@ export async function validateRepository(args: {
       const result = await shell(exec, repoRoot, value);
       if (result.code !== 0) errors.push(`claim ${claim.id} command probe failed (exit ${result.code}): ${value}`);
       else notes.push(`claim ${claim.id} command probe passed: ${value}`);
+      if (args.entryIdentity && identityDrift(args.entryIdentity, await repoIdentity(exec, repoRoot)).length) {
+        // A later probe or check could move HEAD or branch back and hide the move.
+        errors.push(`claim ${claim.id} command probe moved HEAD or branch; no later probe or check runs: ${value}`);
+        break;
+      }
     }
   }
   return { errors, notes };

@@ -1718,6 +1718,73 @@ def cache_after_move_cases():
         assert code == 2, f"a check that passed on another branch was accepted: {receipt}"
 
 
+def move_then_undo_cases():
+    """Nothing runs or stores after the first move (MRB-350, review of b22e58d).
+
+    Comparing only where a check ended left three gaps. A claim probe moved
+    the branch and a check moved it back, so no read saw a move. A check that
+    began on the moved branch and moved back cached its pass, and a later open
+    without the first check was served it. A check that passed on another
+    branch, between two that moved away and back, left packet_assertions_held
+    true. Now probing and checking stop at the first move, so the move stays
+    visible to the final read.
+    """
+    with tempfile.TemporaryDirectory() as tmp:  # probe away, check back
+        undo = {"name": "undo", "command": "git ls-files --error-unmatch result.txt && git checkout -q main",
+                "cache_inputs": ["inputs"]}
+        repo, packet, config = _branch_result_repo(tmp, [undo])
+        payload = json.loads(config.read_text(encoding="utf-8"))
+        payload["trusted_probe_commands"] = ["git checkout -q other"]
+        config.write_text(json.dumps(payload), encoding="utf-8")
+        _moving_claim_packet(packet, "git checkout -q other")
+        code, receipt = _receive_receipt(repo, config, packet)
+        assert code == 2, f"a probe move undone by a check was accepted: {receipt}"
+        assert receipt["checks"] == [], receipt
+        assert receipt["packet_assertions_held"] is False, receipt
+
+    with tempfile.TemporaryDirectory() as tmp:  # probe away, probe back
+        repo, packet, config = _branch_result_repo(tmp, [])
+        payload = json.loads(config.read_text(encoding="utf-8"))
+        payload["trusted_probe_commands"] = ["git checkout -q other", "git checkout -q main"]
+        config.write_text(json.dumps(payload), encoding="utf-8")
+        manifest, text = validator.extract(packet)
+        manifest["claims"] = [
+            {"id": c, "text": c, "status": "verified", "evidence": "test",
+             "probe": {"kind": "command", "value": v}}
+            for c, v in (("away", "git checkout -q other"), ("back", "git checkout -q main"))
+        ]
+        start = text.index(validator.START) + len(validator.START)
+        packet.write_text(text[:start] + "\n" + json.dumps(manifest, indent=2) + "\n"
+                          + text[text.index(validator.END):], encoding="utf-8")
+        code, receipt = _receive_receipt(repo, config, packet)
+        assert code == 2, f"a probe move undone by a later probe was accepted: {receipt}"
+
+    with tempfile.TemporaryDirectory() as tmp:  # began moved, then served alone
+        later = {"name": "later", "command": "git ls-files --error-unmatch result.txt && git checkout -q main",
+                 "cache_inputs": ["inputs"]}
+        repo, packet, config = _branch_result_repo(tmp, [
+            {"name": "away", "command": "git checkout -q other"}, later])
+        code, receipt = _receive_receipt(repo, config, packet)
+        assert code == 2, receipt
+        subprocess.run(["git", "checkout", "-q", "main"], cwd=repo, check=True)
+        payload = json.loads(config.read_text(encoding="utf-8"))
+        payload["receiver_checks"] = [later]
+        config.write_text(json.dumps(payload), encoding="utf-8")
+        code, receipt = _receive_receipt(repo, config, packet)
+        assert receipt["checks"][0]["status"] != "cached", (
+            f"a check that began on a moved branch cached its pass: {receipt}")
+
+    with tempfile.TemporaryDirectory() as tmp:  # away, there, back
+        repo, packet, config = _branch_result_repo(tmp, [
+            {"name": "away", "command": "git checkout -q other"},
+            {"name": "there", "command": "git ls-files --error-unmatch result.txt"},
+            {"name": "back", "command": "git checkout -q main"},
+        ])
+        code, receipt = _receive_receipt(repo, config, packet)
+        assert code == 2 and receipt["packet_assertions_held"] is False, receipt
+        assert [c["name"] for c in receipt["checks"]] == ["away"], receipt
+
+
 def producer_revision_cases():
     """A producer refuses to record checks that moved HEAD or branch (MRB-350).
 
@@ -1792,6 +1859,7 @@ if __name__ == "__main__":
     revision_binding_cases()
     cache_binding_cases()
     cache_after_move_cases()
+    move_then_undo_cases()
     producer_revision_cases()
     parity_verified, parity_message = duplication_case()
     print(parity_message)
@@ -1804,7 +1872,7 @@ if __name__ == "__main__":
               "cache-close-shared, "
               "cache-atomic, cache-path-confined, utf8-output, utf8-git-output, "
               "utf8-snapshot, utf8-close-git, check-timeout, "
-              "revision-binding, cache-binding, cache-after-move, producer-revision")
+              "revision-binding, cache-binding, cache-after-move, move-then-undo, producer-revision")
     # no-drift appears in the pass roster only when parity was actually
     # compared; a single-card install reports NOT VERIFIED above instead.
     print(roster + ", no-drift" if parity_verified else roster)

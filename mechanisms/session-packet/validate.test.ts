@@ -71,6 +71,26 @@ describe("validatePacket receipts", () => {
     const receipt = await validatePacket({ text, packetPath, mode: "receive", repoRoot: root, config: cfg, exec: nodeExec });
     expect(receipt.verdict).toBe("REJECTED");
     expect(receipt.errors.some((e) => e.startsWith("repository moved during validation"))).toBe(true);
+    if (!("checks" in receipt)) throw new Error("unreadable receipt");
+    expect(receipt.packet_assertions_held).toBe(false);
+    expect(receipt.checks.map((c) => c.name)).toEqual(["away"]);
+  });
+
+  test("a probe that moves the branch and a check that moves it back is REJECTED (MRB-350)", async () => {
+    const { root, packetPath } = await soundPacket();
+    const probe = "git checkout -qb other";
+    const m = extract(fixture("fixture-clean.md"));
+    m.repository = { ...m.repository, root, head: await git(root, "rev-parse", "HEAD"), branch: "main" };
+    m.tests = [];
+    m.claims = [{ id: "away", text: "probe", status: "verified", probe: { kind: "command", value: probe }, evidence: "test" }];
+    const text = renderPacket(m);
+    writeFileSync(packetPath, text);
+    const cfg = config({ trustedProbeCommands: [probe], receiverChecks: [{ name: "undo", command: "git checkout -q main" }] });
+    const receipt = await validatePacket({ text, packetPath, mode: "receive", repoRoot: root, config: cfg, exec: nodeExec });
+    expect(receipt.verdict).toBe("REJECTED");
+    if (!("checks" in receipt)) throw new Error("unreadable receipt");
+    expect(receipt.checks).toEqual([]);
+    expect(receipt.packet_assertions_held).toBe(false);
   });
 
   test("a trusted claim probe that moves HEAD is REJECTED in produce mode (MRB-350)", async () => {

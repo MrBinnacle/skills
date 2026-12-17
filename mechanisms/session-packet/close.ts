@@ -56,8 +56,8 @@ export async function snapshotPacket(args: {
   // while the cause is still in context, so no packet is written.
   const observedAt = utcIso(new Date());
   const entryIdentity = await repoIdentity(exec, repoRoot);
-  const { results, drift: checkDrift } = await rerunChecks(config.receiverChecks, repoRoot, exec, entryIdentity);
-  const drift = checkDrift.length ? checkDrift : identityDrift(entryIdentity, await repoIdentity(exec, repoRoot));
+  const results = await rerunChecks(config.receiverChecks, repoRoot, exec, entryIdentity);
+  const drift = identityDrift(entryIdentity, await repoIdentity(exec, repoRoot));
   if (drift.length) return { ok: false, error: `refusing to write a packet: ${drift[0]}` };
   const red = results.filter((r) => r.exit_code !== 0);
   if (red.length) {
