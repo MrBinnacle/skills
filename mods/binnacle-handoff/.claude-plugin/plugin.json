@@ -1,7 +1,7 @@
 {
   "name": "binnacle-handoff",
   "version": "4.4.0",
-  "description": "Type /handoff and what comes next. Claude writes a session packet, and one answer starts a fresh session that checks it before any work begins. Asks before /clear drops a session with no packet.",
+  "description": "Type /handoff and what comes next. Claude writes and checks a session packet, and one answer starts a fresh session that opens it with im-up. Asks before /clear drops a session with no handoff.",
   "types": "./types/index.d.ts",
   "engines": {
     "claude-code": ">=2.1.333"

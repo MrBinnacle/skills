@@ -1,16 +1,22 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 
-import type { Phase } from '../types'
+import type { Phase, Ready } from '../types'
 
 // The im-down and im-up skills own the packet and its verdict. This mod only
-// joins them: it asks im-down for a packet, looks at what came back, swaps the
-// conversation when the person says so, and hands the packet to im-up there.
+// joins them: it asks im-down for a packet, waits for im-down's validator to
+// accept it, swaps the conversation when the person says so, and hands the
+// packet to im-up there.
+//
+// One answer buys one swap, of one packet, in one conversation. `take` spends it.
 //
 // It never runs a command from the project's config. A mod's process calls ask
 // no permission, and that file comes with the repository. The skills run those
 // commands through Claude, under the person's own permission rules.
+const PLUGIN = 'binnacle-handoff'
 const COMMAND = 'handoff'
+const CLOSER = 'mrbinnacle-engineering:im-down'
+const OPENER = 'mrbinnacle-engineering:im-up'
 const CONFIG = '.claude/session-boundary.json'
 const GO = 'Start fresh'
 const STAY = 'Not yet'
@@ -18,7 +24,7 @@ const CLEAR = 'Clear anyway'
 const KEEP = 'Keep this session'
 const AGAIN_MS = 60_000
 const MARKER = '__REQUIRED__'
-const UNFILLED = 'the packet still has sections to fill in'
+const UNTRACKED = 'the files in no commit changed since you were asked'
 const MANIFEST = /^<!-- SESSION-PACKET-V1\r?\n([\s\S]*?)\r?\nSESSION-PACKET-V1 -->/
 
 const DEFAULT_CONFIG = {
@@ -37,7 +43,26 @@ function isSame(a: Phase, b: Phase): boolean {
   return JSON.stringify(a) === JSON.stringify(b)
 }
 
-type Place = { head: string; branch: string; isClean: boolean }
+// Moves the phase only if it is still `from`, and says whether this call did it.
+// Of two callers holding the same answer, one gets true.
+async function take($: EngineInterface, from: Phase, to: Phase): Promise<boolean> {
+  let isMine = false
+  await update($, phase, latest => {
+    isMine = isSame(latest, from)
+
+    return isMine ? to : latest
+  })
+
+  return isMine
+}
+
+async function digestOf(text: string): Promise<string> {
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))
+
+  return [...bytes].map(one => one.toString(16).padStart(2, '0')).join('')
+}
+
+type Place = { head: string; branch: string; isClean: boolean; untracked: string[] }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -58,35 +83,53 @@ export function packetDirOf(text: string): string | null {
     return null
   }
 
-  const trimmed = dir.replace(/\/+$/, '')
-  const isPlain = /^[\w.-]+(\/[\w.-]+)*$/.test(trimmed) && !trimmed.split('/').includes('..')
+  const parts = dir.split('/').filter((part, at) => part !== '.' && !(part === '' && at > 0))
+  const isPlain = parts.length > 0 && parts.every(part => /^[\w.][\w.-]*$/.test(part) && part !== '..')
 
-  return isPlain ? trimmed : null
+  return isPlain ? parts.join('/') : null
 }
 
-// Why this packet cannot start the next session, or null when it can. im-up
-// still decides: this only spares a person a fresh session it would refuse.
-export function problemWith(packet: string, place: Place): string | null {
-  const found = MANIFEST.exec(packet)
-  if (!found) {
-    return 'the packet has no manifest'
+// The packet id in the last receipt this output holds, if that receipt accepted.
+export function acceptedIn(output: string): string | null {
+  let last: Record<string, unknown> | null = null
+  for (const [block] of output.matchAll(/^\{\r?\n[\s\S]*?^\}/gm)) {
+    try {
+      const data: unknown = JSON.parse(block)
+      last = isRecord(data) && 'verdict' in data ? data : last
+    } catch {
+      // Not a receipt.
+    }
   }
 
-  let data: unknown
+  return last?.verdict === 'ACCEPTED' && typeof last.packet_id === 'string' ? last.packet_id : null
+}
+
+// im-down's own validator, run as a producer. Opening a packet is not closing one.
+export function isProducerCheck(command: unknown): boolean {
+  return typeof command === 'string' && /validate_packet\.py\b/.test(command) && !/--mode[ =]["']?receive/.test(command)
+}
+
+function manifestOf(packet: string): Record<string, unknown> | null {
   try {
-    data = JSON.parse(found[1] ?? '')
+    const data: unknown = JSON.parse(MANIFEST.exec(packet)?.[1] ?? '')
+
+    return isRecord(data) ? data : null
   } catch {
-    return 'the packet manifest is not valid JSON'
+    return null
+  }
+}
+
+// Why an accepted packet no longer fits this tree, or null when it does. im-down's
+// validator judged the packet itself, and im-up judges it again in the new session.
+export function problemWith(packet: string, place: Place): string | null {
+  const data = manifestOf(packet)
+  if (!data) {
+    return 'the packet has no readable manifest'
   }
 
-  const repository = isRecord(data) && isRecord(data.repository) ? data.repository : {}
-  const next = isRecord(data) && isRecord(data.next_action) ? data.next_action : {}
+  const repository = isRecord(data.repository) ? data.repository : {}
   if (packet.includes(MARKER)) {
-    return UNFILLED
-  }
-
-  if (typeof next.task !== 'string' || next.task.trim() === '') {
-    return 'the packet names no next action'
+    return 'the packet still has sections to fill in'
   }
 
   if (repository.branch !== place.branch) {
@@ -100,11 +143,15 @@ export function problemWith(packet: string, place: Place): string | null {
   return place.isClean ? null : 'there are uncommitted changes the next session would not know about'
 }
 
-// A skill is `plugin:name` from a plugin and `name` from a skills folder.
-export function commandFor(names: readonly string[], skill: string): string | null {
-  const own = `mrbinnacle-engineering:${skill}`
+// What the person reads before anything is cleared.
+export function questionFor(packet: string, untracked: readonly string[]): string {
+  const next = manifestOf(packet)?.next_action
+  const task = isRecord(next) && typeof next.task === 'string' ? next.task.replace(/\s+/g, ' ').trim() : ''
+  const shown = task.length > 160 ? `${task.slice(0, 157)}...` : task
+  const names = untracked.slice(0, 3).join(', ') + (untracked.length > 3 ? ` and ${untracked.length - 3} more` : '')
+  const loose = untracked.length === 0 ? '' : ` Not in any commit, and the packet may not mention them: ${names}.`
 
-  return [own, skill].find(name => names.includes(name)) ?? null
+  return `Start a fresh session from this handoff? Next: ${shown}${/[.!?]$/.test(shown) ? '' : '.'}${loose} This conversation will be cleared.`
 }
 
 async function configText($: EngineInterface): Promise<string | null> {
@@ -117,131 +164,181 @@ async function git($: EngineInterface, ...args: string[]): Promise<string | null
   return done && done.exitCode === 0 ? done.stdout.trim() : null
 }
 
-async function placeOf($: EngineInterface): Promise<Place | null> {
+async function placeOf($: EngineInterface, dir: string): Promise<Place | null> {
   const head = await git($, 'rev-parse', 'HEAD')
   const branch = await git($, 'branch', '--show-current')
-  const changed = await git($, 'status', '--porcelain', '--untracked-files=no')
+  const status = await git($, 'status', '--porcelain', '--untracked-files=all')
+  if (head === null || branch === null || status === null) {
+    return null
+  }
 
-  return head === null || branch === null || changed === null ? null : { head, branch, isClean: changed === '' }
+  // The packets themselves are the one thing expected to stand in no commit.
+  const lines = status.split(/\r?\n/).filter(line => line !== '')
+  const untracked = lines.filter(line => line.startsWith('?? ')).map(line => line.slice(3))
+
+  return {
+    head,
+    branch,
+    isClean: lines.every(line => line.startsWith('?? ')),
+    untracked: untracked.filter(name => !name.replace(/^"/, '').startsWith(`${dir}/`)),
+  }
+}
+
+// The packet folder, or null when the config names none or a link leads out.
+async function packetDir($: EngineInterface): Promise<string | null> {
+  const dir = packetDirOf((await configText($)) ?? '')
+  const parts = dir?.split('/') ?? []
+  for (let at = 1; at <= parts.length; at += 1) {
+    const stat = await $.fs.stat(parts.slice(0, at).join('/')).catch(() => null)
+    if (stat?.isLink) {
+      return null
+    }
+  }
+
+  return dir
 }
 
 async function packetsIn($: EngineInterface, dir: string): Promise<string[]> {
   const entries = await $.fs.list(dir).catch(() => [])
 
-  return entries
-    .filter(one => one.kind === 'file' && /^[\w.-]+\.md$/.test(one.name))
-    .sort((a, b) => b.mtimeMs - a.mtimeMs)
-    .map(one => one.name)
+  return entries.filter(one => one.kind === 'file' && /^[\w.][\w.-]*\.md$/.test(one.name)).map(one => one.name)
 }
 
-async function check($: EngineInterface, path: string): Promise<string | null> {
-  const place = await placeOf($)
+type Look = { problem: string } | { problem: null; packet: string; untracked: string[] }
+
+// The accepted packet, byte for byte, against the tree as it stands now.
+async function check($: EngineInterface, ready: Ready): Promise<Look> {
+  const place = await placeOf($, ready.path.slice(0, ready.path.lastIndexOf('/')))
   if (!place) {
-    return 'git did not answer in this folder'
+    return { problem: 'git did not answer in this folder' }
   }
 
-  const packet = await $.fs.read(path).then(String, () => null)
+  const packet = await $.fs.read(ready.path).then(String, () => null)
+  if (packet === null) {
+    return { problem: 'the packet could not be read' }
+  }
 
-  return packet === null ? 'the packet could not be read' : problemWith(packet, place)
+  if ((await digestOf(packet)) !== ready.digest) {
+    return { problem: 'the packet changed after it was accepted' }
+  }
+
+  const problem = problemWith(packet, place)
+
+  return problem === null ? { problem, packet, untracked: place.untracked } : { problem }
 }
 
-async function skillNames($: EngineInterface): Promise<string[]> {
-  return (await $.command.list()).map(one => one.name)
+async function hasSkill($: EngineInterface, name: string): Promise<boolean> {
+  return (await $.command.list()).some(one => one.name === name)
 }
 
-let isAsking = false
-let keptAt = 0
+// im-down's validator accepted a packet. Find the new file it names and keep it.
+async function keep($: EngineInterface, id: string): Promise<void> {
+  const now = await read($, phase)
+  if ((now.kind !== 'writing' && now.kind !== 'ready') || now.session !== (await $.session.id())) {
+    return
+  }
+
+  const dir = await packetDir($)
+  if (dir === null) {
+    return
+  }
+
+  const found: Ready[] = []
+  for (const name of await packetsIn($, dir)) {
+    const path = `${dir}/${name}`
+    const packet = await $.fs.read(path).then(String, () => '')
+    if (manifestOf(packet)?.packet_id === id && !now.before.includes(name)) {
+      const digest = await digestOf(packet)
+      found.push({ kind: 'ready', id: now.id, session: now.session, before: now.before, path, digest, untracked: '', isOffered: false })
+    }
+  }
+
+  // Two files with one id: the receipt does not say which, so neither is taken.
+  const [only] = found
+  if (only && found.length === 1) {
+    await take($, now, only)
+  }
+}
+
+let kept = { session: '', at: 0 }
 
 // Asked outside any hook, so nothing waits on the person.
-async function offer($: EngineInterface, path: string): Promise<void> {
-  if (isAsking) {
+async function offer($: EngineInterface, ready: Ready): Promise<void> {
+  const look = await check($, ready)
+  if (look.problem !== null) {
+    $.ui.toast(`Handoff not ready: ${look.problem}.`)
+
     return
   }
 
-  isAsking = true
-  try {
-    const answer = await $.ui
-      .ask('The handoff is written and matches this commit. Start a fresh session from it?', {
-        header: 'Handoff',
-        options: [GO, STAY],
-      })
-      .catch(() => STAY)
-    if (answer === GO) {
-      await swap($, path)
-    } else {
-      $.ui.toast(`Handoff kept. Type /${COMMAND} go when you want the fresh session.`)
-    }
-  } finally {
-    isAsking = false
+  const asked: Ready = { ...ready, isOffered: true, untracked: await digestOf(look.untracked.join('\n')) }
+  if (!(await take($, ready, asked))) {
+    return
+  }
+
+  const answer = await $.ui
+    .ask(questionFor(look.packet, look.untracked), { header: 'Handoff', options: [GO, STAY] })
+    .catch(() => STAY)
+  if (answer === GO) {
+    await swap($, asked)
+  } else {
+    $.ui.toast(`Handoff kept. Type /${COMMAND} go when you want the fresh session.`)
   }
 }
 
-async function swap($: EngineInterface, path: string): Promise<void> {
-  // The tree can move while the question waits.
-  const problem = await check($, path)
-  if (problem) {
-    $.ui.toast(`Not started: ${problem}. Type /${COMMAND} with what comes next to write a new one.`)
+// `ready` is the phase the person's answer was about. Nothing else can be swapped.
+async function swap($: EngineInterface, ready: Ready): Promise<void> {
+  const look = await check($, ready)
+  const problem =
+    look.problem ?? ((await digestOf(look.untracked.join('\n'))) === ready.untracked ? null : UNTRACKED)
+  if (problem !== null) {
+    $.ui.toast(`Not started: ${problem}. Type /${COMMAND} go to look again, or /${COMMAND} with what comes next.`)
 
     return
   }
 
-  const opener = commandFor(await skillNames($), 'im-up')
-  if (!opener) {
+  if (!(await hasSkill($, OPENER))) {
     $.ui.toast('Not started: the im-up skill is not loaded, so nothing would check the packet.')
 
     return
   }
 
-  // The packet just passed, so the /clear question below lets this through.
-  try {
-    const loaded = await $.session.load({ messages: [] })
-    if (loaded.skip !== undefined) {
-      $.ui.toast(`Not started: ${loaded.skip}`)
-
-      return
-    }
-  } catch (error) {
-    $.ui.toast(`Not started: ${error instanceof Error ? error.message : 'the session could not be swapped here'}`)
+  const swapping: Phase = { kind: 'swapping', from: ready }
+  if (ready.session !== (await $.session.id()) || !(await take($, ready, swapping))) {
+    $.ui.toast('Not started: that handoff was cancelled, replaced or already used.')
 
     return
   }
 
-  await update($, phase, now => (now.kind === 'ready' && now.path === path ? IDLE : now))
-  await $.command.run({ command: opener, args: path }).catch(() => {
-    // A toast is gone in seconds, and after the swap nothing else names the packet.
-    $.ui.log(`Fresh session ready. Type: /${opener} ${path}`)
-  })
+  const refusal = await $.session.load({ messages: [] }).then(
+    loaded => loaded.skip ?? null,
+    (error: unknown) => (error instanceof Error ? error.message : 'the session could not be swapped here'),
+  )
+  if (refusal !== null) {
+    await take($, swapping, ready)
+    $.ui.toast(`Not started: ${refusal}`)
+
+    return
+  }
+
+  await take($, swapping, IDLE)
+  // Said before im-up is asked, whatever comes of asking: the old conversation
+  // is gone, and nothing else names the packet.
+  $.ui.log(`Fresh session started. im-up now decides whether the packet holds. If it does not start, type: /${OPENER} ${ready.path}`)
+  await $.command.run({ command: OPENER, args: ready.path }).catch(() => undefined)
 }
 
-// After each of Claude's turns while a packet is being written.
+// After each of Claude's turns.
 async function look($: EngineInterface): Promise<void> {
   const now = await read($, phase)
-  if (now.kind !== 'writing') {
-    return
-  }
-
-  const dir = packetDirOf((await configText($)) ?? '')
-  const name = dir === null ? undefined : (await packetsIn($, dir)).find(one => !now.before.includes(one))
-  if (dir === null || name === undefined) {
-    return
-  }
-
-  const path = `${dir}/${name}`
-  const problem = await check($, path)
-  if (problem) {
-    // An unfilled one is Claude still at work; anything else needs the person.
-    if (problem !== UNFILLED) {
-      $.ui.toast(`Handoff not ready: ${problem}.`)
+  if (now.kind === 'ready' && !now.isOffered) {
+    await offer($, now)
+  } else if (now.kind === 'writing') {
+    const dir = await packetDir($)
+    const names = dir === null ? [] : await packetsIn($, dir)
+    if (names.some(name => !now.before.includes(name))) {
+      $.ui.toast('Handoff not ready: a packet is there, but im-down has not accepted it yet.')
     }
-
-    return
-  }
-
-  // A cancel or a newer /handoff can land during the checks above; it wins.
-  const ready: Phase = { kind: 'ready', path }
-  const stored = await update($, phase, latest => (isSame(latest, now) ? ready : latest))
-  if (isSame(stored, ready)) {
-    await offer($, path)
   }
 }
 
@@ -269,26 +366,29 @@ async function begin($: EngineInterface, purpose: string): Promise<string> {
     return `This project is not set up for handoffs. Type /${COMMAND} setup to add ${CONFIG}.`
   }
 
-  const dir = packetDirOf(text)
+  const dir = await packetDir($)
   if (dir === null) {
-    return `${CONFIG} needs a packet_dir: a plain folder inside the project, such as ${DEFAULT_CONFIG.packet_dir}.`
+    return `${CONFIG} needs a packet_dir: a plain folder inside the project, not a link, such as ${DEFAULT_CONFIG.packet_dir}.`
   }
 
-  const closer = commandFor(await skillNames($), 'im-down')
-  if (!closer) {
+  if (!(await hasSkill($, CLOSER))) {
     return 'The im-down skill is not loaded. Install mrbinnacle-engineering, then run /reload-plugins.'
   }
 
-  const before = await packetsIn($, dir)
-  const writing: Phase = { kind: 'writing', before }
+  const writing: Phase = {
+    kind: 'writing',
+    id: crypto.randomUUID(),
+    session: await $.session.id(),
+    before: await packetsIn($, dir),
+  }
   await update($, phase, () => writing) // overwrite: the person just asked for a new handoff, which replaces any other
   // A command run inside this one would wait on it.
   void $.clock
     .sleep(0)
-    .then(() => $.command.run({ command: closer, args: purpose }))
+    .then(() => $.command.run({ command: CLOSER, args: purpose }))
     .catch(async () => {
-      await update($, phase, now => (isSame(now, writing) ? IDLE : now))
-      $.ui.log(`Could not start the handoff. Type: /${closer} ${purpose}`)
+      await take($, writing, IDLE)
+      $.ui.log(`Could not start the handoff. Type: /${COMMAND} ${purpose}`)
     })
 
   return 'Writing the handoff. You will be asked before anything is cleared.'
@@ -296,20 +396,29 @@ async function begin($: EngineInterface, purpose: string): Promise<string> {
 
 async function go($: EngineInterface): Promise<string> {
   const now = await read($, phase)
+  if (now.kind === 'writing') {
+    return 'The handoff is still being written. You will be asked when im-down accepts it.'
+  }
+
   if (now.kind !== 'ready') {
     return `No handoff is ready. Type /${COMMAND} and what comes next.`
   }
 
-  const problem = await check($, now.path)
-  if (problem) {
-    await update($, phase, latest => (isSame(latest, now) ? IDLE : latest))
+  const look = await check($, now)
+  if (look.problem !== null) {
+    await take($, now, IDLE)
 
-    return `That handoff is out of date: ${problem}. Type /${COMMAND} and what comes next.`
+    return `That handoff is out of date: ${look.problem}. Type /${COMMAND} and what comes next.`
   }
 
-  void $.clock.sleep(0).then(() => swap($, now.path)).catch(() => undefined)
+  // Typing this is the answer, but only to what the person was last shown.
+  const isShown = now.isOffered && now.untracked === (await digestOf(look.untracked.join('\n')))
+  void $.clock
+    .sleep(0)
+    .then(() => (isShown ? swap($, now) : offer($, now)))
+    .catch(() => undefined)
 
-  return 'Starting a fresh session from the handoff.'
+  return isShown ? 'Starting a fresh session from the handoff.' : 'Files changed since you were last asked, so here is the question again.'
 }
 
 export const register: Register = (on, options: PluginOptions) => {
@@ -359,21 +468,45 @@ export const register: Register = (on, options: PluginOptions) => {
     }
   })
 
-  // Subagents fire this too (`e.agentId`); only the main loop's turn counts.
+  // The receipt is read where Claude gets it: from im-down's validator, run under
+  // the person's own permission rules. Nothing here runs it.
+  on('tool.call', { tool: ['Bash', 'PowerShell'] }, async ($, e, next) => {
+    const done = await next(e)
+    if (e.agentId === undefined && isProducerCheck(e.command) && done.deny === undefined && !done.isError) {
+      const id = acceptedIn(done.text ?? '')
+      if (id !== null) {
+        await keep($, id).catch(() => undefined)
+      }
+    }
+
+    return done
+  })
+
+  // Subagents fire this too (`e.agentId`); only the main loop's turn counts. After
+  // an interruption Claude Code refuses a mod's commands, so nothing is offered.
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
-    if (e.agentId === undefined) {
+    if (e.agentId === undefined && e.reason !== 'aborted') {
       void look($).catch(() => undefined)
     }
 
     return result
   })
 
-  // A person must always be able to clear: a second /clear within a minute
-  // goes through unasked, and so does any failure before the question.
+  // A person must always be able to clear: a second /clear within a minute in the
+  // same session goes through unasked, and so does any failure before the question.
+  // This is a reminder, not a lock: a plugin that wants the session gone can end it.
   on('session.load', async ($, e, next) => {
     const isClear = e.id === undefined && e.messages?.length === 0
-    if (!isGuarding || !isClear || Date.now() - keptAt < AGAIN_MS) {
+    const now = await read($, phase)
+    const isOwn = next.origin.plugin === PLUGIN && now.kind === 'swapping'
+    if (!isGuarding || !isClear || isOwn) {
+      return next(e)
+    }
+
+    const session = await $.session.id()
+    const isPerson = next.origin.plugin === 'engine'
+    if (isPerson && kept.session === session && Date.now() - kept.at < AGAIN_MS) {
       return next(e)
     }
 
@@ -383,23 +516,31 @@ export const register: Register = (on, options: PluginOptions) => {
       return next(e)
     }
 
-    const now = await read($, phase)
-    if (now.kind === 'ready' && (await check($, now.path).catch(() => 'unknown')) === null) {
-      return next(e)
+    if (isPerson && now.kind === 'ready' && (await check($, now).catch(() => null))?.problem === null) {
+      const loaded = await next(e)
+      if (loaded.skip === undefined) {
+        $.ui.log(`The handoff is still on disk. To start from it, type: /${OPENER} ${now.path}`)
+      }
+
+      return loaded
     }
 
-    const answer = await $.ui
-      .ask('This session has no handoff for the current commit. Clear it anyway?', {
-        header: 'Clear',
-        options: [CLEAR, KEEP],
-      })
-      .catch(() => KEEP)
+    const question = isPerson
+      ? 'Clear this session? It has no handoff for the current commit.'
+      : `Let the plugin ${next.origin.plugin} clear this session?`
+    const answer = await $.ui.ask(question, { header: 'Clear', options: [CLEAR, KEEP] }).catch(() => KEEP)
     if (answer === CLEAR) {
       return next(e)
     }
 
-    keptAt = Date.now()
+    if (isPerson) {
+      kept = { session, at: Date.now() }
+    }
 
-    return { skip: `Session kept. Type /${COMMAND} and what comes next, or /clear again to clear it.` }
+    return {
+      skip: isPerson
+        ? `Session kept. Type /${COMMAND} and what comes next, or /clear again to clear it.`
+        : 'The person kept this session.',
+    }
   })
 }
