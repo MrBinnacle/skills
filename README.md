@@ -50,11 +50,11 @@ The What Else method helped drop an unsupported cost-waste flag. Reconsider narr
 
 **Your tools have improved. Put those improvements to work.**
 
-Start with a new release or technological advancement. Investigate what changed, identify what matters to your projects, and implement and verify useful improvements within your authorized environment.
+Start with a new release or technological advancement. Investigate what changed, identify what matters to your projects, and ask your agent to implement and verify useful improvements within your authorized environment.
 
 The objective is to get something working better than before.
 
-Try `/binnacle-advantage the latest Pi update` in Claude Code or `/skill:binnacle-advantage the latest Pi update` in Pi. The [Advantage evidence](skills/engineering/binnacle-advantage/EVIDENCE.md) records the changelog trial and its limits.
+Try `/binnacle-advantage the latest Pi update` in Claude Code or `/skill:binnacle-advantage the latest Pi update` in Pi. In an initial trial, its engine found changelog entries that mentioned names in the maintainer’s code. We have not yet recorded a run that implemented and verified an improvement. The [Advantage evidence](skills/engineering/binnacle-advantage/EVIDENCE.md) records the changelog trial and its limits.
 
 It comes with the engineering cards:
 
