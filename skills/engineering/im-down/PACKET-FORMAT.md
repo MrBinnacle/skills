@@ -111,7 +111,7 @@ when one differs. Identity is the current checkout's HEAD and branch only.
 These reads do not detect a move made and undone inside one probe or one
 check, a content change at the same HEAD, a branch or tag created without
 switching to it, or a move of another worktree's branch. A cached pass is
-not bound to the HEAD and branch it was earned on: it is served wherever its
+not bound to the HEAD and branch it was stored at: it is served wherever its
 key matches, until its inputs change or the weekly run re-checks it. A weekly
 run cut short by a move does not count as the weekly run.
 

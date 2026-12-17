@@ -8,4 +8,4 @@ The receiver-check cache stores a pass only when HEAD and branch after the run e
 
 The cache key version is now `key-v3`, so passes that pre-release candidates stored under `key-v2` are never served. A weekly full run cut short by a move no longer counts as the weekly run.
 
-These checks do not detect a move made and undone inside one probe or one check, a content change at the same HEAD, a branch or tag created without switching to it, a move of another worktree's branch, or an input a check reads but does not declare. A cached pass is not bound to the HEAD and branch it was earned on.
+These checks do not detect a move made and undone inside one probe or one check, a content change at the same HEAD, a branch or tag created without switching to it, a move of another worktree's branch, or an input a check reads but does not declare. A cached pass is not bound to the HEAD and branch it was stored at.
