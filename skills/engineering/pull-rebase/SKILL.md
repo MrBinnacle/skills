@@ -32,7 +32,7 @@ git config --get pull.rebase
 git config --get branch.$(git branch --show-current).rebase
 ```
 
-If either returns a value that rebases, do NOT use `git pull` for divergence resolution. Every value rebases except a false literal (`false`, `no`, `off` or `0`, in any letter case) or an unset key (`--get` prints nothing and exits 1). That covers `true` and its spellings `yes`, `on` and `1`, `merges` or `m`, and `interactive` or `i` (the `git config` manual for git 2.56.0, checked 2026-12-16). Treat an empty line as rebase too: a key written with no value is true, and `--get` prints it as an empty line (measured on git 2.56.0, 2026-12-16). Use the explicit two-step:
+If either returns a value that rebases, do NOT use `git pull` for divergence resolution. Treat every value as rebasing unless it is `false`, `no`, `off` or `0`, in any letter case, or the key is unset (`--get` prints nothing and exits 1). Rebasing values include `true` and its spellings `yes`, `on` and `1`, `merges` or `m`, and `interactive` or `i` (the `git config` manual for git 2.56.0, checked 2026-12-16). Treat an empty line as rebase too: a key written with no value is true, and `--get` prints it as an empty line (measured on git 2.56.0, 2026-12-16). Use the explicit two-step:
 
 ```bash
 git fetch origin <branch>
