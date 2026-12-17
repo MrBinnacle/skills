@@ -1659,6 +1659,65 @@ def cache_binding_cases():
         assert statuses == ["passed", "passed", "cached"], statuses
 
 
+def _branch_result_repo(tmp: str, checks: list[dict]):
+    """A prepared repo plus branch `other`, the only place result.txt exists."""
+    repo, packet, config = _prepared_repo(tmp, checks, Path(tmp) / "check-cache.json")
+    for args in (["checkout", "-q", "-b", "other"], ["add", "result.txt"],
+                 ["commit", "-q", "-m", "result on other"], ["checkout", "-q", "main"]):
+        if args[0] == "add":
+            (repo / "result.txt").write_text("good", encoding="utf-8")
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    return repo, packet, config
+
+
+def cache_after_move_cases():
+    """A run that moved HEAD or branch never stores a pass (MRB-350 review).
+
+    The refused run still cached its pass: its declared inputs did not change,
+    only the branch did. The next open, back on the home branch, was served
+    that pass without a run and accepted, and the close wrote a packet. A pass
+    is now stored only while HEAD and branch equal the caller's entry identity,
+    and a check that ends away from it is an error. That also refuses a run
+    whose later check moves the branch back, so the final read sees no move.
+    """
+    moving = {"name": "mover", "command": "git checkout -q other && grep -q good result.txt",
+              "cache_inputs": ["inputs"]}
+    with tempfile.TemporaryDirectory() as tmp:
+        repo, packet, config = _branch_result_repo(tmp, [moving])
+        code, receipt = _receive_receipt(repo, config, packet)
+        assert code == 2, receipt
+        subprocess.run(["git", "checkout", "-q", "main"], cwd=repo, check=True)
+        code, receipt = _receive_receipt(repo, config, packet)
+        assert code == 2, f"a pass from a refused, moved run was served: {receipt}"
+        assert receipt["checks"][0]["status"] != "cached", receipt
+
+    with tempfile.TemporaryDirectory() as tmp:
+        repo, packet, config = _branch_result_repo(tmp, [moving])
+        payload = json.loads(config.read_text(encoding="utf-8"))
+        payload["close_commit"] = {"contains": "RITUAL:"}
+        config.write_text(json.dumps(payload), encoding="utf-8")
+        args = ["python", str(_pair_script("close_session.py")), "--config", str(config),
+                "--repo-root", str(repo), "--objective", "x", "--next-action", "y",
+                "--purpose", "z"]
+        first = subprocess.run(args, text=True, capture_output=True)
+        subprocess.run(["git", "checkout", "-q", "main"], cwd=repo, check=True)
+        second = subprocess.run(args, text=True, capture_output=True)
+        written = list((repo / "packets").glob("*.md")) if (repo / "packets").is_dir() else []
+        assert first.returncode != 0 and second.returncode != 0 and not written, (
+            "close_session.py wrote a packet from a cached pass of a moved run: "
+            + second.stdout + second.stderr
+        )
+
+    with tempfile.TemporaryDirectory() as tmp:  # away, pass there, come back
+        repo, packet, config = _branch_result_repo(tmp, [
+            {"name": "away", "command": "git checkout -q other"},
+            {"name": "there", "command": "git ls-files --error-unmatch result.txt"},
+            {"name": "back", "command": "git checkout -q main"},
+        ])
+        code, receipt = _receive_receipt(repo, config, packet)
+        assert code == 2, f"a check that passed on another branch was accepted: {receipt}"
+
+
 def producer_revision_cases():
     """A producer refuses to record checks that moved HEAD or branch (MRB-350).
 
@@ -1669,7 +1728,10 @@ def producer_revision_cases():
     """
     close_py = _pair_script("close_session.py")
     snapshot_py = _pair_script("snapshot_state.py")
-    for command in (MOVE_HEAD, SWITCH_BRANCH):
+    away_and_back = [{"name": "away", "command": SWITCH_BRANCH},
+                     {"name": "back", "command": "git checkout -q main"}]
+    for checks in ([{"name": "mover", "command": MOVE_HEAD}],
+                   [{"name": "mover", "command": SWITCH_BRANCH}], away_and_back):
         for script in (close_py, snapshot_py):
             with tempfile.TemporaryDirectory() as tmp:
                 repo = Path(tmp)
@@ -1679,7 +1741,7 @@ def producer_revision_cases():
                     "state_file": ".claude/session-state.json",
                     "close_commit": {"contains": "RITUAL:"},
                     "packet_dir": "packets",
-                    "receiver_checks": [{"name": "mover", "command": command}],
+                    "receiver_checks": checks,
                 }), encoding="utf-8")
                 result = subprocess.run(
                     ["python", str(script), "--config", str(config),
@@ -1689,7 +1751,7 @@ def producer_revision_cases():
                 )
                 written = list((repo / "packets").glob("*.md")) if (repo / "packets").is_dir() else []
                 assert result.returncode != 0 and not written, (
-                    f"{script.name} wrote a packet after {command!r}: "
+                    f"{script.name} wrote a packet after {checks!r}: "
                     + result.stdout + result.stderr
                 )
 
@@ -1729,6 +1791,7 @@ if __name__ == "__main__":
     interrupted_caller_cases()
     revision_binding_cases()
     cache_binding_cases()
+    cache_after_move_cases()
     producer_revision_cases()
     parity_verified, parity_message = duplication_case()
     print(parity_message)
@@ -1741,7 +1804,7 @@ if __name__ == "__main__":
               "cache-close-shared, "
               "cache-atomic, cache-path-confined, utf8-output, utf8-git-output, "
               "utf8-snapshot, utf8-close-git, check-timeout, "
-              "revision-binding, cache-binding, producer-revision")
+              "revision-binding, cache-binding, cache-after-move, producer-revision")
     # no-drift appears in the pass roster only when parity was actually
     # compared; a single-card install reports NOT VERIFIED above instead.
     print(roster + ", no-drift" if parity_verified else roster)

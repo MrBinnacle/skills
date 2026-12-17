@@ -591,8 +591,16 @@ def _run_one_check(
     repo_root: Path,
     cache: dict | None,
     force_run: bool,
+    entry_identity: tuple[str, str],
 ) -> tuple[dict, str | None]:
-    """Run one receiver check. Returns (receipt entry, cache-disagreement error)."""
+    """Run one receiver check. Returns (receipt entry, error or None).
+
+    `entry_identity` is HEAD and branch as the caller read them before its
+    first probe or check. A run that ends away from it, because this check or
+    an earlier one moved HEAD or branch, passed on a revision the packet never
+    named: its pass is not stored, and it is an error, even when a later check
+    moves HEAD and branch back (MRB-350).
+    """
     started = time.perf_counter()
     key = check_cache_key(check, repo_root)
     cacheable = key is not None
@@ -614,6 +622,7 @@ def _run_one_check(
             return entry, None
 
     result = run(check["command"], repo_root)
+    final_identity = repo_identity(repo_root)
     duration_ms = int((time.perf_counter() - started) * 1000)
     entry = {
         "name": check["name"],
@@ -629,6 +638,14 @@ def _run_one_check(
         entry["stderr"] = result.stderr[-2000:]
 
     disagreement = None
+    if final_identity != entry_identity:
+        if cacheable and cache is not None and key:
+            (cache.get("checks") or {}).pop(key, None)
+        return entry, (
+            f"receiver check '{check.get('name')}' ended with HEAD and branch "
+            f"{final_identity} instead of {entry_identity}, so its result "
+            "binds to no revision the packet named"
+        )
     if cacheable and cache is not None and key:
         checks_map = cache.setdefault("checks", {})
         # Keyed before the run, the inputs may differ from those the check read.
@@ -661,7 +678,9 @@ def _run_one_check(
     return entry, disagreement
 
 
-def rerun_checks(config: dict, repo_root: Path) -> tuple[list[dict], list[str]]:
+def rerun_checks(
+    config: dict, repo_root: Path, entry_identity: tuple[str, str] | None = None,
+) -> tuple[list[dict], list[str]]:
     """Run each configured receiver check, with an optional machine-level cache.
 
     A receiver check signals through its exit code. On a PASS its stdout is
@@ -687,6 +706,8 @@ def rerun_checks(config: dict, repo_root: Path) -> tuple[list[dict], list[str]]:
     that check's cache entry. The cache file lives outside the tree.
     """
     checks = config.get("receiver_checks", [])
+    if entry_identity is None:
+        entry_identity = repo_identity(repo_root)
     cacheable = any(
         isinstance(check, dict) and check.get("cache_inputs") for check in checks
     )
@@ -701,7 +722,7 @@ def rerun_checks(config: dict, repo_root: Path) -> tuple[list[dict], list[str]]:
     results: list[dict] = []
     errors: list[str] = []
     for check in checks:
-        entry, disagreement = _run_one_check(check, repo_root, cache, force_run)
+        entry, disagreement = _run_one_check(check, repo_root, cache, force_run, entry_identity)
         results.append(entry)
         if disagreement:
             errors.append(disagreement)
@@ -774,7 +795,9 @@ def main() -> int:
             if config is None or args.repo_root is None:
                 errors.append("receive mode requires --config and --repo-root")
             else:
-                checks, check_errors = rerun_checks(config, args.repo_root.resolve())
+                checks, check_errors = rerun_checks(
+                    config, args.repo_root.resolve(), entry_identity
+                )
                 errors.extend(check_errors)
                 for check in checks:
                     if check["exit_code"] != 0:

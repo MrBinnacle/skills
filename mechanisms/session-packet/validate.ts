@@ -45,9 +45,14 @@ const PASSED_OUTPUT = "omitted: check passed, exit code is the verdict";
 /**
  * Run every receiver check. A passing check's output is decoration and is omitted (recorded as
  * omitted, not dropped silently); a failing check keeps the tail of its output as the diagnostic.
+ * `drift` names the first check that ended away from `entryIdentity` (MRB-350): its result binds
+ * to no revision the packet named, even when a later check moves HEAD and branch back.
  */
-export async function rerunChecks(checks: readonly ReceiverCheck[], repoRoot: string, exec: Exec): Promise<CheckResult[]> {
+export async function rerunChecks(
+  checks: readonly ReceiverCheck[], repoRoot: string, exec: Exec, entryIdentity: readonly [string, string],
+): Promise<{ results: CheckResult[]; drift: string[] }> {
   const results: CheckResult[] = [];
+  let drift: string[] = [];
   for (const check of checks) {
     const started = performance.now();
     const result = await shell(exec, repoRoot, check.command);
@@ -58,8 +63,9 @@ export async function rerunChecks(checks: readonly ReceiverCheck[], repoRoot: st
         ? { ...base, status: "passed", duration_ms, output: PASSED_OUTPUT }
         : { ...base, status: "failed", duration_ms, stdout: result.stdout.slice(-2000), stderr: result.stderr.slice(-2000) },
     );
+    if (!drift.length) drift = identityDrift(entryIdentity, await repoIdentity(exec, repoRoot));
   }
-  return results;
+  return { results, drift };
 }
 
 export async function validatePacket(args: {
@@ -132,12 +138,15 @@ export async function validatePacket(args: {
     // REJECTED receipt reports, so a reader can tell a packet defect from a gate defect.
     const packetErrors = errors.length;
     const failedReceiverChecks: string[] = [];
+    let checkDrift: string[] = [];
     if (mode === "receive") {
       if (!config) {
         // A verification that omitting the config switches off is not a verification.
         errors.push("receive mode requires a sessionPacket config");
       } else {
-        checks = await rerunChecks(config.receiverChecks, repoRoot, exec);
+        const run = await rerunChecks(config.receiverChecks, repoRoot, exec, entryIdentity);
+        checks = run.results;
+        checkDrift = run.drift;
         for (const check of checks) {
           if (check.exit_code !== 0) {
             failedReceiverChecks.push(check.name);
@@ -147,7 +156,8 @@ export async function validatePacket(args: {
       }
     }
     // A probe or check that moved HEAD or branch invalidates the packet's assertions, not a check.
-    const drift = identityDrift(entryIdentity, await repoIdentity(exec, repoRoot));
+    const finalDrift = identityDrift(entryIdentity, await repoIdentity(exec, repoRoot));
+    const drift = checkDrift.length ? checkDrift : finalDrift;
     errors.push(...drift);
 
     const receipt: Receipt = {

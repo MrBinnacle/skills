@@ -101,12 +101,14 @@ mode also carries:
 - `summary`: the same finding in plain words, last in the receipt.
 
 A verdict binds to one revision. HEAD and branch are read before the first
-claim probe and again after the last receiver check, in both modes; a change
-between the two reads rejects the packet, and `packet_assertions_held` is
-`false`. The producer scripts read the same pair around their checks and
-refuse to write a packet when it moved. This detects a persistent move, not a
-change that is undone before the second read, and not a content change at the
-same HEAD.
+claim probe, after each receiver check, and after the last one, in both modes.
+Any read that differs from the first rejects the packet, and
+`packet_assertions_held` is `false`. A check that switches branch, passes
+there, and is followed by a check that switches back is therefore rejected.
+The producer scripts apply the same reads to their checks and refuse to write
+a packet when one differs. A move made and undone inside one check or across
+the claim probes is not detected, and neither is a content change at the same
+HEAD.
 
 The verdict stays `REJECTED` either way. A defective receiver check is repaired
 by an ordinary reviewed commit to the gate; the receiver never edits the check
@@ -134,6 +136,10 @@ is part of the key, the same tree checked out at another path keys apart.
 Because the root is part of the key, two repositories that declare the same
 absolute input never share a pass. The key version makes every key written
 before it unreachable.
+
+A pass is stored only when HEAD and branch after the run still equal the
+first read. A run that ended away from it stores nothing and removes its
+entry, so a refused run never serves its pass to a later open.
 
 The key is computed again after the check runs. When an input changed during
 the run, the pass is not stored, the entry under the earlier key is removed,

@@ -72,7 +72,7 @@ def run_checks(root: Path, config: dict) -> list[dict]:
     entry_identity = validator.repo_identity(root)
     try:
         results, cache_errors = validator.rerun_checks(
-            dict(config, receiver_checks=checks), root,
+            dict(config, receiver_checks=checks), root, entry_identity,
         )
     except validator.PacketError as exc:
         raise CloseError({"error": f"refusing to write a packet: {exc}"}) from exc

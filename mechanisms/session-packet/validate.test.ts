@@ -61,6 +61,18 @@ describe("validatePacket receipts", () => {
     });
   }
 
+  test("a check that passes on another branch is REJECTED even when a later check moves back (MRB-350)", async () => {
+    const { root, packetPath, text } = await soundPacket();
+    const cfg = config({ receiverChecks: [
+      { name: "away", command: "git checkout -qb other" },
+      { name: "there", command: "git rev-parse HEAD" },
+      { name: "back", command: "git checkout -q main" },
+    ] });
+    const receipt = await validatePacket({ text, packetPath, mode: "receive", repoRoot: root, config: cfg, exec: nodeExec });
+    expect(receipt.verdict).toBe("REJECTED");
+    expect(receipt.errors.some((e) => e.startsWith("repository moved during validation"))).toBe(true);
+  });
+
   test("a trusted claim probe that moves HEAD is REJECTED in produce mode (MRB-350)", async () => {
     const { root, packetPath } = await soundPacket();
     const probe = "git commit --allow-empty -qm moved";
