@@ -64,6 +64,44 @@ class Advantage(unittest.TestCase):
         self.assertLess(out.index("Renamed"), out.index("EVERYTHING ELSE"))
         self.assertIn("newHookName` everywhere", out)  # the wrapped line is kept
 
+    def ship(self, name, text):
+        path = self.code / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def test_a_change_to_the_kind_of_thing_you_ship_is_lifted_out_without_a_shared_name(self):
+        self.log.write_text("""## 3.0.0
+- Fixed a mod drawing twice
+- Added a way for mods to keep a value across a resume
+- Fixed sessions with VS Code extensions
+- Fixed the model picker
+""", encoding="utf-8")
+        out = self.delta("--since", "2.1.0")
+        self.assertNotIn("ABOUT WHAT YOU BUILD", out)  # control: the user ships no mod yet
+        self.ship("my-mod/hooks/hooks.json", '{"modules": ["./register.js"]}')
+        out = self.delta("--since", "2.1.0")
+        built = out[out.index("ABOUT WHAT YOU BUILD"):out.index("EVERYTHING ELSE")]
+        self.assertIn("2 more about what you build (mod)", out)
+        self.assertLess(built.index("keep a value"), built.index("drawing twice"))  # new before repaired
+        self.assertNotIn("model picker", built)
+
+    def test_shell_hooks_are_not_a_mod_and_a_damaged_manifest_stops_nothing(self):
+        self.log.write_text("## 3.0.0\n- Added a thing for mods\n", encoding="utf-8")
+        self.ship("plain/hooks.json", '{"hooks": {}}')
+        self.ship("broken/hooks.json", "{")
+        self.assertNotIn("ABOUT WHAT YOU BUILD", self.delta("--since", "2.1.0"))
+
+    def test_an_editor_extension_is_not_your_extension(self):
+        self.log.write_text("## 3.0.0\n- Fixed the VS Code extension\n- Added an event for extensions\n", encoding="utf-8")
+        self.ship("package.json", '{"pi": {"extensions": ["./x.ts"]}}')
+        self.assertIn("1 more about what you build (extension)", self.delta("--since", "2.1.0"))
+
+    def test_notes_that_say_nothing_are_reported_as_unknown_not_as_no_news(self):
+        self.log.write_text("## 3.0.1\n- Bug fixes and reliability improvements\n\n## 3.0.0\n- Fixed the model picker\n", encoding="utf-8")
+        out = self.delta("--since", "2.1.0")
+        self.assertIn("3.0.1: the notes do not say what changed", out)
+        self.assertNotIn("3.0.0:", out)
+
     def test_credential_files_are_not_read(self):
         out = self.delta("--since", "1.9.0")
         self.assertNotIn("auth.json", out)
@@ -107,6 +145,30 @@ class Advantage(unittest.TestCase):
     def test_a_page_with_no_versions_is_not_mistaken_for_no_news(self):
         self.log.write_text("<html>404</html>", encoding="utf-8")
         self.assertIn("No versioned changes", self.delta("--since", "1.9.0", ok=False))
+
+    def test_a_later_since_cannot_skip_releases_the_record_has_not_covered(self):
+        self.log.write_text("## 1.1.0\n- Settled change\n", encoding="utf-8")
+        self.delta("--since", "1.0.0")
+        self.run_tool("mark", "demo", self.ids()["Settled"], "applied", "done")
+        self.log.write_text("## 1.3.0\n- Newest change\n## 1.2.0\n- Omitted change\n## 1.1.0\n- Settled change\n", encoding="utf-8")
+        before = self.record()
+        self.assertIn("starts at 1.0.0", self.delta("--since", "1.2.0", ok=False))
+        self.assertEqual(self.record(), before)
+        self.assertIn("Omitted change", self.delta())  # the ordinary run still shows it
+        self.run_tool("close", "demo", ok=False)
+
+    def test_an_earlier_since_shows_older_history_and_keeps_the_baseline(self):
+        self.delta("--since", "2.0.0")
+        out = self.delta("--since", "1.9.0")
+        self.assertIn("Plain change", out)
+        self.assertEqual(self.record()["baseline"], "2.0.0")
+
+    def test_prerelease_numbers_compare_as_numbers(self):
+        self.log.write_text("".join(f"## 3.0.0{p}\n- Change in {p or 'final'}\n" for p in ("", "-rc.1", "-beta.10", "-beta.2", "-beta", "-1")), encoding="utf-8")
+        out = self.delta("--since", "3.0.0-beta.2")
+        self.assertIn("latest 3.0.0,", out)
+        self.assertIn("3 changes", out)
+        self.assertNotIn("Change in -beta\n", out)
 
     def test_prerelease_sorts_before_its_release(self):
         self.log.write_text("## 3.0.0\n- final\n## 3.0.0-beta.1\n- beta\n", encoding="utf-8")

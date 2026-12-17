@@ -37,10 +37,22 @@ SKIP_DIRS = {"node_modules", ".git", "sessions", "__pycache__", "dist", "backups
 SECRET = re.compile(r"auth|secret|token|credential|\.env|\.pem$|\.key$", re.I)
 TEXT = {".ts", ".js", ".mjs", ".cjs", ".tsx", ".py", ".sh", ".ps1", ".json", ".md", ".toml", ".yaml", ".yml", ".rs"}
 
+# What someone builds, how their files show it, and how a changelog speaks of it. A change to the kind of
+# thing they ship concerns them even when it names nothing in their code.
+KINDS = {
+    "mod": re.compile(r"\bmods?(?:'s?)?\b", re.I),
+    "skill": re.compile(r"\bskills?(?:'s?)?\b", re.I),
+    "plugin": re.compile(r"\bplugins?(?:'s?)?\b|\bmarketplaces?\b", re.I),
+    "extension": re.compile(r"(?<!IDE )(?<!VS Code )(?<!browser )(?<!Chrome )(?<!file )\bextensions?(?:'s?)?\b(?! (?:such|like) as)", re.I),
+}
+EMPTY_NOTE = re.compile(r"(?:various |minor |general )?(?:bug ?fixes|fixes|improvements|reliability|performance|stability|and|,|&|\s)+\.?", re.I)
+
 
 def key(version: str) -> tuple:
+    """SemVer order: 3.0.0-beta.2 < 3.0.0-beta.10 < 3.0.0-rc.1 < 3.0.0."""
     core, _, pre = version.partition("-")
-    return (*map(int, core.split(".")), pre == "", pre)
+    parts = tuple((0, int(p), "") if p.isdecimal() else (1, 0, p) for p in pre.split(".")) if pre else ()
+    return (*map(int, core.split(".")), pre == "", parts)
 
 
 def state_file(subject: str) -> Path:
@@ -158,6 +170,46 @@ def scan(paths: list[str], wanted: set[str]) -> dict[str, list[str]]:
     return hits
 
 
+def builds(paths: list[str]) -> dict[str, str]:
+    """What the user ships, with the file that shows it. Other people's changes to these kinds reach them."""
+    found: dict[str, str] = {}
+    for start in paths:
+        root = Path(start).expanduser()
+        walk = [(str(root.parent), [], [root.name])] if root.is_file() else os.walk(root)
+        for folder, dirs, files in walk:
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not SECRET.search(d)]
+            for name in files:
+                path = Path(folder, name)
+                if name == "SKILL.md":
+                    found.setdefault("skill", str(path))
+                elif name in ("plugin.json", "marketplace.json") and path.parent.name == ".claude-plugin":
+                    found.setdefault("plugin", str(path))
+                elif name in ("hooks.json", "package.json"):
+                    try:
+                        data = json.loads(path.read_text(encoding="utf-8-sig"))
+                    except (OSError, ValueError):
+                        continue
+                    if not isinstance(data, dict):
+                        continue
+                    if name == "hooks.json" and data.get("modules"):
+                        found.setdefault("mod", str(path))
+                    elif name == "package.json" and isinstance(data.get("pi"), dict) and data["pi"].get("extensions"):
+                        found.setdefault("extension", str(path))
+    return found
+
+
+def rank(text: str) -> int:
+    """Breaking first, then what is new, then what changed, then repairs."""
+    plain = re.sub(r"^(?:\[[^\]]+\]\s*|[A-Z][\w ]{0,20}:\s*)+", "", text)
+    if "breaking" in text.lower():
+        return 0
+    return next((n for n, verb in enumerate(("add", "chang", "remov", "improv", "fix"), 1) if plain.lower().startswith(verb)), 3)
+
+
+def says_nothing(text: str) -> bool:
+    return bool(EMPTY_NOTE.fullmatch(text.strip()))
+
+
 def is_open(change: dict) -> bool:
     return change.get("disposition") in OPEN
 
@@ -176,6 +228,10 @@ def delta(args) -> int:
     start = args.since or record["baseline"] or here
     if not start:
         sys.exit(f"No baseline for {args.subject} and no installed version found. Pass --since X.Y.Z.")
+    if args.since and record["baseline"] and key(args.since) > key(record["baseline"]):
+        sys.exit(f"The record for {args.subject} starts at {record['baseline']}. Looking only from {args.since} would skip what came "
+                 f"between, and close would then count it as seen. Run delta without --since. To start over on purpose, "
+                 f"move {state_file(args.subject)} aside first. Nothing was changed.")
     source = args.changelog or record.get("changelog") or SUBJECTS.get(args.subject, (None, None))[1]
     if not source:
         sys.exit(f"No known changelog for {args.subject}. Pass --changelog with a file or an https URL.")
@@ -197,16 +253,31 @@ def delta(args) -> int:
         record["changelog"] = args.changelog
     path = save(record)
 
+    ships = builds(args.against)
     pending = [c for c in window if is_open(c)]
     yours = [c for c in pending if c.get("touches")]
-    rest = [c for c in pending if not c.get("touches")]
+    others = [c for c in pending if not c.get("touches")]
+    kinds = {c["id"]: [k for k in ships if KINDS[k].search(c["text"])] for c in others}
+    built = [c for c in others if kinds[c["id"]]]
+    rest = [c for c in others if not kinds[c["id"]]]
+    silent = [v for v in dict.fromkeys(c["version"] for c in window)
+              if all(says_nothing(c["text"]) for c in window if c["version"] == v)]
     ahead = " (update available)" if here and key(latest) > key(here) else ""
     print(f"{args.subject}: installed {here or 'unknown'}, latest {latest}{ahead}, looking from {start}")
-    print(f"{len(window)} changes, {len(window) - len(pending)} already settled, {len(yours)} touch your code")
+    print(f"{len(window)} changes, {len(window) - len(pending)} already settled, {len(yours)} touch your code"
+          + (f", {len(built)} more about what you build ({', '.join(sorted(ships))})" if built else ""))
+    if silent:
+        print(f"{', '.join(silent)}: the notes do not say what changed. That is not evidence that nothing did.")
     if yours:
         print("\nTOUCHES YOUR CODE")
         for change in sorted(yours, key=lambda c: "reaking" not in c["section"]):
             show(change, 400)
+    if built:
+        print("\nABOUT WHAT YOU BUILD")
+        for kind in sorted(ships):
+            print(f"  {kind}: {ships[kind]}")
+        for change in sorted(built, key=lambda c: rank(c["text"])):
+            show(change, args.width if rank(change["text"]) == 5 else 400)
     if rest:
         print("\nEVERYTHING ELSE")
         for change in rest:

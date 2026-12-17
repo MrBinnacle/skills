@@ -17,7 +17,7 @@ Run [advantage.py](advantage.py), which sits beside this file. `<tool>` is `pi`,
 python <skill folder>/advantage.py delta <tool> --against <the user's own extensions, settings and projects>
 ```
 
-It lists every change since the last look and puts first the ones that name something in the user's code, with file and line. It remembers the baseline, so the next run starts where this one stopped. A first run starts from the installed version. If the user wants more history, add `--since X.Y.Z`.
+It lists every change since the last look and puts first the ones that name something in the user's code, with file and line. Next come changes to the kind of thing they ship, such as a skill, a plugin, a mod or an extension. It remembers the baseline, so the next run starts where this one stopped. A first run starts from the installed version. If the user wants more history, add `--since X.Y.Z`.
 
 Find out how their setup really runs: version, shell, model, thinking level, extensions, what is switched off and why. Read it from the machine, not from an old note. If Python is missing, read the changelog yourself and say the record was not kept.
 
@@ -45,7 +45,7 @@ When the change alters the agent you are running in, test it in a separate proce
 
 Show the difference: run it before and after. If you did not measure a gain, say what you saw instead.
 
-"Just look" means change nothing: bring back the opportunities, each with the first command to run.
+"Just look" means change nothing but the engine's own record: bring back the opportunities, each with the first command to run.
 
 ## 4. Settle and remember
 

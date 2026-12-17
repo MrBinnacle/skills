@@ -7,3 +7,5 @@ The collection now admits skills on what they help a person accomplish, not only
 New plugin, `binnacle-discovery`, with two cards. `what-else` looks for what the current framing misses. `reconsider` checks whether the reasons behind a decision still hold.
 
 New card, `binnacle-advantage`: after your coding agent or a library ships something new, it shows which changes touch your own code, helps you put the best one to work, and starts next time where you stopped.
+
+The card plugins and `binnacle-hud` now carry an icon, which plugin directories show beside the name.
