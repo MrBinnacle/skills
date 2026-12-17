@@ -524,6 +524,11 @@ export const register: Register = (on, options) => {
       sending = true
       return send($, withdraw).finally(() => { sending = false })
     }
+    // The new wording is typed next. On a button, the host gives a key no hotkey takes to Claude's prompt (2.1.348).
+    // This mod's own ui.focus hook does not hear this move, so the ring is recorded here.
+    const remove = (id: string) => () => void update($, draft, without([id]))
+      .then(() => $.ui.focus({ requestId: PANE, key: 'thought' }))
+      .then(moved => moved.deny ? undefined : update($, view, v => ({ ...v, ring: 1 as const }))).catch(() => undefined)
     const acts: Act[] = [
       ...(unsaved.some(f => f.id) ? [{ k: 'd', label: 'dismiss failed', run: () => void update($, failed, without(unsaved.flatMap(f => f.id ?? []))).catch(() => undefined) }] : []),
       ...(inline ? [toggle(1, 'm', 'memory')] : []),
@@ -534,13 +539,13 @@ export const register: Register = (on, options) => {
       ...(showsMemory && lines.length && said.send ? [{ k: 's', label: 'send', run: () => press(), primary: true }] : []),
       ...(showsMemory && snap?.lines.length ? [{ k: 'w', label: 'withdraw approved memory', run: () => press(true) }] : []),
       // shortcut: lines past the ninth have only 0, which removes the last one; add paging if Memory grows that long.
-      ...(showsMemory && !writing ? rows.slice(0, 9).flatMap(({ id }, i) => id ? [{ k: String(i + 1), label: 'remove', run: () => void update($, draft, without([id])).catch(() => undefined) }] : []) : []),
-      ...(showsMemory && !writing && rows.length > 9 && last ? [{ k: '0', label: 'remove last', run: () => void update($, draft, without([last])).catch(() => undefined) }] : []),
+      ...(showsMemory && !writing ? rows.slice(0, 9).flatMap(({ id }, i) => id ? [{ k: String(i + 1), label: 'remove', run: remove(id) }] : []) : []),
+      ...(showsMemory && !writing && rows.length > 9 && last ? [{ k: '0', label: 'remove last', run: remove(last) }] : []),
     ]
     const rail = focused && (
       <Box flexDirection="row" flexWrap="wrap" gap={1}>
         {acts.map(a => key(a.k, a.label, a.run, a.primary))}
-        <Text dimColor>esc prompt</Text>
+        <Text dimColor>{st.ring === 1 ? 'esc prompt' : 'esc or any other key: prompt'}</Text>
       </Box>
     )
     const hint = !focused ? '/hud or a click to write' : st.ring === 1 ? 'enter keeps it in Log · tab to the actions' : undefined
