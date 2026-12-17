@@ -167,6 +167,39 @@ def tree_state_cases() -> None:
               and "first seen after a[0] S1;" in twice.stdout, twice.stdout + twice.stderr)
 
 
+def private_file_cases() -> None:
+    """A case that needs an unpublished file is skipped aloud, and the gate turns the skip into a failure."""
+    suite = ("from private_files import needs\n"
+             "@needs('NOT-PUBLISHED.md')\ndef case_private(): raise SystemExit('ran')\n"
+             "@needs('scripts')\ndef case_public(): print('public ran')\n"
+             "case_private(); case_public(); print('PASS: suite')\n")
+    with tempfile.TemporaryDirectory() as tmp:
+        scripts = Path(tmp) / "scripts"
+        scripts.mkdir()
+        shutil.copy(SCRIPT.parent / "private_files.py", scripts)
+        (scripts / "suite.py").write_text(suite, encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if k != "REQUIRE_PRIVATE_FILES"}
+
+        def outcome(**extra: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run([sys.executable, str(scripts / "suite.py")], capture_output=True, text=True,
+                                  encoding="utf-8", env={**env, **extra})
+
+        absent = outcome()
+        check("an absent private file skips its case, runs the next and says the pass is partial",
+              absent.returncode == 0 and "SKIP case_private: needs NOT-PUBLISHED.md" in absent.stdout
+              and "public ran" in absent.stdout and "PARTIAL: 1 case(s) skipped" in absent.stdout, absent.stdout)
+        required = outcome(REQUIRE_PRIVATE_FILES="1")
+        check("the gate's setting runs the case anyway", required.returncode == 1 and "SKIP" not in required.stdout,
+              required.stdout + required.stderr)
+        (Path(tmp) / "NOT-PUBLISHED.md").write_text("", encoding="utf-8")
+        present = outcome()
+        check("a present private file runs its case", "ran" in present.stderr and "PARTIAL" not in present.stdout,
+              present.stdout + present.stderr)
+    step = "jobs:\n  a:\n    steps:\n      - name: S\n        run: test \"$REQUIRE_PRIVATE_FILES\" = 1\n"
+    gate = run(step)
+    check("ci_local requires the private files", gate.returncode == 0, gate.stdout + gate.stderr)
+
+
 def main() -> int:
     check("a step's temp folder goes, read-only files included", leaves_nothing_in_temp())
 
@@ -239,6 +272,7 @@ def main() -> int:
           unknown_if.stdout + unknown_if.stderr)
 
     tree_state_cases()
+    private_file_cases()
 
     if FAILURES:
         print("FAIL: ci_local suite")

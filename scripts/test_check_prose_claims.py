@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from private_files import needs  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SCRIPT = _REPO_ROOT / "scripts" / "check_prose_claims.py"
@@ -559,6 +560,7 @@ CASES = (
 )
 
 
+@needs("_quarantine")
 def main() -> int:
     print(f"check_prose_claims controls ({len(CASES)} cases)")
     for case in CASES:

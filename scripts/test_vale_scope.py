@@ -43,6 +43,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from private_files import needs  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PRE_COMMIT = REPO_ROOT / ".pre-commit-config.yaml"
@@ -221,6 +222,7 @@ def case_error_level_violation_fails_inside_and_not_outside(hook_regex: str, ci_
     print(f"  ok   {case}: CI refused {inside} only; the hook admits it and refuses it, and never sees {outside}")
 
 
+@needs(".pre-commit-config.yaml", ".github/workflows/vale.yml", ".vale.ini", "styles")
 def main() -> None:
     hook_regex = read_hook_regex(PRE_COMMIT.read_text(encoding="utf-8"))
     ci_lists = read_ci_paths(WORKFLOW.read_text(encoding="utf-8"))

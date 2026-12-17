@@ -45,6 +45,7 @@ REPO_ROOT = SCRIPT_DIR.parent
 # against the same frozenset the gate uses, not a copy of its spelling.
 sys.path.insert(0, str(SCRIPT_DIR))
 import validate_voice_provenance as vp  # noqa: E402
+from private_files import needs  # noqa: E402
 
 FAILURES: list[str] = []
 
@@ -414,6 +415,7 @@ def case_missing_record_refuses(root: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
+@needs("BRAND.md")
 def case_live_tree_is_clean() -> None:
     result = run_gate(REPO_ROOT)
     check(
@@ -423,6 +425,7 @@ def case_live_tree_is_clean() -> None:
     )
 
 
+@needs("BRAND.md")
 def case_deleted_block_specimens_are_gone() -> None:
     """Acceptance: the two specimens quoting the block #66 deleted are gone.
 
@@ -454,6 +457,7 @@ def _listed_surface_exists(name: str) -> bool:
     return any(p.is_file() for p in REPO_ROOT.rglob(name))
 
 
+@needs("GLOSSARY.md")
 def case_glossary_renamed_from_context() -> None:
     """Criterion 1: GLOSSARY.md ships; CONTEXT.md does not; title updated."""
     glossary = REPO_ROOT / "GLOSSARY.md"
@@ -560,6 +564,7 @@ SOFTWARE.
 """
 
 
+@needs("docs/agents/domain.md")
 def case_domain_md_is_v131_template() -> None:
     """Criterion 2: docs/agents/domain.md is the v1.3.1 template plus its license footer.
 
@@ -605,6 +610,7 @@ def case_domain_md_is_v131_template() -> None:
             )
 
 
+@needs("CLAUDE.md")
 def case_live_instruction_surfaces_name_glossary() -> None:
     """Criterion 3: live instruction surfaces name GLOSSARY.md.
 
@@ -626,6 +632,7 @@ def case_live_instruction_surfaces_name_glossary() -> None:
         check(f"{rel} no longer names CONTEXT.md as the glossary", "CONTEXT.md" not in body)
 
 
+@needs("AGENTS.md", "BRAND.md", "CONTRIBUTING.md", "GLOSSARY.md", "SECURITY.md")
 def case_shipped_surfaces_list_names_existing_files() -> None:
     """Criterion 4: the shipped-surface list names files that exist.
 

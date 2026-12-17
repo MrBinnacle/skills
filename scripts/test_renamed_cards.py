@@ -23,6 +23,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import validate_scoreboard as scoreboard  # noqa: E402
+from private_files import needs  # noqa: E402
 
 ROOT = SCRIPT_DIR.parent
 CHANGELOG = ROOT / "CHANGELOG.md"
@@ -115,6 +116,7 @@ def case_every_rename_is_mapped(renames: dict[str, str], cards: set[str]) -> Non
     )
 
 
+@needs("AGENTS-REFERENCE.md")
 def case_release_step_names_the_listing() -> None:
     check(
         "the AGENTS-REFERENCE.md release procedure names the skills.sh listing",

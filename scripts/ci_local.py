@@ -135,7 +135,7 @@ def skip_reason(raw: dict) -> str | None:
 
 def run_step(step: Step, bash: str, temp: Path) -> int:
     env = {**os.environ, **RUNNER_GIT, **step.env, "RUNNER_TEMP": str(temp), "GITHUB_WORKSPACE": str(ROOT),
-           "GITHUB_BASE_REF": "main"}
+           "GITHUB_BASE_REF": "main", "REQUIRE_PRIVATE_FILES": "1"}
     return subprocess.run([bash, "-c", step.run], cwd=ROOT, env=env).returncode
 
 

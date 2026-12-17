@@ -75,6 +75,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from private_files import needs  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GATE = REPO_ROOT / "scripts" / "release_gate.py"
@@ -1747,6 +1748,7 @@ def _named_step(job: str, step_name: str) -> str:
     return match.group(1) if match else ""
 
 
+@needs(".github/workflows/tests.yml")
 def case_ci_runs_the_bump_classification_suite(tmp: Path) -> None:
     """The controls in this file must run in CI, not only on a maintainer laptop."""
     job = _workflow_job("release-gate")
@@ -1763,6 +1765,7 @@ def case_ci_runs_the_bump_classification_suite(tmp: Path) -> None:
     )
 
 
+@needs(".github/workflows/tests.yml")
 def case_ci_carries_the_inversion_poison_control(tmp: Path) -> None:
     """The inversion is the criterion ADR 0003 changed; CI must pin both halves."""
     job = _workflow_job("release-gate")
@@ -1800,6 +1803,7 @@ def case_ci_carries_the_inversion_poison_control(tmp: Path) -> None:
     )
 
 
+@needs(".github/workflows/tests.yml")
 def case_ci_carries_case1_to_case4_poison_controls(tmp: Path) -> None:
     """Each refusable class must have a CI control that plants it."""
     job = _workflow_job("release-gate")
@@ -1835,6 +1839,7 @@ def case_ci_carries_case1_to_case4_poison_controls(tmp: Path) -> None:
         )
 
 
+@needs(".github/workflows/tests.yml")
 def case_ci_carries_unparseable_bump_controls(tmp: Path) -> None:
     """R5-2 needs a named CI control per unparseable form, not only suite cases."""
     job = _workflow_job("release-gate")
@@ -1862,6 +1867,7 @@ def case_ci_carries_unparseable_bump_controls(tmp: Path) -> None:
         )
 
 
+@needs(".github/workflows/tests.yml")
 def case_ci_carries_b2_and_b3_controls(tmp: Path) -> None:
     """B2 and B3 each need a CI control, not only a suite case."""
     job = _workflow_job("release-gate")
@@ -1902,6 +1908,7 @@ def case_ci_carries_b2_and_b3_controls(tmp: Path) -> None:
         )
 
 
+@needs(".github/workflows/tests.yml")
 def case_ci_carries_the_load_mode_poison_control(tmp: Path) -> None:
     """Case 6 and case 7 (#570) each need a CI control, not only a suite case."""
     job = _workflow_job("release-gate")

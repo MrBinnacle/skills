@@ -34,6 +34,7 @@ from __future__ import annotations
 import re
 import sys
 from pathlib import Path
+from private_files import needs  # noqa: E402
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
@@ -271,6 +272,7 @@ def release_procedure(text: str) -> str:
     return match.group(0) if match else ""
 
 
+@needs("AGENTS-REFERENCE.md")
 def case_agents_procedure_describes_delivery_event_not_tag_by_hand() -> None:
     """Criterion 1: the procedure describes the delivery-event model rather than
     tagging by hand if wanted. The old text said 'tag by hand if wanted', which treats
@@ -289,6 +291,7 @@ def case_agents_procedure_describes_delivery_event_not_tag_by_hand() -> None:
     )
 
 
+@needs("AGENTS-REFERENCE.md")
 def case_agents_names_the_release_fitness_command() -> None:
     """Criterion 2: the procedure names the single command that reports release fitness
     (python scripts/release_gate.py) and states that it reports all failures at once.
@@ -317,6 +320,7 @@ def case_agents_names_the_release_fitness_command() -> None:
     )
 
 
+@needs("AGENTS-REFERENCE.md")
 def case_agents_states_release_immutability() -> None:
     """Criterion 3: the procedure states that release immutability is enabled and that a
     tag name cannot be reused once spent."""
@@ -334,6 +338,7 @@ def case_agents_states_release_immutability() -> None:
     )
 
 
+@needs("AGENTS-REFERENCE.md")
 def case_agents_states_the_token_prerequisite() -> None:
     """Criterion 4: the procedure states the token prerequisite the changelog generator
     needs (GITHUB_TOKEN with public_repo scope)."""
@@ -346,6 +351,7 @@ def case_agents_states_the_token_prerequisite() -> None:
     )
 
 
+@needs("AGENTS-REFERENCE.md")
 def case_agents_names_who_performs_the_delivering_merge() -> None:
     """Criterion 5: the procedure names who performs the delivering merge. The
     maintainer holds merge authority; the delivery is the merge of the version-bump
@@ -359,6 +365,7 @@ def case_agents_names_who_performs_the_delivering_merge() -> None:
     )
 
 
+@needs("AGENTS-REFERENCE.md")
 def case_agents_procedure_follows_the_authoring_discipline() -> None:
     """Criterion 6: the procedure is written through the agent-document authoring
     discipline (the prose voice register). The register requires naming the mechanism

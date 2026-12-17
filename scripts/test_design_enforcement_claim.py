@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from private_files import needs  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DESIGN = REPO_ROOT / "DESIGN.md"
@@ -45,6 +46,7 @@ def _closed_gaps() -> dict:
 # --------------------------------------------------------------------------
 # Criterion 1: stale passage removed
 # --------------------------------------------------------------------------
+@needs("DESIGN.md")
 def case_stale_enforcement_claim_removed() -> None:
     """The phrase 'Treat the token set as unenforced' must not appear."""
     text = _design()
@@ -55,6 +57,7 @@ def case_stale_enforcement_claim_removed() -> None:
     )
 
 
+@needs("DESIGN.md")
 def case_stale_citation_removed() -> None:
     """The citation of known_gaps.not_enforced must not appear."""
     text = _design()
@@ -65,6 +68,7 @@ def case_stale_citation_removed() -> None:
     )
 
 
+@needs("DESIGN.md")
 def case_green_run_instruction_removed() -> None:
     """The instruction to discount a green CI run must not appear."""
     text = _design()
@@ -78,6 +82,7 @@ def case_green_run_instruction_removed() -> None:
 # --------------------------------------------------------------------------
 # Criterion 2: truth stated
 # --------------------------------------------------------------------------
+@needs("DESIGN.md")
 def case_enforcement_named() -> None:
     """The file must name validate_brand_kit.py as the enforcer."""
     text = _design()
@@ -88,6 +93,7 @@ def case_enforcement_named() -> None:
     )
 
 
+@needs("DESIGN.md")
 def case_enforcement_described() -> None:
     """The file must state the token set IS enforced."""
     text = _design()
@@ -99,6 +105,7 @@ def case_enforcement_described() -> None:
     )
 
 
+@needs("DESIGN.md")
 def case_ci_gate_mentioned() -> None:
     """The file must state enforcement runs as a required status check."""
     text = _design()
@@ -112,6 +119,7 @@ def case_ci_gate_mentioned() -> None:
 # --------------------------------------------------------------------------
 # Criterion 3: the two closed gaps quoted from closed_gaps, real paths
 # --------------------------------------------------------------------------
+@needs("DESIGN.md")
 def case_social_preview_gap_mentioned() -> None:
     """The social preview raster closure must be stated with the live asset path."""
     text = _design()
@@ -126,6 +134,7 @@ def case_social_preview_gap_mentioned() -> None:
     )
 
 
+@needs("DESIGN.md")
 def case_compact_mark_gap_mentioned() -> None:
     """The compact mark closure must name both lockups that closed_gaps records."""
     text = _design()
@@ -154,6 +163,7 @@ def case_compact_mark_gap_mentioned() -> None:
 # --------------------------------------------------------------------------
 # Criterion 4: adjacent statements preserved
 # --------------------------------------------------------------------------
+@needs("DESIGN.md")
 def case_currentcolor_rule_preserved() -> None:
     """The instruction to author new marks with currentColor must remain."""
     text = _design()
@@ -164,6 +174,7 @@ def case_currentcolor_rule_preserved() -> None:
     )
 
 
+@needs("DESIGN.md")
 def case_img_fallback_preserved() -> None:
     """The warning about currentColor in <img> must remain."""
     text = _design()
@@ -177,6 +188,7 @@ def case_img_fallback_preserved() -> None:
 # --------------------------------------------------------------------------
 # Criterion 5: open decisions updated
 # --------------------------------------------------------------------------
+@needs("DESIGN.md")
 def case_open_decisions_no_longer_stale() -> None:
     """The open decisions section must not reference the closed not_enforced gap."""
     text = _design()
