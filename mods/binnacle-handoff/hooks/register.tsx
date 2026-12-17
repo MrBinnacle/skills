@@ -24,7 +24,9 @@ const CLEAR = 'Clear anyway'
 const KEEP = 'Keep this session'
 const AGAIN_MS = 60_000
 const MARKER = '__REQUIRED__'
-const UNTRACKED = 'the files in no commit changed since you were asked'
+const UNTRACKED = 'the list of files in no commit changed since you were asked'
+// What im-down names a packet. Anything else in that folder is somebody's work.
+const PACKET_NAME = /^\d{8}T\d{6}Z-[0-9a-f]{8}\.md$/
 const MANIFEST = /^<!-- SESSION-PACKET-V1\r?\n([\s\S]*?)\r?\nSESSION-PACKET-V1 -->/
 
 const DEFAULT_CONFIG = {
@@ -151,7 +153,7 @@ export function questionFor(packet: string, untracked: readonly string[]): strin
   const names = untracked.slice(0, 3).join(', ') + (untracked.length > 3 ? ` and ${untracked.length - 3} more` : '')
   const loose = untracked.length === 0 ? '' : ` Not in any commit, and the packet may not mention them: ${names}.`
 
-  return `Start a fresh session from this handoff? Next: ${shown}${/[.!?]$/.test(shown) ? '' : '.'}${loose} This conversation will be cleared.`
+  return `Start a fresh session from this handoff? Next: ${shown}${/[.!?]$/.test(shown) ? '' : '.'}${loose} Check im-down's safe-to-clear note first: running jobs and unpushed work may still be at risk. This conversation will be cleared.`
 }
 
 async function configText($: EngineInterface): Promise<string | null> {
@@ -173,6 +175,7 @@ async function placeOf($: EngineInterface, dir: string): Promise<Place | null> {
   }
 
   // The packets themselves are the one thing expected to stand in no commit.
+  const isPacket = (name: string) => name.startsWith(`${dir}/`) && PACKET_NAME.test(name.slice(dir.length + 1))
   const lines = status.split(/\r?\n/).filter(line => line !== '')
   const untracked = lines.filter(line => line.startsWith('?? ')).map(line => line.slice(3))
 
@@ -180,22 +183,28 @@ async function placeOf($: EngineInterface, dir: string): Promise<Place | null> {
     head,
     branch,
     isClean: lines.every(line => line.startsWith('?? ')),
-    untracked: untracked.filter(name => !name.replace(/^"/, '').startsWith(`${dir}/`)),
+    untracked: untracked.filter(name => !isPacket(name)),
   }
 }
 
 // The packet folder, or null when the config names none or a link leads out.
 async function packetDir($: EngineInterface): Promise<string | null> {
   const dir = packetDirOf((await configText($)) ?? '')
-  const parts = dir?.split('/') ?? []
+
+  return dir !== null && (await hasLink($, dir)) ? null : dir
+}
+
+// Whether any step of this path is a link. A step not there yet is not one.
+async function hasLink($: EngineInterface, path: string): Promise<boolean> {
+  const parts = path.split('/')
   for (let at = 1; at <= parts.length; at += 1) {
     const stat = await $.fs.stat(parts.slice(0, at).join('/')).catch(() => null)
     if (stat?.isLink) {
-      return null
+      return true
     }
   }
 
-  return dir
+  return false
 }
 
 async function packetsIn($: EngineInterface, dir: string): Promise<string[]> {
@@ -208,7 +217,12 @@ type Look = { problem: string } | { problem: null; packet: string; untracked: st
 
 // The accepted packet, byte for byte, against the tree as it stands now.
 async function check($: EngineInterface, ready: Ready): Promise<Look> {
-  const place = await placeOf($, ready.path.slice(0, ready.path.lastIndexOf('/')))
+  const dir = ready.path.slice(0, ready.path.lastIndexOf('/'))
+  if ((await packetDir($)) !== dir || (await hasLink($, ready.path))) {
+    return { problem: 'the packet folder changed after the packet was written' }
+  }
+
+  const place = await placeOf($, dir)
   if (!place) {
     return { problem: 'git did not answer in this folder' }
   }
@@ -219,7 +233,7 @@ async function check($: EngineInterface, ready: Ready): Promise<Look> {
   }
 
   if ((await digestOf(packet)) !== ready.digest) {
-    return { problem: 'the packet changed after it was accepted' }
+    return { problem: 'the packet changed after im-down accepted it' }
   }
 
   const problem = problemWith(packet, place)
@@ -231,10 +245,20 @@ async function hasSkill($: EngineInterface, name: string): Promise<boolean> {
   return (await $.command.list()).some(one => one.name === name)
 }
 
-// im-down's validator accepted a packet. Find the new file it names and keep it.
-async function keep($: EngineInterface, id: string): Promise<void> {
+// The handoff a validator run starting now would belong to, or null. One whose own
+// im-down has not been asked yet can own nothing: what runs is someone else's.
+async function ownerOf($: EngineInterface): Promise<string | null> {
   const now = await read($, phase)
-  if ((now.kind !== 'writing' && now.kind !== 'ready') || now.session !== (await $.session.id())) {
+  const isOpen = now.kind === 'ready' || (now.kind === 'writing' && now.isStarted)
+
+  return isOpen && now.session === (await $.session.id()) ? now.id : null
+}
+
+// im-down's validator accepted packet `id` in a run that `owner` started. Find the
+// new file it names and keep it, unless another handoff has taken over since.
+async function keep($: EngineInterface, id: string, owner: string): Promise<void> {
+  const now = await read($, phase)
+  if ((now.kind !== 'writing' && now.kind !== 'ready') || owner !== (await ownerOf($)) || now.id !== owner) {
     return
   }
 
@@ -380,14 +404,21 @@ async function begin($: EngineInterface, purpose: string): Promise<string> {
     id: crypto.randomUUID(),
     session: await $.session.id(),
     before: await packetsIn($, dir),
+    isStarted: false,
   }
+  const started: Phase = { ...writing, isStarted: true }
   await update($, phase, () => writing) // overwrite: the person just asked for a new handoff, which replaces any other
   // A command run inside this one would wait on it.
   void $.clock
     .sleep(0)
-    .then(() => $.command.run({ command: CLOSER, args: purpose }))
+    .then(async () => {
+      // im-down makes a commit, so one that was cancelled or replaced never starts.
+      if (await take($, writing, started)) {
+        await $.command.run({ command: CLOSER, args: purpose })
+      }
+    })
     .catch(async () => {
-      await take($, writing, IDLE)
+      await take($, started, IDLE)
       $.ui.log(`Could not start the handoff. Type: /${COMMAND} ${purpose}`)
     })
 
@@ -418,7 +449,7 @@ async function go($: EngineInterface): Promise<string> {
     .then(() => (isShown ? swap($, now) : offer($, now)))
     .catch(() => undefined)
 
-  return isShown ? 'Starting a fresh session from the handoff.' : 'Files changed since you were last asked, so here is the question again.'
+  return isShown ? 'Starting a fresh session from the handoff.' : 'The list of files in no commit changed since you were last asked, so here is the question again.'
 }
 
 export const register: Register = (on, options: PluginOptions) => {
@@ -460,7 +491,7 @@ export const register: Register = (on, options: PluginOptions) => {
     if (word === 'cancel') {
       await update($, phase, () => IDLE) // overwrite: cancel drops whatever is under way
 
-      return { text: 'Handoff dropped. Any packet already written stays on disk.' }
+      return { text: 'Handoff dropped. If im-down already started, its commit and packet stay.' }
     }
 
     return {
@@ -471,12 +502,16 @@ export const register: Register = (on, options: PluginOptions) => {
   // The receipt is read where Claude gets it: from im-down's validator, run under
   // the person's own permission rules. Nothing here runs it.
   on('tool.call', { tool: ['Bash', 'PowerShell'] }, async ($, e, next) => {
+    if (e.agentId !== undefined || !isProducerCheck(e.command)) {
+      return next(e)
+    }
+
+    // Read before the run: by the time it ends, another handoff may have begun.
+    const owner = await ownerOf($).catch(() => null)
     const done = await next(e)
-    if (e.agentId === undefined && isProducerCheck(e.command) && done.deny === undefined && !done.isError) {
-      const id = acceptedIn(done.text ?? '')
-      if (id !== null) {
-        await keep($, id).catch(() => undefined)
-      }
+    const id = done.deny === undefined && !done.isError ? acceptedIn(done.text ?? '') : null
+    if (owner !== null && id !== null) {
+      await keep($, id, owner).catch(() => undefined)
     }
 
     return done

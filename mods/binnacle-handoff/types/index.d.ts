@@ -6,10 +6,10 @@ export type Handoff = { id: string; session: string; before: string[] }
 // of the files in no commit when the person was asked.
 export type Ready = Handoff & { kind: 'ready'; path: string; digest: string; untracked: string; isOffered: boolean }
 
-// idle: nothing under way. writing: im-down was asked for a packet, and `before`
-// names the packets that stood then. ready: im-down's own validator accepted a
+// idle: nothing under way. writing: the person asked for a packet, `before` names
+// the packets that stood then, and `isStarted` says im-down has been asked too. ready: im-down's own validator accepted a
 // new one. swapping: the person's answer is spent, so nothing can use it twice.
-export type Phase = { kind: 'idle' } | (Handoff & { kind: 'writing' }) | Ready | { kind: 'swapping'; from: Ready }
+export type Phase = { kind: 'idle' } | (Handoff & { kind: 'writing'; isStarted: boolean }) | Ready | { kind: 'swapping'; from: Ready }
 
 declare module 'claude-code' {
   interface PluginState {

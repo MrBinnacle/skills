@@ -55,6 +55,6 @@ test("only im-down's own ACCEPTED receipt counts, and the last one decides", () 
 })
 
 test('the question names the next action and the files in no commit', () => {
-  expect(questionFor(packet(), [])).toContain('Next: add the tests. This conversation will be cleared.')
+  expect(questionFor(packet(), [])).toMatch(/Next: add the tests\. Check im-down's safe-to-clear note first.*This conversation will be cleared\.$/)
   expect(questionFor(packet(), ['a', 'b', 'c', 'd'])).toContain('a, b, c and 1 more')
 })
