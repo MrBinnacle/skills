@@ -75,6 +75,24 @@ export async function git(exec: Exec, cwd: string, ...args: string[]): Promise<s
   return result.stdout.trim();
 }
 
+/** HEAD and branch: the revision a verdict binds to. */
+export async function repoIdentity(exec: Exec, cwd: string): Promise<readonly [string, string]> {
+  return [await git(exec, cwd, "rev-parse", "HEAD"), await git(exec, cwd, "branch", "--show-current")];
+}
+
+/**
+ * Refuse a verdict whose probes or checks moved HEAD or branch (MRB-350). Read before the first
+ * probe and after the last check, a change means the passes belong to no single revision. This
+ * sees a persistent move, not an ABA move or content changed at the same HEAD.
+ */
+export function identityDrift(entry: readonly [string, string], final: readonly [string, string]): string[] {
+  if (entry[0] === final[0] && entry[1] === final[1]) return [];
+  return [
+    `repository moved during validation: HEAD ${entry[0]} -> ${final[0]}, branch ${JSON.stringify(entry[1])} -> ` +
+      `${JSON.stringify(final[1])}. A probe or check changed it, so no verdict binds to one revision.`,
+  ];
+}
+
 /** Run a trusted command line. A bare `bash` may resolve to WSL on Windows. */
 export function shell(exec: Exec, cwd: string, command: string): Promise<ExecResult> {
   return execTimed(exec, exec.shell ?? "sh", ["-c", command], cwd, CHECK_TIMEOUT_MS);

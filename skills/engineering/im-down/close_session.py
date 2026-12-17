@@ -69,13 +69,17 @@ def run_checks(root: Path, config: dict) -> list[dict]:
         for check in config.get("receiver_checks", [])
     ]
     observed_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    entry_identity = validator.repo_identity(root)
     try:
         results, cache_errors = validator.rerun_checks(
             dict(config, receiver_checks=checks), root,
         )
     except validator.PacketError as exc:
         raise CloseError({"error": f"refusing to write a packet: {exc}"}) from exc
-    head = git(root, "rev-parse", "HEAD")
+    drift = validator.identity_drift(entry_identity, validator.repo_identity(root))
+    if drift:
+        raise CloseError({"error": f"refusing to write a packet: {drift[0]}"})
+    head = entry_identity[0]
     entries: list[dict] = []
     red: list[dict] = []
     for result in results:

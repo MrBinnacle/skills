@@ -4,7 +4,7 @@ import { ghSquashMergeProbe, type SquashMergeProbe } from "./head";
 import { extract, lintReceiverChecks, publishScan, validateRecordedChecks, validateStructure, type ReceiverCheck } from "./packet";
 import { verifyParked } from "./parked";
 import {
-  type Exec, shell, type StoredPacket, unclaimedHeadErrors, validateCloseCommit, validateRepository, validateUnclaimedHead,
+  type Exec, identityDrift, repoIdentity, shell, type StoredPacket, unclaimedHeadErrors, validateCloseCommit, validateRepository, validateUnclaimedHead,
 } from "./repo";
 import type { PacketConfig } from "./settings";
 import { listPackets, type PacketListing, resolveStore, statusExcludes } from "./store";
@@ -84,6 +84,7 @@ export async function validatePacket(args: {
     if (config) notes.push(...lintReceiverChecks(config.receiverChecks));
     if (mode === "produce") errors.push(...validateRecordedChecks(data));
 
+    const entryIdentity = await repoIdentity(exec, repoRoot);
     const repo = await validateRepository({
       data,
       repoRoot,
@@ -145,6 +146,9 @@ export async function validatePacket(args: {
         }
       }
     }
+    // A probe or check that moved HEAD or branch invalidates the packet's assertions, not a check.
+    const drift = identityDrift(entryIdentity, await repoIdentity(exec, repoRoot));
+    errors.push(...drift);
 
     const receipt: Receipt = {
       verdict: errors.length ? "REJECTED" : "ACCEPTED",
@@ -154,7 +158,7 @@ export async function validatePacket(args: {
       checks,
     };
     if (errors.length && mode === "receive") {
-      const held = packetErrors === 0;
+      const held = packetErrors === 0 && drift.length === 0;
       receipt.packet_assertions_held = held;
       receipt.failed_receiver_checks = failedReceiverChecks;
       receipt.summary = held

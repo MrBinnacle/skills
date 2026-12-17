@@ -68,7 +68,15 @@ def main() -> int:
     args = parser.parse_args()
     root = args.repo_root.resolve()
     config = json.loads(args.config.read_text(encoding="utf-8"))
+    identity = (git(root, "rev-parse", "HEAD"), git(root, "branch", "--show-current"))
     tests, red = run_checks(root, config)
+    moved = (git(root, "rev-parse", "HEAD"), git(root, "branch", "--show-current"))
+    if moved != identity:
+        # A check committed or switched branch, so its pass and the HEAD this
+        # packet would record belong to different revisions (MRB-350).
+        print(f"refusing to write a packet: repository moved during the checks: "
+              f"{identity} -> {moved}", file=sys.stderr)
+        return 1
     if red:
         print("refusing to write a packet: a receiver check is red", file=sys.stderr)
         for report in red:

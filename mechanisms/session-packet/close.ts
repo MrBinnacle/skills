@@ -8,7 +8,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { latestPacketId } from "./chain";
 import { END, extract, type Manifest, SCAFFOLD_MARKER, START } from "./packet";
-import { type Exec, git, statusPorcelain, unclaimedHeadErrors, validateCloseCommit, validateUnclaimedHead } from "./repo";
+import { type Exec, git, identityDrift, repoIdentity, statusPorcelain, unclaimedHeadErrors, validateCloseCommit, validateUnclaimedHead } from "./repo";
 import type { PacketConfig } from "./settings";
 import { ensureStoreWorktree, listPackets, resolveStore, statusExcludes } from "./store";
 import { type Receipt, rerunChecks, type UnreadableReceipt, validatePacket } from "./validate";
@@ -55,7 +55,10 @@ export async function snapshotPacket(args: {
   // The receiver re-runs these and rejects on a red one. That is known here, one session earlier,
   // while the cause is still in context, so no packet is written.
   const observedAt = utcIso(new Date());
+  const entryIdentity = await repoIdentity(exec, repoRoot);
   const results = await rerunChecks(config.receiverChecks, repoRoot, exec);
+  const drift = identityDrift(entryIdentity, await repoIdentity(exec, repoRoot));
+  if (drift.length) return { ok: false, error: `refusing to write a packet: ${drift[0]}` };
   const red = results.filter((r) => r.exit_code !== 0);
   if (red.length) {
     return {

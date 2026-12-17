@@ -1085,7 +1085,7 @@ def cache_inputs_type_cases():
         # A list of strings keys exactly as the documented formula says.
         target = repo / "README.md"
         git_v = _s.run(["git", "--version"], text=True, capture_output=True)
-        parts = ["true", sys.version, git_v.stdout.strip() or git_v.stderr.strip(),
+        parts = [validator.CACHE_KEY_VERSION, str(repo.resolve()), "true", sys.version, git_v.stdout.strip() or git_v.stderr.strip(),
                  f"{target.resolve()}:{_h.sha256(target.read_bytes()).hexdigest()}"]
         want = _h.sha256("|".join(parts).encode("utf-8")).hexdigest()
         got = validator.check_cache_key(
@@ -1515,6 +1515,185 @@ def open_session_cases():
         assert receipt.get("state_read", {}).get("status") == "missing", receipt
 
 
+MOVE_HEAD = "git commit --allow-empty -q -m moved"
+SWITCH_BRANCH = "git checkout -q -b drifted"
+
+
+def _moving_claim_packet(packet: Path, command: str) -> None:
+    """Give the packet one verified claim whose trusted command probe is `command`."""
+    manifest, text = validator.extract(packet)
+    manifest["claims"] = [{
+        "id": "moving-probe", "text": "probe", "status": "verified",
+        "probe": {"kind": "command", "value": command}, "evidence": "test",
+    }]
+    start = text.index(validator.START) + len(validator.START)
+    end = text.index(validator.END)
+    packet.write_text(
+        text[:start] + "\n" + json.dumps(manifest, indent=2) + "\n" + text[end:],
+        encoding="utf-8",
+    )
+
+
+def revision_binding_cases():
+    """A verdict binds to one repository identity, HEAD and branch (MRB-350).
+
+    The validator read HEAD and branch once, before the claim probes and the
+    receiver checks. A probe or check that committed or switched branch then
+    passed, and the receipt said ACCEPTED for a revision the packet never named.
+    The identity is now read again after the last probe and check; a change is
+    a packet assertion that no longer holds, not a failed receiver check.
+    """
+    def run(packet: Path, config: Path, repo: Path, mode: str) -> tuple[int, dict]:
+        result = subprocess.run(
+            ["python", str(HERE / "validate_packet.py"), str(packet), "--mode", mode,
+             "--repo-root", str(repo), "--config", str(config)],
+            text=True, capture_output=True,
+        )
+        return result.returncode, json.loads(result.stdout)
+
+    for command, label in ((MOVE_HEAD, "HEAD"), (SWITCH_BRANCH, "branch")):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, packet, config = _prepared_repo(
+                tmp, [{"name": "mover", "command": command}], None)
+            code, receipt = run(packet, config, repo, "receive")
+            assert code == 2, f"a receiver check that moves {label} was accepted: {receipt}"
+            assert any("moved during validation" in e for e in receipt["errors"]), receipt
+            assert receipt["checks"][0]["exit_code"] == 0, receipt
+            assert receipt["packet_assertions_held"] is False, receipt
+
+    for mode in ("receive", "produce"):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, packet, config = _prepared_repo(tmp, [], None)
+            payload = json.loads(config.read_text(encoding="utf-8"))
+            payload["trusted_probe_commands"] = [MOVE_HEAD]
+            config.write_text(json.dumps(payload), encoding="utf-8")
+            _moving_claim_packet(packet, MOVE_HEAD)
+            code, receipt = run(packet, config, repo, mode)
+            assert code == 2, f"{mode}: a claim probe that moves HEAD was accepted: {receipt}"
+            assert any("moved during validation" in e for e in receipt["errors"]), receipt
+
+    with tempfile.TemporaryDirectory() as tmp:  # control: a check that reads HEAD only
+        repo, packet, config = _prepared_repo(
+            tmp, [{"name": "reader", "command": "git rev-parse HEAD"}], None)
+        code, receipt = run(packet, config, repo, "receive")
+        assert code == 0, receipt
+
+
+def _flip_script(tmp: str) -> Path:
+    """A check that, while a flag file exists, turns its declared input green first.
+
+    It stands in for another process changing the input between the key and
+    the read. Without the flag it only reads, and passes on green alone.
+    """
+    script = Path(tmp) / "flip.py"
+    script.write_text(
+        "import os, sys\n"
+        "if os.path.exists('flip.flag'):\n"
+        "    open('inputs/state.txt', 'w').write('green')\n"
+        "    os.remove('flip.flag')\n"
+        "sys.exit(0 if open('inputs/state.txt').read() == 'green' else 1)\n",
+        encoding="utf-8",
+    )
+    return script
+
+
+def cache_binding_cases():
+    """A cached pass binds to the inputs it read and to its repository (MRB-350).
+
+    Poisoning: the key was computed before the check ran. An input that turned
+    green during the run cached a pass under the red key, and the restored red
+    input was then served that pass without a run. Namespace: the key held no
+    repository, so two repositories declaring one absolute input shared a pass
+    the second had never earned. Byproduct control: a check that writes a file
+    under its own declared directory input still passes, and caches once its
+    inputs are stable.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        cache_path = Path(tmp) / "check-cache.json"
+        script = _flip_script(tmp)
+        repo, packet, config = _prepared_repo(tmp, [{
+            "name": "flip", "command": f'python "{script}"',
+            "cache_inputs": ["inputs/state.txt"],
+        }], cache_path)
+        state = repo / "inputs" / "state.txt"
+        state.write_text("red", encoding="utf-8")
+        (repo / "flip.flag").write_text("", encoding="utf-8")
+        code, receipt = _receive_receipt(repo, config, packet)
+        assert receipt["checks"][0]["status"] == "passed", receipt
+        state.write_text("red", encoding="utf-8")
+        code, receipt = _receive_receipt(repo, config, packet)
+        assert code == 2, f"a pass cached under a changed input was served: {receipt}"
+        assert receipt["checks"][0]["status"] == "failed", receipt
+
+    with tempfile.TemporaryDirectory() as tmp:
+        cache_path = Path(tmp) / "check-cache.json"
+        shared = Path(tmp) / "shared.txt"
+        shared.write_text("same", encoding="utf-8")
+        check = {
+            "name": "local-ok",
+            "command": "python -c \"import sys; sys.exit(open('ok.txt').read() != 'ok')\"",
+            "cache_inputs": [str(shared)],
+        }
+        receipts = []
+        for name, content in (("a", "ok"), ("b", "bad")):
+            sub = Path(tmp) / name
+            sub.mkdir()
+            repo, packet, config = _prepared_repo(str(sub), [check], cache_path)
+            (repo / "ok.txt").write_text(content, encoding="utf-8")
+            receipts.append(_receive_receipt(repo, config, packet))
+        assert receipts[0][0] == 0, receipts[0]
+        assert receipts[1][0] == 2, f"repository b was served repository a's pass: {receipts[1]}"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        cache_path = Path(tmp) / "check-cache.json"
+        repo, packet, config = _prepared_repo(tmp, [{
+            "name": "byproduct",
+            "command": "python -c \"open('inputs/byproduct.txt','w').write('x')\"",
+            "cache_inputs": ["inputs"],
+        }], cache_path)
+        statuses = []
+        for _ in range(3):
+            code, receipt = _receive_receipt(repo, config, packet)
+            assert code == 0, receipt
+            statuses.append(receipt["checks"][0]["status"])
+        assert statuses == ["passed", "passed", "cached"], statuses
+
+
+def producer_revision_cases():
+    """A producer refuses to record checks that moved HEAD or branch (MRB-350).
+
+    close_session.py stamped every tests[] entry with the HEAD read after the
+    checks and the manifest with the HEAD read before them; snapshot_state.py
+    read HEAD after each check. A check that committed or switched branch left
+    a packet whose recorded passes belong to no single revision.
+    """
+    close_py = _pair_script("close_session.py")
+    snapshot_py = _pair_script("snapshot_state.py")
+    for command in (MOVE_HEAD, SWITCH_BRANCH):
+        for script in (close_py, snapshot_py):
+            with tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                _init_repo(repo)
+                config = repo / "boundary.json"
+                config.write_text(json.dumps({
+                    "state_file": ".claude/session-state.json",
+                    "close_commit": {"contains": "RITUAL:"},
+                    "packet_dir": "packets",
+                    "receiver_checks": [{"name": "mover", "command": command}],
+                }), encoding="utf-8")
+                result = subprocess.run(
+                    ["python", str(script), "--config", str(config),
+                     "--repo-root", str(repo), "--objective", "x",
+                     "--next-action", "y", "--purpose", "z"],
+                    text=True, capture_output=True,
+                )
+                written = list((repo / "packets").glob("*.md")) if (repo / "packets").is_dir() else []
+                assert result.returncode != 0 and not written, (
+                    f"{script.name} wrote a packet after {command!r}: "
+                    + result.stdout + result.stderr
+                )
+
+
 if __name__ == "__main__":
     expect_structure("fixture-clean.md", True)
     expect_structure("fixture-missing-field.md", False)
@@ -1548,6 +1727,9 @@ if __name__ == "__main__":
     utf8_close_git_cases()
     check_timeout_cases()
     interrupted_caller_cases()
+    revision_binding_cases()
+    cache_binding_cases()
+    producer_revision_cases()
     parity_verified, parity_message = duplication_case()
     print(parity_message)
     roster = ("PASS: clean, stale, incomplete, failed-probe, placeholder, "
@@ -1558,7 +1740,8 @@ if __name__ == "__main__":
               "cache-weekly, cache-no-inputs, cache-expand, cache-inputs-type, "
               "cache-close-shared, "
               "cache-atomic, cache-path-confined, utf8-output, utf8-git-output, "
-              "utf8-snapshot, utf8-close-git, check-timeout")
+              "utf8-snapshot, utf8-close-git, check-timeout, "
+              "revision-binding, cache-binding, producer-revision")
     # no-drift appears in the pass roster only when parity was actually
     # compared; a single-card install reports NOT VERIFIED above instead.
     print(roster + ", no-drift" if parity_verified else roster)

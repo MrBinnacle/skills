@@ -33,6 +33,18 @@ describe("snapshotPacket", () => {
     expect(existsSync(join(root, ".pi", "session-packets"))).toBe(false);
   });
 
+  for (const command of ["git commit --allow-empty -qm moved", "git checkout -qb drifted"]) {
+    test(`a passing check that moves the repository (${command}) refuses the packet (MRB-350)`, async () => {
+      const { root } = await makeRepo();
+      const cfg = config({ receiverChecks: [{ name: "mover", command }] });
+      const result = await snapshotPacket({ repoRoot: root, config: cfg, objective: "x", exec: nodeExec });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error).toContain("repository moved during validation");
+      expect(existsSync(join(root, ".pi", "session-packets"))).toBe(false);
+    });
+  }
+
   test("an empty objective is refused", async () => {
     const { root } = await makeRepo();
     const result = await snapshotPacket({ repoRoot: root, config: config(), objective: "  ", exec: nodeExec });
