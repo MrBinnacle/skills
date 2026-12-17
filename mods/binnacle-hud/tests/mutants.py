@@ -33,6 +33,7 @@ MUTANTS = {
     "remove puts the ring on the field": [(".then(() => $.ui.focus({ requestId: PANE, key: 'thought' }))", ".then(() => ({ deny: '' }))")],
     "remove records the ring it moved": [("moved.deny ? undefined : update($, view, v => ({ ...v, ring: 1 as const }))", "undefined")],
     "a refused move records no ring": [("moved.deny ? undefined : update(", "update(")],
+    "a failed move records no ring": [(".then(() => $.ui.focus({ requestId: PANE, key: 'thought' }))", ".then(() => $.ui.focus({ requestId: PANE, key: 'thought' }).catch(() => ({})))")],
     "the key line names the prompt on a button": [("st.ring === 1 ? 'esc prompt' : 'esc or any other key: prompt'", "'esc prompt'")],
     "the key line drops the prompt on the field": [("st.ring === 1 ? 'esc prompt' : 'esc or any other key: prompt'", "'esc or any other key: prompt'")],
     "0 targets the line shown last": [("rows.at(-1)?.id", "rows.findLast(r => r.id)?.id")],

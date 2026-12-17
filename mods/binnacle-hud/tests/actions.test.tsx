@@ -149,9 +149,13 @@ for (const [name, memory, button] of [
   })
 }
 
-test('a refused move still removes the line, and the key line keeps naming the prompt', async ($, on) => {
+// The host can refuse the move with a deny or by failing the call; neither moves the cursor.
+for (const [how, focus] of [
+  ['denied', () => ({ deny: 'planted' })],
+  ['failed', () => { throw new Error('planted') }],
+] as const) test(`a ${how} move still removes the line, and the key line keeps naming the prompt`, async ($, on) => {
   const store: Store = { view: view(2), memory: ['ship slice 1'] }
-  await start($, on, store, () => ({ deny: 'planted' }))
+  await start($, on, store, focus)
   let ui = await $.ui.mount(pane('dock', true))
   await ui.press({ key: 'k-1' })
   expect(store.memory).toEqual([])

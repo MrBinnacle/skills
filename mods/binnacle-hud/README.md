@@ -23,7 +23,7 @@ The mod draws a side panel, the Binnacle HUD, next to the chat. The panel has th
 1. Type a line in the field. Press Tab to reach the actions, then press `a` to add the line to Memory.
    If you pressed Enter by habit, the line is in the Log. Press Tab, then `p`, to copy the newest Log thought into Memory. The Log keeps it.
 2. To remove a line, press its number. With more than nine lines, `0` removes the last one.
-   In versions after v4.4.0, the cursor then goes to the HUD field, so you can type the new wording at once. To remove another line, press Tab first. In v4.4.0 and earlier, press Tab to return to the field before you type. Otherwise your text goes to Claude's prompt, and Enter sends it.
+   Since v4.5.0, the cursor then goes to the HUD field, so you can type the new wording at once. To remove another line, press Tab first. In v4.4.0 and earlier, press Tab to return to the field before you type. Otherwise your text goes to Claude's prompt, and Enter sends it. In every version, a stray key on the HUD's actions goes to Claude's prompt, and so does text typed after a Send or Withdraw dialog.
    Memory holds at most 20 lines. When it is full, the `a` and `p` keys are gone and the HUD says so. Remove a line to add another.
 3. Press `s` to send. Claude Code shows the lines and asks, for example, "Give Claude these 2 lines now?". Choose **Send**.
 
