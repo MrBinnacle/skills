@@ -11,6 +11,17 @@ name: pages
 # under assets/ so the page's relative paths and its absolute image URL
 # resolve. No other file reaches the artifact.
 #
+# It runs only when someone starts it (workflow_dispatch), never on a merge. Publishing the
+# site is a release step the owner approves on its own, after the installation checks pass,
+# so a release candidate that changes site/ can merge to main without going live. A merge
+# used to deploy at once; that skipped the approval step (MRB-372, 2026-12-17). Start it with
+# `gh workflow run pages.yml --ref main`, or "Run workflow" on the Actions tab.
+#
+# The files it publishes, which scripts/check_release_public.py PAGES_PATHS must cover
+# (scripts/test_check_release_public.py checks both against the cp lines below):
+# site/, assets/favicon.svg, assets/social-preview.png, mechanisms/verify-gate/demo-*.svg,
+# and this file.
+#
 # This workflow deploys only while the repository's Pages source is set to
 # "GitHub Actions" in the repository settings. Enabling Pages and setting the
 # repository homepage are publication steps and belong to the owner; both were
@@ -19,14 +30,6 @@ name: pages
 # a message naming the missing configuration, which is the intended state.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "site/**"
-      - "assets/favicon.svg"
-      - "assets/social-preview.png"
-      - "mechanisms/verify-gate/demo-*.svg"
-      - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:
