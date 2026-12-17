@@ -36,7 +36,7 @@ UNFAILABLE_CHECK = re.compile(r"^\s*git\s+status(\s+--porcelain(=\S+)?)*\s*$")
 # Receiver-check cache: once a week every cached check runs uncached and is
 # compared with its cached verdict. A disagreement fails the open.
 CACHE_WEEKLY_DAYS = 7
-CACHE_KEY_VERSION = "key-v2"
+CACHE_KEY_VERSION = "key-v3"
 # Long enough for a test suite, not for a hang on a lock or a prompt.
 CHECK_TIMEOUT_S = 600
 KILL_GRACE_S = 5
@@ -104,8 +104,8 @@ def repo_identity(repo_root: Path) -> tuple[str, str]:
 def identity_drift(entry: tuple[str, str], final: tuple[str, str]) -> list[str]:
     """Refuse a verdict whose probes or checks moved HEAD or branch (MRB-350).
 
-    HEAD and branch are read before the first probe and after the last check.
-    A probe or check that commits or switches branch passes against a revision
+    HEAD and branch are read before the first probe, after each command probe
+    and receiver check, and after the last one. A probe or check that commits or switches branch passes against a revision
     the packet never named, so the verdict binds to no single revision. This
     detects a persistent move across the run, not every change: an ABA move,
     or content changed at the same HEAD, is not seen.
@@ -736,6 +736,7 @@ def rerun_checks(
 
     results: list[dict] = []
     errors: list[str] = []
+    stopped = False
     for check in checks:
         entry, disagreement = _run_one_check(check, repo_root, cache, force_run, entry_identity)
         results.append(entry)
@@ -744,10 +745,13 @@ def rerun_checks(
             if repo_identity(repo_root) != entry_identity:
                 # Every later check would start on a revision the packet never
                 # named, and could move back and hide the move (MRB-350).
+                stopped = True
                 break
 
     if cache is not None and cache_path is not None:
-        if force_run:
+        # A weekly run that stopped at a move compared no later check with its
+        # cached verdict, so it does not count as the weekly run.
+        if force_run and not stopped:
             cache["last_full_run_at"] = _utc_now_iso()
         try:
             save_cache(cache_path, cache)

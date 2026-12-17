@@ -82,7 +82,7 @@ export async function repoIdentity(exec: Exec, cwd: string): Promise<readonly [s
 
 /**
  * Refuse a verdict whose probes or checks moved HEAD or branch (MRB-350). Read before the first
- * probe and after the last check, a change means the passes belong to no single revision. This
+ * probe, after each command probe and check, and after the last one, a change means the passes belong to no single revision. This
  * sees a persistent move, not an ABA move or content changed at the same HEAD.
  */
 export function identityDrift(entry: readonly [string, string], final: readonly [string, string]): string[] {

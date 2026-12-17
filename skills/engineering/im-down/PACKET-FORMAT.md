@@ -107,8 +107,13 @@ no later probe or check runs and nothing more is cached. The packet is
 rejected, and `packet_assertions_held` is `false`. A later probe or check
 therefore cannot move HEAD or branch back and hide the move. The producer
 scripts apply the same reads to their checks and refuse to write a packet
-when one differs. A move made and undone inside one probe or one check is not
-detected, and neither is a content change at the same HEAD.
+when one differs. Identity is the current checkout's HEAD and branch only.
+These reads do not detect a move made and undone inside one probe or one
+check, a content change at the same HEAD, a branch or tag created without
+switching to it, or a move of another worktree's branch. A cached pass is
+not bound to the HEAD and branch it was earned on: it is served wherever its
+key matches, until its inputs change or the weekly run re-checks it. A weekly
+run cut short by a move does not count as the weekly run.
 
 The verdict stays `REJECTED` either way. A defective receiver check is repaired
 by an ordinary reviewed commit to the gate; the receiver never edits the check
@@ -125,7 +130,7 @@ A `receiver_checks` entry may carry an optional `cache_inputs` list of paths.
 `~` expands, and a relative path resolves against the repository root. A
 directory means every file on disk under it, at any depth.
 
-The cache key is a sha256 over six things: a key version (`key-v2`), the
+The cache key is a sha256 over six things: a key version (`key-v3`), the
 resolved repository root, the command string, the Python version
 (`sys.version`), the output of `git --version`, and, for each input file, its resolved path with the sha256 of its bytes as they are on disk. A
 missing input counts as `missing`. The bytes are the working file, not a git

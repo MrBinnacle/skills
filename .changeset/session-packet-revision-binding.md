@@ -6,4 +6,6 @@
 
 The receiver-check cache stores a pass only when HEAD and branch after the run equal the first read, and no check runs after a move, so no check that started on a moved revision can store a pass for a later open. Its key now includes a key version and the resolved repository root, and it is computed again after each run. Before, an input that changed during a run stored the pass under the earlier key, and a later open on the earlier input was served that pass without a run. Two repositories that declared the same absolute input also shared one pass. Every existing cache entry becomes unreachable, so each cached check runs once more after the upgrade.
 
-These checks do not detect a move made and undone inside one probe or one check, a content change at the same HEAD, or an input a check reads but does not declare.
+The cache key version is now `key-v3`, so passes that pre-release candidates stored under `key-v2` are never served. A weekly full run cut short by a move no longer counts as the weekly run.
+
+These checks do not detect a move made and undone inside one probe or one check, a content change at the same HEAD, a branch or tag created without switching to it, a move of another worktree's branch, or an input a check reads but does not declare. A cached pass is not bound to the HEAD and branch it was earned on.

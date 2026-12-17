@@ -629,8 +629,9 @@ def _prepared_repo(tmp: str, checks: list[dict], cache_path: Path | None):
 def cache_hit_and_input_change_cases():
     """A byte change under cache_inputs re-runs the check; a hit does not.
 
-    The key covers the sha256 of the bytes on disk of cache_inputs, the Python
-    version, `git --version` and the command string. One byte under a declared input
+    The key covers the key version, the repository root, the command string,
+    the Python version, `git --version` and the sha256 of the bytes on disk of
+    cache_inputs. One byte under a declared input
     changes the key, so the last passing run is no longer the answer.
     """
     with tempfile.TemporaryDirectory() as tmp:
@@ -1774,6 +1775,27 @@ def move_then_undo_cases():
         assert receipt["checks"][0]["status"] != "cached", (
             f"a check that began on a moved branch cached its pass: {receipt}")
 
+    with tempfile.TemporaryDirectory() as tmp:  # a weekly run cut short by a move
+        stale = {"name": "stale", "command": "git ls-files --error-unmatch result.txt",
+                 "cache_inputs": ["inputs"]}
+        repo, packet, config = _branch_result_repo(tmp, [stale])
+        subprocess.run(["git", "checkout", "-q", "other"], cwd=repo, check=True)
+        code, receipt = _receive_receipt(repo, config, packet)  # passes, cached
+        subprocess.run(["git", "checkout", "-q", "main"], cwd=repo, check=True)
+        cache_path = Path(json.loads(config.read_text(encoding="utf-8"))["receiver_check_cache"])
+        _age_cache(cache_path)
+        payload = json.loads(config.read_text(encoding="utf-8"))
+        payload["receiver_checks"] = [{"name": "away", "command": "git checkout -q other"}, stale]
+        config.write_text(json.dumps(payload), encoding="utf-8")
+        _receive_receipt(repo, config, packet)
+        subprocess.run(["git", "checkout", "-q", "main"], cwd=repo, check=True)
+        assert validator.weekly_full_due(json.loads(cache_path.read_text(encoding="utf-8"))), (
+            "a weekly run that stopped at a move was recorded as the weekly run")
+        payload["receiver_checks"] = [stale]
+        config.write_text(json.dumps(payload), encoding="utf-8")
+        code, receipt = _receive_receipt(repo, config, packet)
+        assert code == 2 and receipt["checks"][0]["status"] != "cached", receipt
+
     with tempfile.TemporaryDirectory() as tmp:  # away, there, back
         repo, packet, config = _branch_result_repo(tmp, [
             {"name": "away", "command": "git checkout -q other"},
@@ -1783,6 +1805,40 @@ def move_then_undo_cases():
         code, receipt = _receive_receipt(repo, config, packet)
         assert code == 2 and receipt["packet_assertions_held"] is False, receipt
         assert [c["name"] for c in receipt["checks"]] == ["away"], receipt
+
+
+def cache_version_cases():
+    """A pass stored under an earlier key version is never served (MRB-350).
+
+    Candidates 1af9d8d and b22e58d stored passes from runs that moved HEAD or
+    branch, under key-v2. key-v3 makes those entries unreachable. The control
+    stores the same entry under the current version and is served it, so the
+    test proves the version, not a broken entry, decides.
+    """
+    for version, served in (("key-v2", False), (validator.CACHE_KEY_VERSION, True)):
+        with tempfile.TemporaryDirectory() as tmp:
+            check = {"name": "red-here", "command": "git ls-files --error-unmatch result.txt",
+                     "cache_inputs": ["inputs"]}
+            repo, packet, config = _branch_result_repo(tmp, [check])
+            current = validator.CACHE_KEY_VERSION
+            validator.CACHE_KEY_VERSION = version
+            try:
+                key = validator.check_cache_key(check, repo)
+            finally:
+                validator.CACHE_KEY_VERSION = current
+            cache_path = Path(json.loads(config.read_text(encoding="utf-8"))["receiver_check_cache"])
+            cache_path.write_text(json.dumps({
+                "last_full_run_at": validator._utc_now_iso(),
+                "checks": {key: {"exit_code": 0, "cached_at": validator._utc_now_iso(),
+                                 "command": check["command"]}},
+            }), encoding="utf-8")
+            code, receipt = _receive_receipt(repo, config, packet)
+            status = receipt["checks"][0]["status"]
+            if served:
+                assert status == "cached", f"control: a current-version entry was not served: {receipt}"
+            else:
+                assert status != "cached" and code == 2, (
+                    f"a {version} entry was served after the key version changed: {receipt}")
 
 
 def producer_revision_cases():
@@ -1860,6 +1916,7 @@ if __name__ == "__main__":
     cache_binding_cases()
     cache_after_move_cases()
     move_then_undo_cases()
+    cache_version_cases()
     producer_revision_cases()
     parity_verified, parity_message = duplication_case()
     print(parity_message)
@@ -1872,7 +1929,7 @@ if __name__ == "__main__":
               "cache-close-shared, "
               "cache-atomic, cache-path-confined, utf8-output, utf8-git-output, "
               "utf8-snapshot, utf8-close-git, check-timeout, "
-              "revision-binding, cache-binding, cache-after-move, move-then-undo, producer-revision")
+              "revision-binding, cache-binding, cache-after-move, move-then-undo, cache-version, producer-revision")
     # no-drift appears in the pass roster only when parity was actually
     # compared; a single-card install reports NOT VERIFIED above instead.
     print(roster + ", no-drift" if parity_verified else roster)
