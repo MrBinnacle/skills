@@ -208,7 +208,8 @@ async function swap($: EngineInterface, path: string): Promise<void> {
 
   await update($, phase, now => (now.kind === 'ready' && now.path === path ? IDLE : now))
   await $.command.run({ command: opener, args: path }).catch(() => {
-    $.ui.toast(`Fresh session ready. Type: /${opener} ${path}`)
+    // A toast is gone in seconds, and after the swap nothing else names the packet.
+    $.ui.log(`Fresh session ready. Type: /${opener} ${path}`)
   })
 }
 
@@ -287,7 +288,7 @@ async function begin($: EngineInterface, purpose: string): Promise<string> {
     .then(() => $.command.run({ command: closer, args: purpose }))
     .catch(async () => {
       await update($, phase, now => (isSame(now, writing) ? IDLE : now))
-      $.ui.toast(`Could not start the handoff. Type: /${closer} ${purpose}`)
+      $.ui.log(`Could not start the handoff. Type: /${closer} ${purpose}`)
     })
 
   return 'Writing the handoff. You will be asked before anything is cleared.'
