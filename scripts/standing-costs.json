@@ -32,7 +32,7 @@
     },
     "pull-rebase": {
       "standing_cost_tokens": 63,
-      "skill_md_sha256": "2f4f96e0320d358c2856bf254809e38014b77da2b2e63adb39de916e62c88c5f"
+      "skill_md_sha256": "41dbafaae3dc9df8c69280a4ffa28b14c78af3c617d718de9a921a8eec121f00"
     },
     "stale-deploy": {
       "standing_cost_tokens": 0,
