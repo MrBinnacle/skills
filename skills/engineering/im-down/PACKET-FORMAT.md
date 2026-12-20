@@ -100,6 +100,21 @@ mode also carries:
 - `failed_receiver_checks`: the failing checks by name.
 - `summary`: the same finding in plain words, last in the receipt.
 
+A verdict binds to one revision. HEAD and branch are read before the first
+claim probe, after each command probe, after each receiver check, and after
+the last one, in both modes. At the first read that differs from the first,
+no later probe or check runs and nothing more is cached. The packet is
+rejected, and `packet_assertions_held` is `false`. A later probe or check
+therefore cannot move HEAD or branch back and hide the move. The producer
+scripts apply the same reads to their checks and refuse to write a packet
+when one differs. Identity is the current checkout's HEAD and branch only.
+These reads do not detect a move made and undone inside one probe or one
+check, a content change at the same HEAD, a branch or tag created without
+switching to it, or a move of another worktree's branch. A cached pass is
+not bound to the HEAD and branch it was stored at: it is served wherever its
+key matches, until its inputs change or the weekly run re-checks it. A weekly
+run cut short by a move does not count as the weekly run.
+
 The verdict stays `REJECTED` either way. A defective receiver check is repaired
 by an ordinary reviewed commit to the gate; the receiver never edits the check
 it runs and never accepts past a red one. The producer refuses to write a
@@ -115,14 +130,28 @@ A `receiver_checks` entry may carry an optional `cache_inputs` list of paths.
 `~` expands, and a relative path resolves against the repository root. A
 directory means every file on disk under it, at any depth.
 
-The cache key is a sha256 over four things: the command string, the Python
-version (`sys.version`), the output of `git --version`, and, for each input
-file, its resolved path with the sha256 of its bytes as they are on disk. A
+The cache key is a sha256 over six things: a key version (`key-v3`), the
+resolved repository root, the command string, the Python version
+(`sys.version`), the output of `git --version`, and, for each input file, its resolved path with the sha256 of its bytes as they are on disk. A
 missing input counts as `missing`. The bytes are the working file, not a git
 blob, so an uncommitted edit changes the key. A directory input covers every
 file under it on disk, untracked and ignored files included, so a build
 output or a cache directory beneath it changes the key too. Because the path
 is part of the key, the same tree checked out at another path keys apart.
+Because the root is part of the key, two repositories that declare the same
+absolute input never share a pass. The key version makes every key written
+before it unreachable.
+
+A pass is stored only when HEAD and branch after the run still equal the
+first read. A run that ended away from it stores nothing and removes its
+entry, and no later check runs, so no check that started on a moved revision
+can store a pass.
+
+The key is computed again after the check runs. When an input changed during
+the run, the pass is not stored, the entry under the earlier key is removed,
+and the receipt entry carries `uncached_reason`. The fresh verdict stands, as
+it would for a check with no `cache_inputs`. A check that writes a file under
+its own declared directory therefore caches from its second run on.
 
 A check whose key matches its last passing run is not re-run; the receipt
 reports it `cached`, with that `cache_key` and the `cached_at` time of the run

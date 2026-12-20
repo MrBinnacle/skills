@@ -36,6 +36,7 @@ UNFAILABLE_CHECK = re.compile(r"^\s*git\s+status(\s+--porcelain(=\S+)?)*\s*$")
 # Receiver-check cache: once a week every cached check runs uncached and is
 # compared with its cached verdict. A disagreement fails the open.
 CACHE_WEEKLY_DAYS = 7
+CACHE_KEY_VERSION = "key-v3"
 # Long enough for a test suite, not for a hang on a lock or a prompt.
 CHECK_TIMEOUT_S = 600
 KILL_GRACE_S = 5
@@ -93,6 +94,29 @@ def git(cwd: Path, *args: str) -> str:
     if result.returncode != 0:
         raise PacketError(result.stderr.strip() or "git command failed")
     return result.stdout.strip()
+
+
+def repo_identity(repo_root: Path) -> tuple[str, str]:
+    """HEAD and branch: the revision a verdict binds to."""
+    return git(repo_root, "rev-parse", "HEAD"), git(repo_root, "branch", "--show-current")
+
+
+def identity_drift(entry: tuple[str, str], final: tuple[str, str]) -> list[str]:
+    """Refuse a verdict whose probes or checks moved HEAD or branch (MRB-350).
+
+    HEAD and branch are read before the first probe, after each command probe
+    and receiver check, and after the last one. A probe or check that commits or switches branch passes against a revision
+    the packet never named, so the verdict binds to no single revision. This
+    detects a persistent move across the run, not every change: an ABA move,
+    or content changed at the same HEAD, is not seen.
+    """
+    if entry == final:
+        return []
+    return [
+        f"repository moved during validation: HEAD {entry[0]} -> {final[0]}, "
+        f"branch {entry[1]!r} -> {final[1]!r}. A probe or check changed it, so "
+        "no verdict binds to one revision."
+    ]
 
 
 def extract(path: Path) -> tuple[dict, str]:
@@ -369,8 +393,15 @@ def validate_recorded_checks(data: dict) -> list[str]:
 
 
 def validate_repository(
-    data: dict, repo_root: Path, allowed_commands: set[str] | None = None
+    data: dict, repo_root: Path, allowed_commands: set[str] | None = None,
+    entry_identity: tuple[str, str] | None = None,
 ) -> tuple[list[str], list[str]]:
+    """Check the packet's branch, HEAD and claim probes against the tree.
+
+    With `entry_identity`, probing stops at the first command probe that ends
+    away from it (MRB-350): a later probe could move HEAD or branch back and
+    hide the move, and the caller's next identity read then sees it.
+    """
     errors: list[str] = []
     notes: list[str] = []
     allowed = allowed_commands or set()
@@ -410,6 +441,12 @@ def validate_repository(
                 )
             else:
                 notes.append(f"claim {claim.get('id')} command probe passed: {value}")
+            if entry_identity is not None and repo_identity(repo_root) != entry_identity:
+                errors.append(
+                    f"claim {claim.get('id')} command probe moved HEAD or branch; "
+                    f"no later probe or check runs: {value}"
+                )
+                break
     return errors, notes
 
 
@@ -472,12 +509,14 @@ def _content_hash(path: Path) -> str:
 def check_cache_key(check: dict, repo_root: Path) -> str | None:
     """Key a cacheable check, or None when it declares no cache_inputs.
 
-    The key is a sha256 over the command string, `sys.version`, the output
-    of `git --version`, and, for each expanded input, its resolved path with
-    the sha256 of its bytes on disk (or `missing`). The bytes are the working
-    file, not a git blob: a directory input covers every file on disk under
-    it, untracked and ignored files included. Only a matching key may serve
-    a cached verdict.
+    The key is a sha256 over the key version, the resolved repository root,
+    the command string, `sys.version`, the output of `git --version`, and,
+    for each expanded input, its resolved path with the sha256 of its bytes
+    on disk (or `missing`). The bytes are the working file, not a git blob: a
+    directory input covers every file on disk under it, untracked and ignored
+    files included. Only a matching key may serve a cached verdict. The root
+    keeps one repository's pass from serving another that declares the same
+    absolute input; the version makes keys from before it unreachable.
     """
     inputs = check.get("cache_inputs")
     if not inputs:
@@ -489,7 +528,9 @@ def check_cache_key(check: dict, repo_root: Path) -> str | None:
             f"receiver check {check.get('command', '')!r}: cache_inputs must be "
             f"a list of path strings, got {inputs!r}"
         )
-    parts: list[str] = [str(check.get("command", "")), sys.version]
+    parts: list[str] = [
+        CACHE_KEY_VERSION, str(repo_root.resolve()), str(check.get("command", "")), sys.version,
+    ]
     git_version = subprocess.run(
         ["git", "--version"], text=True, capture_output=True
     )
@@ -563,8 +604,16 @@ def _run_one_check(
     repo_root: Path,
     cache: dict | None,
     force_run: bool,
+    entry_identity: tuple[str, str],
 ) -> tuple[dict, str | None]:
-    """Run one receiver check. Returns (receipt entry, cache-disagreement error)."""
+    """Run one receiver check. Returns (receipt entry, error or None).
+
+    `entry_identity` is HEAD and branch as the caller read them before its
+    first probe or check. A run that ends away from it, because this check or
+    an earlier one moved HEAD or branch, passed on a revision the packet never
+    named: its pass is not stored, and it is an error, even when a later check
+    moves HEAD and branch back (MRB-350).
+    """
     started = time.perf_counter()
     key = check_cache_key(check, repo_root)
     cacheable = key is not None
@@ -586,6 +635,7 @@ def _run_one_check(
             return entry, None
 
     result = run(check["command"], repo_root)
+    final_identity = repo_identity(repo_root)
     duration_ms = int((time.perf_counter() - started) * 1000)
     entry = {
         "name": check["name"],
@@ -601,8 +651,24 @@ def _run_one_check(
         entry["stderr"] = result.stderr[-2000:]
 
     disagreement = None
+    if final_identity != entry_identity:
+        if cacheable and cache is not None and key:
+            (cache.get("checks") or {}).pop(key, None)
+        return entry, (
+            f"receiver check '{check.get('name')}' ended with HEAD and branch "
+            f"{final_identity} instead of {entry_identity}, so its result "
+            "binds to no revision the packet named"
+        )
     if cacheable and cache is not None and key:
         checks_map = cache.setdefault("checks", {})
+        # Keyed before the run, the inputs may differ from those the check read.
+        # A pass stored under the earlier key would later serve inputs it never
+        # saw (MRB-350), so an unstable key stores nothing and evicts the entry.
+        # The fresh verdict stands, as it would for an uncached check.
+        if check_cache_key(check, repo_root) != key:
+            checks_map.pop(key, None)
+            entry["uncached_reason"] = "cache_inputs changed while the check ran"
+            return entry, None
         if (
             force_run
             and cached_entry is not None
@@ -625,7 +691,9 @@ def _run_one_check(
     return entry, disagreement
 
 
-def rerun_checks(config: dict, repo_root: Path) -> tuple[list[dict], list[str]]:
+def rerun_checks(
+    config: dict, repo_root: Path, entry_identity: tuple[str, str] | None = None,
+) -> tuple[list[dict], list[str]]:
     """Run each configured receiver check, with an optional machine-level cache.
 
     A receiver check signals through its exit code. On a PASS its stdout is
@@ -640,9 +708,11 @@ def rerun_checks(config: dict, repo_root: Path) -> tuple[list[dict], list[str]]:
     check passed and its output was dropped", and the second is the true one.
 
     Caching contract (issues #368, #371): a check that declares
-    `cache_inputs` is keyed by check_cache_key on the sha256 of those inputs'
-    bytes on disk plus Python version, `git --version` and the command
-    string. The open and the close both run checks here, so they share one
+    `cache_inputs` is keyed by check_cache_key: the key version, the
+    resolved repository root, the command string, Python version,
+    `git --version` and the sha256 of those inputs' bytes on disk. A pass is
+    stored only when its key and the repository's HEAD and branch are the
+    same after the run as before it. The open and the close both run checks here, so they share one
     cache under one key rule. A key that matches its last passing run
     is not re-run; the entry is reported `cached` with the key and the time of
     the run that produced it. Only passing runs are cached. Checks with no
@@ -651,6 +721,8 @@ def rerun_checks(config: dict, repo_root: Path) -> tuple[list[dict], list[str]]:
     that check's cache entry. The cache file lives outside the tree.
     """
     checks = config.get("receiver_checks", [])
+    if entry_identity is None:
+        entry_identity = repo_identity(repo_root)
     cacheable = any(
         isinstance(check, dict) and check.get("cache_inputs") for check in checks
     )
@@ -664,14 +736,22 @@ def rerun_checks(config: dict, repo_root: Path) -> tuple[list[dict], list[str]]:
 
     results: list[dict] = []
     errors: list[str] = []
+    stopped = False
     for check in checks:
-        entry, disagreement = _run_one_check(check, repo_root, cache, force_run)
+        entry, disagreement = _run_one_check(check, repo_root, cache, force_run, entry_identity)
         results.append(entry)
         if disagreement:
             errors.append(disagreement)
+            if repo_identity(repo_root) != entry_identity:
+                # Every later check would start on a revision the packet never
+                # named, and could move back and hide the move (MRB-350).
+                stopped = True
+                break
 
     if cache is not None and cache_path is not None:
-        if force_run:
+        # A weekly run that stopped at a move compared no later check with its
+        # cached verdict, so it does not count as the weekly run.
+        if force_run and not stopped:
             cache["last_full_run_at"] = _utc_now_iso()
         try:
             save_cache(cache_path, cache)
@@ -707,9 +787,10 @@ def main() -> int:
         if args.mode == "produce":
             errors.extend(validate_recorded_checks(data))
         assertions_verified = False
+        entry_identity = repo_identity(args.repo_root.resolve()) if args.repo_root else None
         if args.repo_root:
             repo_errors, repo_notes = validate_repository(
-                data, args.repo_root.resolve(), trusted_commands(config)
+                data, args.repo_root.resolve(), trusted_commands(config), entry_identity
             )
             errors.extend(repo_errors)
             notes.extend(repo_notes)
@@ -736,13 +817,21 @@ def main() -> int:
             # switched off by omitting an argument is not a verification.
             if config is None or args.repo_root is None:
                 errors.append("receive mode requires --config and --repo-root")
+            elif repo_identity(args.repo_root.resolve()) != entry_identity:
+                pass  # a probe moved HEAD or branch; the drift read below rejects
             else:
-                checks, check_errors = rerun_checks(config, args.repo_root.resolve())
+                checks, check_errors = rerun_checks(
+                    config, args.repo_root.resolve(), entry_identity
+                )
                 errors.extend(check_errors)
                 for check in checks:
                     if check["exit_code"] != 0:
                         failed_receiver_checks.append(check["name"])
                         errors.append(f"receiver check failed: {check['name']}")
+        drift: list[str] = []
+        if entry_identity is not None:
+            drift = identity_drift(entry_identity, repo_identity(args.repo_root.resolve()))
+            errors.extend(drift)
         receipt = {
             "verdict": "REJECTED" if errors else "ACCEPTED",
             "packet_id": data.get("packet_id"),
@@ -757,7 +846,7 @@ def main() -> int:
             # verdict stays REJECTED either way. The repair for a defective
             # check is an ordinary reviewed commit to the gate, never a
             # receiver that edits the check it is running or accepts past it.
-            held = assertions_verified and not packet_errors
+            held = assertions_verified and not packet_errors and not drift
             receipt["packet_assertions_held"] = held
             receipt["failed_receiver_checks"] = failed_receiver_checks
             if held:

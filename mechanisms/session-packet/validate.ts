@@ -4,7 +4,7 @@ import { ghSquashMergeProbe, type SquashMergeProbe } from "./head";
 import { extract, lintReceiverChecks, publishScan, validateRecordedChecks, validateStructure, type ReceiverCheck } from "./packet";
 import { verifyParked } from "./parked";
 import {
-  type Exec, shell, type StoredPacket, unclaimedHeadErrors, validateCloseCommit, validateRepository, validateUnclaimedHead,
+  type Exec, identityDrift, repoIdentity, shell, type StoredPacket, unclaimedHeadErrors, validateCloseCommit, validateRepository, validateUnclaimedHead,
 } from "./repo";
 import type { PacketConfig } from "./settings";
 import { listPackets, type PacketListing, resolveStore, statusExcludes } from "./store";
@@ -45,8 +45,12 @@ const PASSED_OUTPUT = "omitted: check passed, exit code is the verdict";
 /**
  * Run every receiver check. A passing check's output is decoration and is omitted (recorded as
  * omitted, not dropped silently); a failing check keeps the tail of its output as the diagnostic.
+ * Checking stops at the first check that ends away from `entryIdentity` (MRB-350), so the move
+ * stays visible to the caller's final identity read.
  */
-export async function rerunChecks(checks: readonly ReceiverCheck[], repoRoot: string, exec: Exec): Promise<CheckResult[]> {
+export async function rerunChecks(
+  checks: readonly ReceiverCheck[], repoRoot: string, exec: Exec, entryIdentity: readonly [string, string],
+): Promise<CheckResult[]> {
   const results: CheckResult[] = [];
   for (const check of checks) {
     const started = performance.now();
@@ -58,6 +62,8 @@ export async function rerunChecks(checks: readonly ReceiverCheck[], repoRoot: st
         ? { ...base, status: "passed", duration_ms, output: PASSED_OUTPUT }
         : { ...base, status: "failed", duration_ms, stdout: result.stdout.slice(-2000), stderr: result.stderr.slice(-2000) },
     );
+    // Every later check would start on a revision the packet never named, and could move back.
+    if (identityDrift(entryIdentity, await repoIdentity(exec, repoRoot)).length) break;
   }
   return results;
 }
@@ -84,6 +90,7 @@ export async function validatePacket(args: {
     if (config) notes.push(...lintReceiverChecks(config.receiverChecks));
     if (mode === "produce") errors.push(...validateRecordedChecks(data));
 
+    const entryIdentity = await repoIdentity(exec, repoRoot);
     const repo = await validateRepository({
       data,
       repoRoot,
@@ -93,6 +100,7 @@ export async function validatePacket(args: {
       // Produce mode records the HEAD it measured, so a moved HEAD there is always stale.
       headPolicy: mode === "receive" ? config?.headPolicy : undefined,
       squashMerged: args.squashMerged ?? ghSquashMergeProbe(exec),
+      entryIdentity,
     });
     errors.push(...repo.errors);
     notes.push(...repo.notes);
@@ -135,8 +143,9 @@ export async function validatePacket(args: {
       if (!config) {
         // A verification that omitting the config switches off is not a verification.
         errors.push("receive mode requires a sessionPacket config");
-      } else {
-        checks = await rerunChecks(config.receiverChecks, repoRoot, exec);
+      } else if (!identityDrift(entryIdentity, await repoIdentity(exec, repoRoot)).length) {
+        // Skipped when a probe moved HEAD or branch; the final identity read below rejects.
+        checks = await rerunChecks(config.receiverChecks, repoRoot, exec, entryIdentity);
         for (const check of checks) {
           if (check.exit_code !== 0) {
             failedReceiverChecks.push(check.name);
@@ -145,6 +154,9 @@ export async function validatePacket(args: {
         }
       }
     }
+    // A probe or check that moved HEAD or branch invalidates the packet's assertions, not a check.
+    const drift = identityDrift(entryIdentity, await repoIdentity(exec, repoRoot));
+    errors.push(...drift);
 
     const receipt: Receipt = {
       verdict: errors.length ? "REJECTED" : "ACCEPTED",
@@ -154,7 +166,7 @@ export async function validatePacket(args: {
       checks,
     };
     if (errors.length && mode === "receive") {
-      const held = packetErrors === 0;
+      const held = packetErrors === 0 && drift.length === 0;
       receipt.packet_assertions_held = held;
       receipt.failed_receiver_checks = failedReceiverChecks;
       receipt.summary = held

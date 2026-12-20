@@ -33,6 +33,30 @@ describe("snapshotPacket", () => {
     expect(existsSync(join(root, ".pi", "session-packets"))).toBe(false);
   });
 
+  for (const command of ["git commit --allow-empty -qm moved", "git checkout -qb drifted"]) {
+    test(`a passing check that moves the repository (${command}) refuses the packet (MRB-350)`, async () => {
+      const { root } = await makeRepo();
+      const cfg = config({ receiverChecks: [{ name: "mover", command }] });
+      const result = await snapshotPacket({ repoRoot: root, config: cfg, objective: "x", exec: nodeExec });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error).toContain("repository moved during validation");
+      expect(existsSync(join(root, ".pi", "session-packets"))).toBe(false);
+    });
+  }
+
+  test("a check that passes on another branch refuses the packet even when a later check moves back (MRB-350)", async () => {
+    const { root } = await makeRepo();
+    const cfg = config({ receiverChecks: [
+      { name: "away", command: "git checkout -qb other" },
+      { name: "back", command: "git checkout -q main" },
+    ] });
+    const result = await snapshotPacket({ repoRoot: root, config: cfg, objective: "x", exec: nodeExec });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toContain("repository moved during validation");
+  });
+
   test("an empty objective is refused", async () => {
     const { root } = await makeRepo();
     const result = await snapshotPacket({ repoRoot: root, config: config(), objective: "  ", exec: nodeExec });
