@@ -354,6 +354,12 @@ code {
   border-top: 1px solid var(--line);
 }
 
+/* Long commands wrap inside their column instead of running into the next one. */
+#binnacle-discovery .parts code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* Side by side, so the Binnacle HUD feature starts inside a desktop window. */
 @media (min-width: 768px) {
   .hero {
