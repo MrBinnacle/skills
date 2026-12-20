@@ -1,5 +1,6 @@
 {
   "name": "mrbinnacle-orchestration",
+  "displayName": "Binnacle Orchestration",
   "version": "4.4.0",
   "description": "Disciplines for multi-agent work - dispatch, joinability, and synthesis across parallel agents.",
   "author": {
@@ -7,6 +8,15 @@
     "url": "https://github.com/MrBinnacle"
   },
   "license": "MIT",
+  "keywords": [
+    "subagents",
+    "multi-agent",
+    "delegation"
+  ],
+  "repository": "https://github.com/MrBinnacle/skills",
+  "homepage": "https://github.com/MrBinnacle/skills/tree/main/skills/orchestration",
+  "documentationUrl": "https://github.com/MrBinnacle/skills/tree/main/skills/orchestration#readme",
+  "supportUrl": "https://github.com/MrBinnacle/skills/issues",
   "skills": [
     "./decision-rights",
     "./disposition-schema",

@@ -1,5 +1,6 @@
 {
   "name": "binnacle-discovery",
+  "displayName": "Binnacle Discovery",
   "version": "4.4.0",
   "description": "Think past the current framing, and reopen decisions whose reasons may have changed.",
   "author": {
@@ -7,6 +8,16 @@
     "url": "https://github.com/MrBinnacle"
   },
   "license": "MIT",
+  "keywords": [
+    "brainstorming",
+    "decisions",
+    "problem-solving",
+    "ideas"
+  ],
+  "repository": "https://github.com/MrBinnacle/skills",
+  "homepage": "https://github.com/MrBinnacle/skills/tree/main/skills/discovery",
+  "documentationUrl": "https://github.com/MrBinnacle/skills/tree/main/skills/discovery#readme",
+  "supportUrl": "https://github.com/MrBinnacle/skills/issues",
   "skills": [
     "./reconsider",
     "./what-else"
