@@ -307,7 +307,7 @@ malformed URL (#408).
 /plugin install mrbinnacle-engineering
 ```
 
-The other plugins are `mrbinnacle-orchestration`, `mrbinnacle-meta`, and the two Claude Code mods
+The other plugins are `mrbinnacle-orchestration`, `binnacle-discovery`, `mrbinnacle-meta`, and the two Claude Code mods
 `binnacle-hud` and `tips-anywhere`. Install only the ones you want. Pi installs from the
 [README](README.md).
 

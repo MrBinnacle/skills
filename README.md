@@ -22,7 +22,7 @@ Choose the problem you want to solve:
 - [Find a skill for a specific failure](CATALOG.md#find-a-skill-by-task). Read a card before installing it.
 
 - **Guards** run on agent events in Pi. They do not depend on the agent remembering an instruction.
-- **Cards** are instructions an agent loads for one specific mistake.
+- **Cards** are instructions an agent loads for one job: avoiding a known mistake or using a method.
 - **Mods** add to Claude Code's own interface.
 
 ## Binnacle HUD: a heads-up display for Claude Code and Pi
@@ -101,7 +101,7 @@ Run these one at a time. Claude Code reads a paste of both as one malformed URL.
 /plugin install mrbinnacle-engineering
 ```
 
-Install `mrbinnacle-orchestration`, `mrbinnacle-meta`, `binnacle-hud` and `tips-anywhere` the same way if you want them. They appear after `/reload-plugins`. If you install both `binnacle-hud` and `tips-anywhere`, do not choose **Hand to Claude** on the phone: Claude can get the note twice.
+Install `mrbinnacle-orchestration`, `binnacle-discovery`, `mrbinnacle-meta`, `binnacle-hud` and `tips-anywhere` the same way if you want them. They appear after `/reload-plugins`. If you install both `binnacle-hud` and `tips-anywhere`, do not choose **Hand to Claude** on the phone: Claude can get the note twice.
 
 `claude plugin details mrbinnacle-engineering` shows what a plugin adds to each session. `claude plugin uninstall mrbinnacle-engineering` removes it.
 

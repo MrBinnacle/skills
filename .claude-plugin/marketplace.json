@@ -11,7 +11,7 @@
     {
       "name": "mrbinnacle-engineering",
       "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "skills/engineering", "ref": "v4.4.0", "sha": "1f8203518ba9ef21034041bded918e6834030477"},
-      "description": "Workflow disciplines for shipping software: mistakes that report success, guards and gates that stop your work, and the rituals at phase and session boundaries."
+      "description": "Workflow disciplines for shipping software: mistakes that report success, guards and gates that stop your work, the rituals at phase and session boundaries, and checking what a new release changes for your code."
     },
     {
       "name": "mrbinnacle-orchestration",

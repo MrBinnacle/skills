@@ -2,7 +2,7 @@
   "name": "mrbinnacle-engineering",
   "displayName": "Binnacle Engineering",
   "version": "4.4.0",
-  "description": "Workflow disciplines for shipping software: mistakes that report success, guards and gates that stop your work, and the rituals at phase and session boundaries.",
+  "description": "Workflow disciplines for shipping software: mistakes that report success, guards and gates that stop your work, the rituals at phase and session boundaries, and checking what a new release changes for your code.",
   "author": {
     "name": "MrBinnacle",
     "url": "https://github.com/MrBinnacle"
