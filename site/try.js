@@ -9,13 +9,15 @@ function update(){
  copy.disabled=!!err
  msg.textContent=err
 }
-const settings={"claude-code":["2.1.332","./mods"],pi:["1.9.1","./mine"]};let last=host.value
+const versions={"claude-code":"",pi:""};let last=host.value
 host.onchange=()=>{
- settings[last]=[ver.value,path.value];last=host.value;[ver.value,path.value]=settings[last]
+ versions[last]=ver.value;last=host.value;ver.value=versions[last]
+ ver.placeholder=last==="pi"?"1.9.1":"2.1.332"
  update()
 }
 builder.oninput=update
 copy.onclick=async()=>{
+ if(copy.disabled)return
  try{await navigator.clipboard.writeText(cmd.textContent);msg.textContent='Copied. Run it in your terminal.'}
  catch{getSelection().selectAllChildren(cmd);msg.textContent='Command selected. Copy it manually.'}
 }
