@@ -154,6 +154,38 @@ class Advantage(unittest.TestCase):
         self.assertEqual(self.record()["baseline"], "2.1.0")
         self.assertIn("0 changes", self.delta())
 
+    def settle_and_close(self):
+        self.delta("--since", "1.9.0")
+        ids = self.ids()
+        self.run_tool("mark", "demo", ",".join(ids.values()), "irrelevant", "not used here")
+        self.run_tool("close", "demo")
+        return ids
+
+    def test_changes_settled_before_a_close_stay_settled_on_an_earlier_since(self):
+        ids = self.settle_and_close()
+        out = self.delta("--since", "1.9.0")
+        self.assertIn("3 changes, 3 already settled, 0 touch your code", out)
+        self.assertNotIn("TOUCHES YOUR CODE", out)
+        record = self.record()
+        self.assertEqual(record["baseline"], "2.1.0")
+        self.assertEqual(record["changes"], {})
+        settled = {c["id"]: c for c in record["history"][0]["changes"]}
+        self.assertEqual({settled[i]["disposition"] for i in ids.values()}, {"irrelevant"})
+        self.assertEqual({settled[i]["reason"] for i in ids.values()}, {"not used here"})
+
+    def test_after_a_close_a_new_release_is_open_and_a_second_close_keeps_one_entry_per_round(self):
+        self.settle_and_close()
+        self.delta("--since", "1.9.0")
+        self.log.write_text(LOG.replace("## [2.1.0]", "## [2.2.0] - 2026-12-15\n- Uses `oldHookName` again\n\n## [2.1.0]"), encoding="utf-8")
+        out = self.delta()
+        self.assertIn("1 changes, 0 already settled, 1 touch your code", out)
+        self.run_tool("close", "demo", ok=False)
+        self.run_tool("mark", "demo", self.ids()["Uses `o"], "applied", "checked")
+        self.run_tool("close", "demo")
+        history = self.record()["history"]
+        self.assertEqual([len(h["changes"]) for h in history], [3, 1])
+        self.assertEqual(self.record()["baseline"], "2.2.0")
+
     def test_bad_input_changes_nothing(self):
         self.delta("--since", "1.9.0")
         before = self.record()

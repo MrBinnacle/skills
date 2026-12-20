@@ -248,7 +248,12 @@ def delta(args) -> int:
     # Matches found against other files describe other code. Keep them only when this run checks nothing new.
     target = sorted(str(Path(a).expanduser().resolve()) for a in args.against)
     keep = not target or target == record.get("against")
+    # A change settled in an earlier round stays settled; close moved it into history.
+    closed = {c["id"]: c for round_ in record["history"] for c in round_["changes"]}
     for change in window:
+        if change["id"] not in record["changes"] and change["id"] in closed:
+            change.update({k: closed[change["id"]][k] for k in ("disposition", "reason", "on") if k in closed[change["id"]]})
+            continue
         kept = record["changes"].get(change["id"], {})
         change.update({k: kept[k] for k in ("disposition", "reason", "on") if k in kept})
         found = {n: touched[n] for n in sorted(names_in(change["text"])) if n in touched}
