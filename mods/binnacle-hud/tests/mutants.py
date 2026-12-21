@@ -4,10 +4,13 @@ Run: python mods/binnacle-hud/tests/mutants.py [name ...]
 Exit 0 only when every named mutant applies exactly once and turns the suite red.
 Exit 3, before any mutant, when the unmutated suite is already red.
 A mutant whose text no longer matches the source fails too: fix its row when the code moves.
-The source file is restored after every run, also on error or Ctrl+C.
+Each mutant is written to a temporary copy of the mod, never to the tracked source,
+so a run that is killed outright leaves the checkout unchanged.
 """
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -165,8 +168,8 @@ MUTANTS = {
 }
 
 
-def run_tests() -> tuple[int, list[str]]:
-    out = subprocess.run("claude plugin test .", cwd=ROOT, shell=True, capture_output=True,
+def run_tests(cwd: Path) -> tuple[int, list[str]]:
+    out = subprocess.run("claude plugin test .", cwd=cwd, shell=True, capture_output=True,
                          text=True, encoding="utf-8", errors="replace")
     fails = [line[7:70] for line in (out.stdout + out.stderr).splitlines() if line.startswith("(fail)")]
     return out.returncode, fails
@@ -178,12 +181,15 @@ def main(names: list[str]) -> int:
         print("unknown mutant(s):", ", ".join(unknown))
         return 2
     original = SOURCE.read_text(encoding="utf-8")
-    code, fails = run_tests()
-    if code:
-        print("baseline is red, no mutant run:", "; ".join(fails[:3]))
-        return 3
-    bad = 0
-    try:
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp) / ROOT.name
+        shutil.copytree(ROOT, work)
+        target = work / SOURCE.relative_to(ROOT)
+        code, fails = run_tests(work)
+        if code:
+            print("baseline is red, no mutant run:", "; ".join(fails[:3]))
+            return 3
+        bad = 0
         for name in names or list(MUTANTS):
             source = original
             for find, replace in MUTANTS[name]:
@@ -193,12 +199,10 @@ def main(names: list[str]) -> int:
                     break
                 source = source.replace(find, replace)
             else:
-                SOURCE.write_text(source, encoding="utf-8", newline="\n")
-                code, fails = run_tests()
+                target.write_text(source, encoding="utf-8", newline="\n")
+                code, fails = run_tests(work)
                 print(("RED  " if code else "ALIVE"), name, "|", "; ".join(fails[:2]), flush=True)
                 bad += code == 0
-    finally:
-        SOURCE.write_text(original, encoding="utf-8", newline="\n")
     print("survivors or missing:", bad)
     return 1 if bad else 0
 
