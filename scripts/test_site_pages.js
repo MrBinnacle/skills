@@ -1,0 +1,90 @@
+// Browser regression checks for site/index.html, site/hud.html and site/try.js.
+// Run: node scripts/test_site_pages.js   (needs Node and Playwright with Chromium)
+// Exit 0 = all checks pass, 1 = a check failed, 2 = cannot run (no Playwright).
+// Kept outside site/ so it is never published. Added for PR #791 (review of 315655e).
+const path = require('path');
+let chromium;
+try { ({ chromium } = require('playwright')); } catch {
+  console.log('UNINTERPRETABLE: playwright is not installed, so no page was checked');
+  process.exit(2);
+}
+const SITE = path.resolve(__dirname, '..', 'site');
+const url = f => 'file://' + path.join(SITE, f);
+// hud.html eyebrow as it rendered before the index.html redesign (c403ed6). index.html
+// styles must not reach it.
+const HUD_EYEBROW = ['15px', 'none', 'normal', '"IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace'];
+
+(async () => {
+  const b = await chromium.launch();
+  const out = [];
+  const ok = (n, c) => out.push((c ? 'PASS ' : 'FAIL ') + n);
+  const p = await b.newPage();
+
+  // Command builder (try.js)
+  await p.goto(url('index.html'));
+  const st = () => p.evaluate(() => {
+    const g = id => document.getElementById(id);
+    return { cmd: g('cmd').textContent, hid: g('cmd').hidden, dis: g('copy').disabled,
+      msg: g('msg').textContent, v: g('version').value, path: g('path').value };
+  });
+  let s = await st();
+  ok('builder starts blank: Copy disabled, command hidden, one message',
+    s.dis && s.hid && s.cmd === '' && s.msg === 'Enter a version like 2.1.332.');
+  await p.fill('#path', 'C:/workspace/my-project'); await p.fill('#version', '2.1.348'); s = await st();
+  ok('Claude Code command', !s.dis && !s.hid && s.msg === '' &&
+    s.cmd === "python ./advantage.py delta claude-code --since 2.1.348 --against 'C:/workspace/my-project'");
+  await p.selectOption('#host', 'pi'); s = await st();
+  ok('Pi keeps the path and asks for a Pi-style version',
+    s.dis && s.hid && s.path === 'C:/workspace/my-project' && s.msg === 'Enter a version like 1.9.1.');
+  await p.fill('#version', '1.9.1'); s = await st();
+  ok('Pi command', !s.dis && s.cmd.includes('delta pi --since 1.9.1'));
+  await p.selectOption('#host', 'claude-code'); s = await st();
+  ok('switching back restores the Claude Code version', s.v === '2.1.348' && !s.dis);
+  await p.selectOption('#shell', { index: 1 }); await p.fill('#path', "./it's"); s = await st();
+  ok('Bash quoting of a single quote', s.cmd.endsWith("'./it'\\''s'"));
+  await p.fill('#path', '"x"'); s = await st();
+  ok('a quoted path is blocked', s.dis && s.hid);
+
+  // Layout at phone to desktop widths
+  for (const w of [360, 390, 880, 1280]) {
+    await p.setViewportSize({ width: w, height: 900 });
+    for (const page of ['index.html', 'hud.html']) {
+      await p.goto(url(page));
+      const r = await p.evaluate(() => ({
+        sw: document.documentElement.scrollWidth, vw: innerWidth,
+        heads: [...document.querySelectorAll('.site-head .head-link')].map(a => {
+          const b = a.getBoundingClientRect();
+          return getComputedStyle(a).display !== 'none' && b.width > 0 && b.right <= innerWidth + 0.5;
+        }),
+        eb: [...document.querySelectorAll('.eyebrow')].map(e => {
+          const c = getComputedStyle(e); return [c.fontSize, c.textTransform, c.letterSpacing, c.fontFamily];
+        }),
+      }));
+      ok(`${page} ${w}px: no horizontal overflow`, r.sw <= r.vw);
+      ok(`${page} ${w}px: header links visible and on screen`, r.heads.length > 0 && r.heads.every(Boolean));
+      if (page === 'hud.html')
+        ok(`hud.html ${w}px: eyebrow keeps its own style`,
+          r.eb.length > 0 && r.eb.every(e => JSON.stringify(e) === JSON.stringify(HUD_EYEBROW)));
+    }
+  }
+
+  await p.setViewportSize({ width: 1280, height: 900 }); await p.goto(url('index.html'));
+  const m = await p.evaluate(() => [...document.querySelectorAll('a.go,a.jump')]
+    .map(a => getComputedStyle(a).marginTop + '/' + getComputedStyle(a).marginBottom));
+  ok('.go and .jump have no negative margin', m.length > 0 && m.every(x => !x.includes('-')));
+
+  for (const w of [320, 390, 768, 1024, 1280, 1440]) {
+    await p.setViewportSize({ width: w, height: 900 });
+    const c = await p.evaluate(() => [...document.querySelectorAll('#binnacle-discovery .parts code')].every(c => {
+      const li = c.closest('li').getBoundingClientRect();
+      return [...c.getClientRects()].every(r => r.left >= li.left - 0.5 && r.right <= li.right + 0.5);
+    }));
+    ok(`Discovery code stays inside its card at ${w}px`, c);
+  }
+
+  await b.close();
+  console.log(out.join('\n'));
+  const failed = out.filter(l => l.startsWith('FAIL')).length;
+  console.log(failed ? `REJECTED: ${failed} of ${out.length} checks failed` : `PASS: ${out.length} checks`);
+  process.exit(failed ? 1 : 0);
+})();
