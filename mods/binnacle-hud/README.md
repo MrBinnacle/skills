@@ -70,6 +70,8 @@ To stop using the old lines, start a new session or run `/clear`. In the tests b
 
 **Claude Code ships with these notes off.** Until you turn them on, the Heads-ups section stays empty. Log and Memory work without them. To turn them on, run `/plugin enable cc-plugin-you-should-know@builtin` at the Claude Code prompt. Not every session offers them, and each check uses your plan or API credit: see [Claude Code's docs](https://code.claude.com/docs/en/interactive-mode#you-should-know-suggestions).
 
+**Not in Claude Code cloud sessions.** On Claude Code 2.1.357, in a cloud session's environment, Claude Code showed its note and the mod did not pick it up. Use the heads-ups in a session that runs on your own computer.
+
 Claude Code's built-in side agent (`cc-plugin-you-should-know`) watches the session and sometimes offers a note, the "Heads up" row above the prompt with Learn more, Knew this already and Dismiss. With this mod installed:
 
 1. The mod takes the note from the side agent's own store write, under the turn id the side agent wrote it with. A reload or a redraw does not take a note twice.
@@ -188,7 +190,7 @@ On Claude Code 2.1.325, on 2026-11-13, in headless sessions with a test mod that
 
 The mod's tests cover the field, `/log`, the refusal of text after `/log`, the panel's key row, failed keeps surviving later captures, and edits during Log or Memory saves, including emptying and retyping the same text. Memory tests cover confirmation before Send, freezing the lines when Send is pressed, the memory section before and after Send, the engine's own memory text kept ahead of the lines, the status before and after the memory section carries a Send, a memory section that is never asked for, a refused save, and state written by earlier versions. Other tests cover a refused command name, saved state that cannot be read at start, a pane that fails to open, the limits on the Log, the failed list, Memory and the length of one thought, and the three-line rows on 2.1.326 and their absence on older versions. Run them with `claude plugin test mods/binnacle-hud` on Claude Code 2.1.326 or later. On an older version, the test of the three-line rows fails, because that version refuses the setting.
 
-On 2026-11-23 the heads-up path was checked against the Claude Code 2.1.331 binary, which writes each offer as one store write of the turn id and the note, and with the mod's tests. A dev mod built for the design, which read the row instead of the store, hid the row and sent the note as a turn of its own in a live 2.1.331 session. This mod's store route has not yet run live.
+On 2026-11-23 the heads-up path was checked against the Claude Code 2.1.331 binary, which writes each offer as one store write of the turn id and the note, and with the mod's tests. A dev mod built for the design, which read the row instead of the store, hid the row and sent the note as a turn of its own in a live 2.1.331 session. On 2026-12-23, on Claude Code 2.1.357 on Linux with a real model, this mod's store route ran live once: the panel listed the note, and the mod gave it to Claude as a turn of its own. The row above the prompt stayed on screen in that run, which had Claude Code's debug display for these notes on.
 
 On Claude Code 2.1.332 on Windows, on 2026-11-29, in live terminal sessions with made-up text. A local test server gave scripted replies and recorded the main conversation's requests. No real model was used:
 
@@ -203,7 +205,7 @@ Claude Code's type notes say that a resumed session's recorded section text stan
 
 These are not verified:
 
-- The heads-up path in a live session: the store route, the row leaving the band, and a note riding with a message.
+- The row leaving the band in a live session with this mod, and a real note riding with a message.
 - How often Claude follows an instruction planted in a heads-up.
 - Whether the side agent offers fewer notes over time. It counts each message sent while its note is open and unanswered, and after a run of them it holds back later notes. With the row hidden, no note is ever answered, so every open note counts. A mod cannot answer for you, because it cannot write another plugin's store.
 - Whether the row's headline is always the note's line word for word. If it is not, the row stays above the prompt, and the note is still listed and sent.

@@ -62,6 +62,9 @@ const HUD_EYEBROW = ['15px', 'none', 'normal', '"IBM Plex Mono", ui-monospace, "
   for (const f of ['mods/tips-anywhere/README.md', 'mods/binnacle-hud/README.md', 'site/hud.html'])
     ok(`${f} asks for the version mods need, with no route for older ones`,
       /2\.1\.287 or later is required/.test(read(f)) && !/2\.1\.275|older Claude Code, run/.test(read(f)));
+  // In a cloud session Claude Code stores the notes where neither mod looks (seen on 2.1.357)
+  for (const f of ['mods/tips-anywhere/README.md', 'mods/binnacle-hud/README.md', 'site/hud.html', 'README.md'])
+    ok(`${f} says heads-ups do not work in cloud sessions`, /cloud session/.test(read(f)));
   ok('Tips Anywhere says how to open the session on the phone', read('mods/tips-anywhere/README.md').includes('run `/remote-control`'));
 
   // Text-only zoom: a reader who doubles the text size must not have to scroll sideways

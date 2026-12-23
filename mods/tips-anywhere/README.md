@@ -48,6 +48,8 @@ Tips Anywhere passes on notes from Claude Code's own "You should know" feature, 
 - While it is on, Claude Code makes extra background requests to your session's model. They count toward your plan's limits or your API costs.
 - `/plugin disable cc-plugin-you-should-know@builtin` turns it off again.
 
+**Not in Claude Code cloud sessions.** On Claude Code 2.1.357, in a cloud session's environment, Claude Code showed its note and the mod did not pick it up. Use Tips Anywhere in a session that runs on your own computer.
+
 Claude Code's docs have [the full rules](https://code.claude.com/docs/en/interactive-mode#you-should-know-suggestions).
 
 ## Use
@@ -83,7 +85,7 @@ Two limits also apply without Binnacle HUD. Another plugin you install could alt
 
 ## Status
 
-Tested on Claude Code 2.1.309 with the iPhone app on 2026-10-23: the sample heads-up appeared on the phone with tappable buttons, and Hand to Claude reached the session. On Claude Code 2.1.332 on Windows on 2026-11-30, local test runs with scripted replies recorded each request to Claude. Neither the text of the display-only `/tips` and `/tips why` replies nor the question was in the next request. That also held after the session was resumed. Without the display-only mark, the text of both replies was in the request. For the question, **Show details** was opened first. It was then closed with Esc, answered with **Chat about this**, or answered with typed text. In each case, the note, the explanation and any typed words were not in the next request. Each case ran once or twice, with a made-up note. The phone app, `/tips` during a reply, **Dismiss**, and other versions were not tested this way. The mod's test suite covers the commands, the hand-over and the controls above. A heads-up from the real side agent has not yet been seen passing through the mod. The side agent is a built-in feature whose internals are not documented, so a later Claude Code release may change how the mod picks it up.
+Tested on Claude Code 2.1.309 with the iPhone app on 2026-10-23: the sample heads-up appeared on the phone with tappable buttons, and Hand to Claude reached the session. On Claude Code 2.1.332 on Windows on 2026-11-30, local test runs with scripted replies recorded each request to Claude. Neither the text of the display-only `/tips` and `/tips why` replies nor the question was in the next request. That also held after the session was resumed. Without the display-only mark, the text of both replies was in the request. For the question, **Show details** was opened first. It was then closed with Esc, answered with **Chat about this**, or answered with typed text. In each case, the note, the explanation and any typed words were not in the next request. Each case ran once or twice, with a made-up note. The phone app, `/tips` during a reply, **Dismiss**, and other versions were not tested this way. The mod's test suite covers the commands, the hand-over and the controls above. On Claude Code 2.1.357 on Linux, on 2026-12-23, a real heads-up from the side agent came through in a terminal session: the mod asked about it, and after **Hand to Claude** the note was in the marked block and Claude checked it. A real heads-up has not yet been seen on the phone. The side agent is a built-in feature whose internals are not documented, so a later Claude Code release may change how the mod picks it up.
 
 ## License
 

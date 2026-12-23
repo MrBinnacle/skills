@@ -11,32 +11,32 @@
     {
       "name": "mrbinnacle-engineering",
       "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "skills/engineering", "ref": "v4.4.0", "sha": "1f8203518ba9ef21034041bded918e6834030477"},
-      "description": "Workflow disciplines for shipping software: mistakes that report success, guards and gates that stop your work, and the rituals at phase and session boundaries."
+      "description": "Check work your coding agent calls done, hand a session to the next one, and see which new releases touch your code. Includes vacuous-check, im-down, im-up and Binnacle Advantage."
     },
     {
       "name": "mrbinnacle-orchestration",
       "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "skills/orchestration", "ref": "v4.4.0", "sha": "1f8203518ba9ef21034041bded918e6834030477"},
-      "description": "Disciplines for multi-agent work - dispatch, joinability, and synthesis across parallel agents."
+      "description": "Set who decides what when agents share work, and combine their results without losing findings."
     },
     {
       "name": "mrbinnacle-meta",
       "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "skills/meta", "ref": "v4.4.0", "sha": "1f8203518ba9ef21034041bded918e6834030477"},
-      "description": "Skills about the skill system itself: whether a skill can be reached."
+      "description": "Binnacle Skill Diagnostics: find out why a skill or hook never runs."
     },
     {
       "name": "binnacle-discovery",
       "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "skills/discovery", "ref": "v4.4.0", "sha": "1f8203518ba9ef21034041bded918e6834030477"},
-      "description": "Think past the current framing, and reopen decisions whose reasons may have changed."
+      "description": "What Else looks for the option you missed. Reconsider checks whether the reasons behind an old decision still hold."
     },
     {
       "name": "tips-anywhere",
       "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "mods/tips-anywhere", "ref": "v4.4.0", "sha": "1f8203518ba9ef21034041bded918e6834030477"},
-      "description": "A Claude Code mod, not a skill: brings the You should know side agent's heads-up notes to the phone and tablet apps as a question with buttons."
+      "description": "A Claude Code mod, not a skill. Answer Claude Code's \"You should know\" heads-ups from your phone or tablet, with buttons. Those heads-ups are off until you turn them on; the README says how."
     },
     {
       "name": "binnacle-hud",
       "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "mods/binnacle-hud", "ref": "v4.4.0", "sha": "1f8203518ba9ef21034041bded918e6834030477"},
-      "description": "A Claude Code mod, not a skill. A side panel with Memory lines that join Claude's system instructions on every request after you confirm a Send, and a Log the mod does not send to Claude. Absence of the Log from later model requests is unverified."
+      "description": "A Claude Code mod, not a skill. Keep a thought beside the session without prompting, and choose which lines become part of Claude's instructions. Read what it sends and keeps before you install it."
     }
   ]
 }
