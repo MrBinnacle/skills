@@ -52,6 +52,12 @@ const HUD_EYEBROW = ['15px', 'none', 'normal', '"IBM Plex Mono", ui-monospace, "
   await p.fill('#path', './a\u201Bb'); s = await st();
   ok('a quotation mark PowerShell would act on is blocked', s.dis && s.hid);
 
+  // Claude Code ships its "You should know" notes off, so whoever installs a mod that relays them must be told
+  const enable = '/plugin enable cc-plugin-you-should-know@builtin';
+  for (const f of ['mods/tips-anywhere/README.md', 'mods/binnacle-hud/README.md', 'site/hud.html'])
+    ok(`${f} says how to turn the notes on`,
+      require('fs').readFileSync(require('path').join(__dirname, '..', f), 'utf8').includes(enable));
+
   // Text-only zoom: a reader who doubles the text size must not have to scroll sideways
   for (const page of ['index.html', 'hud.html']) {
     await p.setViewportSize({ width: 1280, height: 900 }); await p.goto(url(page));

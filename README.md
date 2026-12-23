@@ -24,7 +24,7 @@ Choose what you want to accomplish.
 - [Carry work across sessions](CATALOG.md#boundaries-and-handoffs). Session handoff.
 - [Set who decides when agents share work](skills/orchestration/README.md). Binnacle Orchestration, the `mrbinnacle-orchestration` plugin.
 - [Find out why a skill or hook never runs](skills/meta/README.md). Binnacle Skill Diagnostics, the `mrbinnacle-meta` plugin.
-- [Read Claude Code's notes on your phone](mods/tips-anywhere/README.md). Tips Anywhere, the `tips-anywhere` plugin, for Claude Code only.
+- [Read Claude Code's notes on your phone](mods/tips-anywhere/README.md). Tips Anywhere, the `tips-anywhere` plugin, for Claude Code only. Claude Code ships with those notes off; the linked page shows how to turn them on.
 
 Skills provide reusable methods. Guards respond to agent events. Interface extensions change how you work alongside the agent.
 

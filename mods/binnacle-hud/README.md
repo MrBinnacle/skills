@@ -68,6 +68,8 @@ To stop using the old lines, start a new session or run `/clear`. In the tests b
 
 ## Heads-ups reach Claude with no key press
 
+**Claude Code ships with these notes off.** Until you turn them on, the Heads-ups section stays empty. Log and Memory work without them. The notes need Claude Code 2.1.287 or later. To turn them on, run `/plugin enable cc-plugin-you-should-know@builtin` at the Claude Code prompt. Not every session offers them, and each check uses your plan or API credit: see [Claude Code's docs](https://code.claude.com/docs/en/interactive-mode#you-should-know-suggestions).
+
 Claude Code's built-in side agent (`cc-plugin-you-should-know`) watches the session and sometimes offers a note, the "Heads up" row above the prompt with Learn more, Knew this already and Dismiss. With this mod installed:
 
 1. The mod takes the note from the side agent's own store write, under the turn id the side agent wrote it with. A reload or a redraw does not take a note twice.

@@ -28,9 +28,23 @@ On an older Claude Code, run these two commands one at a time. Claude Code reads
 
 The mod loads after `/reload-plugins`, or in a new session.
 
+## Turn on the notes it relays
+
+Tips Anywhere passes on notes from Claude Code's own "You should know" feature, and Claude Code ships with that feature off. Until you turn it on, no real heads-up arrives. It needs Claude Code 2.1.287 or later. Run this at the Claude Code prompt:
+
+```text
+/plugin enable cc-plugin-you-should-know@builtin
+```
+
+- If Claude Code says that plugin isn't installed, the feature is not available in your session. It is not offered through an LLM gateway or with telemetry turned off, and it can be missing from the first session after an install or upgrade.
+- While it is on, Claude Code makes extra background requests to your session's model. They count toward your plan's limits or your API costs.
+- `/plugin disable cc-plugin-you-should-know@builtin` turns it off again.
+
+Claude Code's docs have [the full rules](https://code.claude.com/docs/en/interactive-mode#you-should-know-suggestions).
+
 ## Use
 
-The mod works by itself once installed. To see it before a real heads-up arrives, type `/tips demo` and keep the chat open for about eight seconds. A sample question appears.
+After that, the mod works by itself. To see it before a real heads-up arrives, type `/tips demo` and keep the chat open for about eight seconds. A sample question appears.
 
 | Command | What it does |
 | --- | --- |
@@ -40,7 +54,7 @@ The mod works by itself once installed. To see it before a real heads-up arrives
 | `/tips skip` | Dismisses the heads-up. |
 | `/tips via buttons` | Asks in the chat with buttons, on every app. This is the default. |
 | `/tips via computer` | Shows a pop-up on the computer only and asks nothing. |
-| `/tips demo` | Sends a sample heads-up after eight seconds. |
+| `/tips demo` | Sends a sample heads-up after eight seconds. Works even when the notes are off, so it does not show that they are on. |
 
 The same setting is in `/config` as "How heads-ups reach you".
 

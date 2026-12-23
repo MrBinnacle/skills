@@ -903,4 +903,4 @@ input,select{display:block;background:var(--bg);color:var(--ink);width:100%;padd
 .jump{display:none}
 @media(max-width:880px){#try:has(#builder:not([hidden])) .jump{display:inline-block;padding:10px 0;margin-bottom:10px}.storage{font-size:0.9375rem}}
 #msg:not(:empty){display:block;margin-top:8px}
-.feature code{white-space:normal;overflow-wrap:anywhere}
+.feature code, .path dd code{white-space:normal;overflow-wrap:anywhere}
