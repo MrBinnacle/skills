@@ -1,5 +1,5 @@
 """Run: python test_advantage.py"""
-import datetime, json, os, subprocess, sys, tempfile, unittest
+import datetime, email.utils, json, os, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 TOOL = Path(__file__).with_name("advantage.py")
@@ -266,6 +266,9 @@ class Advantage(unittest.TestCase):
         path = self.root / "state" / "claude-code.json"
         return {c["text"]: i for i, c in json.loads(path.read_text(encoding="utf-8"))["changes"].items()}
 
+    def real_changes(self):
+        return json.loads((self.root / "state" / "claude-code.json").read_text(encoding="utf-8"))["changes"]
+
     def ahead(self, days=20):
         day = datetime.date.today() + datetime.timedelta(days=days)
         months = "January February March April May June July August September October November December".split()
@@ -380,10 +383,111 @@ Source: https://code.claude.com/docs/en/changelog
     def test_every_run_says_what_it_did_not_check(self):
         out = self.real()
         self.assertIn("3 releases, 1 of them silent", out)
-        self.assertEqual(out.count("NOT CHECKED"), 3)
+        self.assertEqual(out.count("NOT CHECKED"), 5)
         out = self.real("--against", str(self.code), docs=str(self.root / "gone.txt"))
         self.assertIn("NOT CHECKED: could not read", out)
         self.assertNotIn("pass --against", out)
+
+    def advice(self, line, name="AGENTS.md"):
+        (self.code / name).write_text(line + "\n", encoding="utf-8")
+        return self.real("--against", str(self.code), docs=self.docs(self.ADVISOR.format(day=self.ahead())))
+
+    def test_a_note_that_a_migration_is_done_is_not_reported_as_a_dependency(self):
+        out = self.advice("Ask a fresh agent for a second read; it replaces the `advisor` tool, which turns off in January.")
+        self.assertNotIn("TOUCHES YOUR CODE", out)
+        named = out[out.index("YOUR FILES NAME IT"):]
+        self.assertRegex(named, r"named: advisor: .*AGENTS\.md:1 \(says it was replaced\)")
+
+    def test_an_instruction_that_still_calls_it_is_shown_and_not_called_replaced(self):
+        out = self.advice("Call the advisor early, before a choice that is costly to undo.")
+        self.assertRegex(out, r"named: advisor: .*AGENTS\.md:1\n")
+        self.assertNotIn("says it was replaced", self.advice("That rule was dropped, so call the advisor first."))
+        (self.code / "log.md").write_text("The reviewer replaced the advisor.\n", encoding="utf-8")
+        out = self.advice("Call the advisor early, before a choice that is costly to undo.")
+        self.assertRegex(out, r"AGENTS\.md:1, .*log\.md:1 \(says it was replaced\)")  # one of each, never only the comforting one
+
+    def test_a_setting_that_uses_it_touches_your_code(self):
+        out = self.advice('{"tools": ["advisor"]}', "settings.json")
+        self.assertRegex(out[out.index("TOUCHES YOUR CODE"):], r"touches advisor: .*settings\.json:1")
+
+    WORDING = "# Permission modes\nSource: https://code.claude.com/docs/en/permission-modes\n\nHooks run {when} the permission check.\nA [link](/a) stays.\n"
+
+    def test_a_changed_statement_shows_without_a_version_or_a_day(self):
+        page = self.docs(self.WORDING.format(when="before"))
+        self.assertIn("kept as the first reading", self.real(docs=page))
+        self.docs(self.WORDING.format(when="before").replace("(/a)", "(/b)").replace("stays", " **stays**"))
+        self.assertIn("0 pages changed", self.real(docs=page))  # a moved link is not a changed statement
+        self.docs(self.WORDING.format(when="after"))
+        out = self.real(docs=page)
+        self.assertIn("Now says: Hooks run after the permission check. No longer says: Hooks run before the permission check.", out)
+        self.docs(self.WORDING.format(when="during"))
+        out = self.real(docs=page)  # still compared with the last close, and the reading in between leaves nothing to settle
+        self.assertIn("Now says: Hooks run during", out)
+        self.assertNotIn("Hooks run after", self.run_tool("status", "claude-code"))
+        self.run_tool("mark", "claude-code", "rest", "irrelevant", "read")
+        self.run_tool("mark", "claude-code", ",".join(i for i, c in self.real_changes().items() if not c.get("disposition")) or "rest", "irrelevant", "read")
+        self.run_tool("close", "claude-code")
+        self.assertIn("0 pages changed", self.real(docs=page))
+
+    def test_a_change_of_sign_case_or_decimal_is_a_changed_statement(self):
+        for old, new in ((">= 5", "<= 5"), ("-p", "-P"), ("1.5 seconds", "15 seconds")):
+            page = self.docs(self.WORDING.format(when=f"when {old} holds before"))
+            for kept in (self.root / "state").glob("*"):
+                kept.unlink()
+            self.real(docs=page)
+            self.docs(self.WORDING.format(when=f"when {new} holds before"))
+            self.assertIn(f"Now says: Hooks run when {new} holds", self.real(docs=page))
+
+    def test_a_changed_short_line_is_a_changed_statement(self):
+        limits = "# Limits\nSource: https://code.claude.com/docs/en/limits\n\nDefault: {}\n"
+        page = self.docs(limits.format(30))
+        self.real(docs=page)
+        self.docs(limits.format(60))
+        self.assertIn("Now says: Default: 60 No longer says: Default: 30", self.real(docs=page))
+
+    def test_a_removed_page_is_reported(self):
+        other = "\n# Gone soon\nSource: https://code.claude.com/docs/en/gone\n\nThis page explains a feature.\n"
+        page = self.docs(self.WORDING.format(when="before") + other)
+        self.real(docs=page)
+        self.docs(self.WORDING.format(when="before"))
+        self.assertIn("Gone soon: page removed.", self.real(docs=page))
+
+    def test_documentation_that_cannot_be_read_does_not_replace_the_reading(self):
+        page = self.docs(self.WORDING.format(when="before"))
+        self.real(docs=page)
+        Path(page).unlink()
+        self.assertIn("its wording     NOT CHECKED", self.real(docs=page))
+        self.docs(self.WORDING.format(when="after"))
+        self.assertIn("Now says: Hooks run after", self.real(docs=page))
+
+    def test_a_model_that_retires_is_matched_by_either_of_its_names(self):
+        (self.code / "ext.ts").write_text('const model = "claude-opus-4-5"\nconst newer = "claude-opus-4-8"\n', encoding="utf-8")
+        table = (f"---\ntitle: Model deprecations\nurl: https://example.com/dep\ndescription: x\n---\n"
+                 f"| claude-opus-4-5-20251101 | Deprecated | {self.ahead()} |\n| claude-haiku-4-5-20251001 | Deprecated | {self.ahead()} |\n"
+                 f"| claude-opus-4-20250514 | Deprecated | {self.ahead(9)} |\n| claude-fable-5 | Active | Not sooner than {self.ahead(40)} |\n")
+        out = self.real("--against", str(self.code), docs=self.docs(table))
+        self.assertRegex(out, r"touches claude-opus-4-5: .*ext\.ts:1\n")
+        self.assertIn("claude-haiku-4-5-20251001", out[out.index("COMING ON A DATE"):])
+        self.assertNotIn("claude-fable-5", out)
+        self.assertNotRegex(out, r"touches claude-opus-4:")  # 4 is not 4.8
+
+    def news(self, *posts, feed=False):
+        page = self.root / "news"
+        days = [(datetime.date.today() - datetime.timedelta(days=ago), slug, title) for ago, slug, title in posts]
+        page.write_text("<rss><channel>" + "".join(f"<item><title>{t}</title><link>https://example.com/{s}</link><pubDate>{email.utils.format_datetime(datetime.datetime(d.year, d.month, d.day))}</pubDate></item>"
+                        for d, s, t in days) + "</channel></rss>" if feed else
+                        "".join(f'<span class="x">{'JanFebMarAprMayJunJulAugSepOctNovDec'[d.month * 3 - 3:d.month * 3]} {d.day}, {d.year}</span><h2 class="y"><a href="/changelog/{s}">{t}</a></h2>' for d, s, t in days), encoding="utf-8")
+        return str(page)
+
+    def test_announcements_are_listed_from_a_page_or_a_feed_and_old_ones_are_not(self):
+        for feed in (False, True):
+            out = self.real("--news", self.news((2, "off", "It&#39;s off" if not feed else "It's off"), (300, "old", "Long ago"), feed=feed))
+            self.assertIn("It's off", out[out.index("ANNOUNCED BY THE MAKER"):])
+            self.assertNotIn("Long ago", out)
+            self.assertIn("read, 1 in the last 60 days", out)
+
+    def test_an_announcements_page_whose_layout_changed_is_not_no_news(self):
+        self.assertRegex(self.real("--news", self.news()), r"announcements   NOT CHECKED: could not read .*no announcements found")
 
     def test_a_windows_console_encoding_does_not_stop_the_list(self):
         self.log.write_text(LOG + "\n## 1.8.0\n- Changed the arrow \u2192 and \u4e2d\n", encoding="utf-8")

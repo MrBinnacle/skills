@@ -17,15 +17,15 @@ Run [advantage.py](advantage.py), which sits beside this file. `<tool>` is `pi`,
 python <skill folder>/advantage.py delta <tool> --against <the user's own extensions, settings and projects>
 ```
 
-It lists every change since the last look and puts first the ones that name something in the user's code, with file and line. Next come changes with a day still ahead, then changes to the kind of thing they ship, such as a skill, a plugin, a mod or an extension. Changes on surfaces they do not run come last; name more of those with `--without`. It remembers the baseline, so the next run starts where this one stopped. A first run starts from the installed version. If the user wants more history, add `--since X.Y.Z`.
+It lists every change since the last look and puts first the ones that name something in the user's code, with file and line. Next come changes whose name appears only in the user's prose: read each line, because a note that a migration is finished is not a dependency. Then changes with a day still ahead, and changes to the kind of thing they ship, such as a skill, a plugin, a mod or an extension. Changes on surfaces they do not run come last; name more of those with `--without`. It remembers the baseline, so the next run starts where this one stopped. A first run starts from the installed version. If the user wants more history, add `--since X.Y.Z`.
 
 Release notes are never the whole update. Before you call it considered, answer all five:
 
 1. **What do the notes say?** The engine reads them and names the releases that say nothing.
-2. **What does the documentation say that the notes do not?** The engine compares them for `claude-code`. For another tool, add `--docs` with a file or an https URL.
-3. **What changes on a date, with no update at all?** Read every line under COMING ON A DATE. Check the maker's model or service notices too.
+2. **What does the documentation say that the notes do not?** The engine compares them for `claude-code`, lists the maker's recent announcements, and from the second run shows every statement that was reworded. For another tool, add `--docs` and `--news` with a file or an https URL.
+3. **What changes on a date, with no update at all?** Read every line under COMING ON A DATE.
 4. **What does it touch here?** Code by `--against`, and the live setup below.
-5. **Does it still work?** Run what they rely on, before and after. This is the only answer for a silent release or a server-side change.
+5. **Does it still work?** Run what they rely on, before and after. This is the only answer for a silent release, a server-side change, or a new default model: the tool's built-in instructions can change with the model and no note says so.
 
 The run prints what it checked and what it did not. Tell the user about every NOT CHECKED you leave open. Never report it as no news.
 
