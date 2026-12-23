@@ -120,12 +120,12 @@
 <p>Tools for thinking and working with coding agents.</p>
 <h2>Which release changes touch your code?</h2>
 <p>A new release might give you something you can use or make something you maintain unnecessary. Find out where to look first.</p>
-<p>Binnacle Advantage compares Claude Code or Pi release notes with names in your code and points you to the matching files and lines.</p>
+<p>Binnacle Advantage compares Claude Code or Pi release notes with names in your code and points you to the matching files and lines. For Claude Code it also reads the documentation and the maker’s recent announcements, because the release notes leave things out.</p>
 <a class="go" href="#try">Try it on your code ↓</a> <a class="all" href="#tools">Explore all tools</a>
 <p class="fine">One Python file · Python 3.10+ · Internet required<br>No Binnacle installation, account or AI model required.</p>
 </div>
 <article aria-label="Recorded result">
-<div class="eyebrow">Binnacle Advantage · Reproduced Dec 21, 2026</div>
+<div class="eyebrow">Binnacle Advantage · Recorded Dec 23, 2026</div>
 <div class="counts"><div><b>1,756</b>changelog entries</div><span>→</span><div><b>10</b>entries with matching code identifiers</div></div>
 <p class="fine">Claude Code 2.1.332–2.1.351 · Two released Binnacle mods<br>198 additional entries related to mods or plugins.<br><a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/binnacle-advantage/EVIDENCE.md#recorded-runs-shown-on-the-site">How to reproduce these counts</a></p>
 <div class="paper"><div class="eyebrow">2.1.334 &nbsp; / &nbsp; a20ad72</div>
@@ -138,27 +138,43 @@
 <p>Line 496 sets a property on <code>Input</code>. Line 513 and <code>tests/actions.test.tsx</code> line 130 are comments. Check whether the change to <code>Client</code> affects <code>Input</code> before editing anything.</p>
 <p class="fine">Source excerpts from the recorded revision, shortened for display. <a href="https://github.com/MrBinnacle/skills/blob/c403ed63cf1a999632252d1610cdfe4a90f3b9f7/mods/binnacle-hud/hooks/register.tsx#L496">Inspect the source</a></p></details></div>
 <p class="warning">2.1.351, 2.1.350: the notes do not say what changed. That is not evidence that nothing did.</p>
-<details><summary>Read the recorded Claude Code output</summary><pre>$ python3 advantage.py delta claude-code --since 2.1.332 --against mods --changelog cl-to-2.1.351.md --installed 2.1.351
+<details><summary>Read the recorded Claude Code output</summary><pre>$ python3 advantage.py delta claude-code --since 2.1.332 --against mods --changelog cl-to-2.1.351.md --installed 2.1.351 --docs none --news none
 
 claude-code: installed 2.1.351, latest 2.1.351, looking from 2.1.332
 1756 changes, 0 already settled, 10 touch your code, 198 more about what you build (mod, plugin)
 2.1.351, 2.1.350: the notes do not say what changed. That is not evidence that nothing did.
 
+WHAT THIS RUN CHECKED
+  release notes   read, 15 releases, 2 of them silent
+  documentation   NOT CHECKED: turned off with --docs none
+  its wording     NOT CHECKED: no documentation read
+  announcements   NOT CHECKED: turned off with --news none
+  your code       searched for shared names under mods
+  the software    NOT CHECKED: notes and documentation are what the maker says. Only running old and new shows what it does
+
 TOUCHES YOUR CODE
-  a20ad72  2.1.334  [Changes] Added `placement: &quot;full&quot;` and `Client` `autoFocus` so a mod&#x27;s pane can fill the terminal ...
-           touches autoFocus: mods/binnacle-hud/hooks/register.tsx:496, mods/binnacle-hud/hooks/register.tsx:513 (+1 more)</pre>Excerpt. The ellipsis marks a cut. One of ten entries shown.</details>
+  a20ad72  2.1.334  Added `placement: &quot;full&quot;` and `Client` `autoFocus` so a mod&#x27;s pane can fill the terminal in fullscreen mode until you press Esc, with its `Client` taking keys from the start
+           touches autoFocus: mods/binnacle-hud/hooks/register.tsx:496, mods/binnacle-hud/hooks/register.tsx:513 (+1 more)</pre>Excerpt: one of ten entries. Folder paths are shortened. This run read release notes only, so that anyone can repeat it and get the same counts.</details>
 <details><summary>See a one-line Pi example</summary><pre>$ cat mine/brief.ts
 export default (pi) =&gt; { pi.on(&quot;before_agent_start&quot;, async (e, ctx) =&gt; ({ systemPrompt: ctx.getSystemPrompt() + &quot;\nBe brief.&quot; })) }
 
-$ python3 advantage.py delta pi --since 1.9.1 --against mine --changelog pi-to-1.10.0.md --installed 1.10.0
+$ python3 advantage.py delta pi --since 1.9.1 --against mine --changelog pi-to-1.10.0.md --installed 1.10.0 --docs none --news none
 pi: installed 1.10.0, latest 1.10.0, looking from 1.9.1
 15 changes, 0 already settled, 1 touch your code
 
+WHAT THIS RUN CHECKED
+  release notes   read, 1 release
+  documentation   NOT CHECKED: turned off with --docs none
+  its wording     NOT CHECKED: no documentation read
+  announcements   NOT CHECKED: turned off with --news none
+  your code       searched for shared names under mine
+  the software    NOT CHECKED: notes and documentation are what the maker says. Only running old and new shows what it does
+
 TOUCHES YOUR CODE
-  c5120ec  1.10.0  [Fixed] Fixed the system prompt&#x27;s `model` section naming the previous model after a model switch for extensions: ...
+  c5120ec  1.10.0  [Fixed] Fixed the system prompt&#x27;s `model` section naming the previous model after a model swi...
            touches before_agent_start: mine/brief.ts:1
            touches getSystemPrompt: mine/brief.ts:1
-           touches systemPrompt: mine/brief.ts:1</pre>Recorded excerpt. The ellipsis marks a cut.</details>
+           touches systemPrompt: mine/brief.ts:1</pre>Recorded excerpt. The ellipsis marks a cut, and folder paths are shortened.</details>
 </article>
 </section>
 <section id="try" tabindex="-1">
@@ -169,11 +185,11 @@ TOUCHES YOUR CODE
 <p>Open a terminal in the folder where you want it and save it there. Use Python 3.10 or newer. <a href="https://github.com/MrBinnacle/skills/blob/v4.5.0/skills/engineering/binnacle-advantage/advantage.py">Read source</a></p>
 <p class="fine">PowerShell</p><pre>Invoke-WebRequest https://raw.githubusercontent.com/MrBinnacle/skills/v4.5.0/skills/engineering/binnacle-advantage/advantage.py -OutFile advantage.py</pre>
 <p class="fine">Bash / zsh</p><pre>curl -fLO https://raw.githubusercontent.com/MrBinnacle/skills/v4.5.0/skills/engineering/binnacle-advantage/advantage.py</pre>
-<a class="jump" href="#builder">Set your comparison ↓</a><p class="storage">It downloads public release notes, reads selected files locally and writes a record under <code>~/.agents/state/binnacle-advantage</code>. It leaves project source unchanged. Keep sensitive files out of scope.</p>
-<details><summary>Scope and limits</summary>Start with one file or a small folder. A wider scan can include comments, tests and docs. Some files are skipped. Matches kept from an earlier run show what matched when last checked; a comparison against a different file or folder does not carry over earlier matches. Set <code>BINNACLE_STATE_DIR</code> to a separate folder for each project. <a href="https://github.com/MrBinnacle/skills/blob/v4.5.0/skills/engineering/binnacle-advantage/SKILL.md">Read the usage notes</a></details></div>
+<a class="jump" href="#builder">Set your comparison ↓</a><p class="storage">It downloads public release notes and, for Claude Code, the public documentation and announcements. It reads the files you select on your computer and never uploads them. Your record and a compressed copy of the documentation, a few megabytes, stay in <code>~/.agents/state/binnacle-advantage</code>. Delete that folder and they are gone. It leaves project source unchanged. Keep sensitive files out of scope.</p>
+<details><summary>Scope and limits</summary>Start with one file or a small folder. A wider scan can include comments, tests and docs. Some files are skipped. Each run searches the files you name again and drops matches that are gone. Without <code>--against</code>, it shows the last matches and says when they were found. To skip the documentation or the announcements, add <code>--docs none</code> or <code>--news none</code>; the output then says they were not checked. Set <code>BINNACLE_STATE_DIR</code> to a separate folder for each project. <a href="https://github.com/MrBinnacle/skills/blob/v4.5.0/skills/engineering/binnacle-advantage/SKILL.md">Read the usage notes</a></details></div>
 <div><h3>2. Set your comparison</h3>
 <div id="builder" tabindex="-1" hidden>
-<label>Release notes<select id="host"><option value="claude-code">Claude Code</option><option value="pi">Pi</option></select></label>
+<label>Tool<select id="host"><option value="claude-code">Claude Code</option><option value="pi">Pi</option></select></label>
 <label>Terminal<select id="shell"><option>PowerShell</option><option>Bash / zsh</option></select></label>
 <label>Last version you reviewed<input id="version" placeholder="2.1.332"></label>
 <label>Local file or folder<input id="path" placeholder="./mods" spellcheck="false"></label>
@@ -182,7 +198,7 @@ TOUCHES YOUR CODE
 <noscript>Replace the example version and path in PowerShell.<pre>python ./advantage.py delta claude-code --since 2.1.332 --against './mods'
 python ./advantage.py delta pi --since 1.9.1 --against './mine'</pre></noscript></div></div>
 <h3>3. Run the command and open the first matching line</h3>
-<p>Look under <code>TOUCHES YOUR CODE</code>. Does the release describe the same behavior your project uses? Ask your agent what would change and which test could show the difference. The recorded trials found matches. They haven’t established a verified improvement.</p>
+<p>Look under <code>TOUCHES YOUR CODE</code>. <code>COMING ON A DATE</code> lists what changes or ends soon, and <code>WHAT THIS RUN CHECKED</code> names anything it could not read. Does the change describe the same behavior your project uses? Ask your agent what would change and which test could show the difference. The recorded trials found matches. They haven’t established a verified improvement.</p>
 <details><summary>No matches or a path error?</summary>Check the folder from your terminal and verify the baseline. Try the containing folder for a broader comparison. A change can affect your project without naming anything in it. If a saved baseline conflicts, follow the tool’s guidance and rerun without <code>--since</code>.</details>
 </section>
 <section id="tools"><h2>Explore all tools</h2>

@@ -180,7 +180,7 @@ Choose a card by the problem you need to solve. You can read the instructions an
 
 | Card | What it does |
 |---|---|
-| [`binnacle-advantage`](skills/engineering/binnacle-advantage/SKILL.md) | **Put an update to work.** Finds release notes that mention names in your code and points to the matching files and lines. The skill then guides your agent through choosing, building and testing a possible improvement. |
+| [`binnacle-advantage`](skills/engineering/binnacle-advantage/SKILL.md) | **Put an update to work.** Finds changes that mention names in your code and points to the matching files and lines. For Claude Code it reads the documentation and announcements as well as the release notes. The skill then guides your agent through choosing, building and testing a possible improvement. |
 
 ### Boundaries and handoffs
 

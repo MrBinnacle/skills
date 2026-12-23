@@ -45,6 +45,26 @@ const HUD_EYEBROW = ['15px', 'none', 'normal', '"IBM Plex Mono", ui-monospace, "
   await p.fill('#path', '"x"'); s = await st();
   ok('a quoted path is blocked', s.dis && s.hid);
 
+  await p.selectOption('#shell', { index: 0 }); await p.fill('#path', 'C:\\My Folder\\'); s = await st();
+  ok('PowerShell: a trailing backslash is dropped', s.cmd.endsWith("--against 'C:\\My Folder'"));
+  await p.fill('#path', 'C:\\'); s = await st();
+  ok('PowerShell: a drive root keeps its backslash', s.cmd.endsWith("--against 'C:\\'"));
+  await p.fill('#path', './a\u201Bb'); s = await st();
+  ok('a quotation mark PowerShell would act on is blocked', s.dis && s.hid);
+
+  // Text-only zoom: a reader who doubles the text size must not have to scroll sideways
+  for (const page of ['index.html', 'hud.html']) {
+    await p.setViewportSize({ width: 1280, height: 900 }); await p.goto(url(page));
+    const r = await p.evaluate(() => {
+      const size = () => parseFloat(getComputedStyle(document.querySelector('.eyebrow')).fontSize);
+      const before = size();
+      document.documentElement.style.fontSize = '200%';
+      return { over: document.documentElement.scrollWidth - innerWidth, grew: size() / before };
+    });
+    ok(`${page}: no sideways scrolling at 200% text size`, r.over <= 0);
+    if (page === 'index.html') ok('index.html: small labels grow with the text size', r.grew > 1.9);
+  }
+
   // Layout at phone to desktop widths
   for (const w of [360, 390, 880, 1280]) {
     await p.setViewportSize({ width: w, height: 900 });
