@@ -1,5 +1,5 @@
 """Run: python test_advantage.py"""
-import json, os, subprocess, sys, tempfile, unittest
+import datetime, json, os, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 TOOL = Path(__file__).with_name("advantage.py")
@@ -233,6 +233,165 @@ class Advantage(unittest.TestCase):
     def test_prerelease_sorts_before_its_release(self):
         self.log.write_text("## 3.0.0\n- final\n## 3.0.0-beta.1\n- beta\n", encoding="utf-8")
         self.assertIn("1 changes", self.delta("--since", "3.0.0-beta.1"))
+
+    # The lines below are Claude Code's own, from its public changelog and documentation, read 2026-12-23.
+    REAL = """# Changelog
+
+## 2.1.355
+
+- Bug fixes and reliability improvements
+
+## 2.1.354
+
+- Fixed `/copy` copying the wrong reply after a rewind
+- Added `sandbox.filesystem.ask`: paths to approve before sandboxed commands use them
+- Windows: Fixed a console window flashing when a hook runs
+- macOS: Fixed a crash when the login keychain is locked
+- Linux: Fixed paste failing under Wayland
+- Changed the default model on Microsoft Foundry to Sonnet 5.6
+- Changed (breaking) `sonnet`: Sonnet 5.6 gives an error if `CLAUDE_CODE_EXTRA_BODY` sets thinking to `disabled` or `between_tools`; drop that setting, or pin Sonnet 5.5, which accepts `between_tools`
+- Reverted letting `SubagentStop` hooks block structured output or read it in `last_assistant_message` (added in 2.1.353); use a `PreToolUse` hook on `StructuredOutput`
+
+## 2.1.353
+
+- Fixed `SubagentStop` hooks being unable to block a subagent; `last_assistant_message` now holds that report
+- Fixed a slow start
+"""
+
+    def real(self, *extra, log=None, docs="none", ok=True):
+        self.log.write_text(log or self.REAL, encoding="utf-8")
+        return self.run_tool("delta", "claude-code", "--changelog", str(self.log), "--installed", "2.1.352", "--docs", docs, *extra, ok=ok)
+
+    def real_ids(self):
+        path = self.root / "state" / "claude-code.json"
+        return {c["text"]: i for i, c in json.loads(path.read_text(encoding="utf-8"))["changes"].items()}
+
+    def ahead(self, days=20):
+        day = datetime.date.today() + datetime.timedelta(days=days)
+        months = "January February March April May June July August September October November December".split()
+        return f"{months[day.month - 1]} {day.day}, {day.year}"
+
+    def docs(self, text):
+        path = self.root / "docs.txt"
+        path.write_text(text, encoding="utf-8")
+        return str(path)
+
+    def test_what_alters_behaviour_leads_and_a_breaking_line_is_never_cut(self):
+        out = self.real("--all-surfaces", "--width", "60")
+        order = [out.index(x) for x in ("Changed (breaking)", "Reverted letting", "Changed the default", "Added `sandbox", "Fixed `/copy`")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("which accepts `between_tools`", out)
+        self.assertIn("use a `PreToolUse` hook on `StructuredOutput`", out)
+        self.assertNotIn("[Changes]", out)
+
+    def test_a_revert_opens_the_change_you_had_applied_even_after_a_close(self):
+        first = "# Changelog\n\n## 2.1.354-beta.1\n- Added `SubagentStop` timings\n\n" + self.REAL[self.REAL.index("## 2.1.353"):]
+        self.real(log=first)
+        ids = self.real_ids()
+        self.run_tool("mark", "claude-code", ",".join(ids.values()), "applied", "hook moved to SubagentStop")
+        self.run_tool("close", "claude-code")
+        hook = next(i for text, i in ids.items() if "report" in text)
+        slow = next(i for text, i in ids.items() if "slow start" in text)
+        out = self.real()
+        self.assertIn("OPEN AGAIN", out)
+        self.assertIn(hook, out)
+        self.assertNotIn(slow, out)
+        self.assertNotIn(ids["Added `SubagentStop` timings"], out)  # the revert names 2.1.353, not this
+        self.assertIn(hook, self.run_tool("status", "claude-code"))
+        self.run_tool("mark", "claude-code", hook, "applied", "moved to PreToolUse")
+        self.assertNotIn("OPEN AGAIN", self.real())  # one revert opens it once
+
+    def test_surfaces_you_do_not_run_go_last_and_stay_visible(self):
+        out = self.real("--without", "cloud")
+        far = out[out.index("ON SURFACES YOU DO NOT RUN"):]
+        self.assertIn("Foundry", far)
+        self.assertIn("you said so", far)
+        mine = "Windows:" if sys.platform == "win32" else "macOS:" if sys.platform == "darwin" else "Linux:"
+        for system in ("Windows:", "macOS:", "Linux:"):
+            (self.assertNotIn if system == mine else self.assertIn)(system, far)
+        self.assertNotIn("ON SURFACES", self.real("--all-surfaces"))
+        self.assertIn("you said so", self.real())  # remembered
+
+    def test_the_rest_settles_at_once_but_never_your_code_or_a_breaking_change(self):
+        (self.code / "hook.py").write_text("StructuredOutput = last_assistant_message\n", encoding="utf-8")
+        self.real("--against", str(self.code))
+        self.assertIn("takes only", self.run_tool("mark", "claude-code", "rest", "applied", "did it all", ok=False))
+        self.run_tool("mark", "claude-code", "rest", "irrelevant", "read, nothing for me")
+        left = self.run_tool("status", "claude-code")
+        self.assertIn("(breaking)", left)
+        self.assertIn("StructuredOutput", left)
+        self.assertIn("now holds that report", left)  # a repair, but it names their code
+        self.assertNotIn("`/copy`", left)
+        self.assertIn("still open", self.run_tool("close", "claude-code", ok=False))
+
+    def test_a_changelog_that_cannot_be_read_is_one_plain_line(self):
+        for source in (str(self.root / "missing.md"), "https://127.0.0.1:9/CHANGELOG.md"):
+            out = self.run_tool("delta", "demo", "--changelog", source, "--since", "1.0.0", ok=False)
+            self.assertIn("Could not read the changelog", out)
+            self.assertNotIn("Traceback", out)
+            self.assertEqual(len(out.strip().splitlines()), 1)
+
+    ADVISOR = """# Escalate hard decisions with the advisor tool
+Source: https://code.claude.com/docs/en/advisor
+
+> The advisor in Claude Code is deprecated and turns off on these dates:
+>
+> * **Claude subscriptions and Anthropic Console accounts**: {day} UTC
+
+To keep it, set [`CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR`](/docs/en/env-vars) to `1`. The variable requires Claude Code v2.1.353 or later.
+`sandbox.filesystem.ask` and `last_assistant_message` need v2.1.354 or later.
+`oldThing_x` needs v2.1.300 or later.
+
+# Changelog
+Source: https://code.claude.com/docs/en/changelog
+
+* Changed `onlyInNotes` in 2.1.354, from {day}
+"""
+
+    def test_the_documentation_shows_what_the_release_notes_leave_out(self):
+        out = self.real(docs=self.docs(self.ADVISOR.format(day=self.ahead())))
+        coming = out[out.index("COMING ON A DATE"):out.index("IN THE DOCUMENTATION")]
+        self.assertIn("The advisor in Claude Code is deprecated and turns off on these dates: Claude subscriptions", coming)
+        self.assertIn("https://code.claude.com/docs/en/advisor", coming)
+        unsaid = out[out.index("IN THE DOCUMENTATION"):out.index("EVERYTHING ELSE")]
+        self.assertIn("CLAUDE_CODE_ENABLE_DEPRECATED_ADVISOR", unsaid)
+        for noise in ("oldThing_x", "onlyInNotes", "need v2.1.354 or later"):  # the last names only what the notes have
+            self.assertNotIn(noise, out)
+
+    def test_a_dated_ending_needs_its_own_reason_and_an_edited_page_does_not_reopen_it(self):
+        page = self.ADVISOR.format(day=self.ahead())
+        self.real(docs=self.docs(page))
+        self.run_tool("mark", "claude-code", "rest", "irrelevant", "read")
+        self.assertIn("turns off", self.run_tool("status", "claude-code"))
+        advisor = next(i for text, i in self.real_ids().items() if "turns off" in text)
+        self.run_tool("mark", "claude-code", advisor, "applied", "removed it from our instructions")
+        out = self.real(docs=self.docs(page.replace("is deprecated and turns off", "will be switched off")))
+        self.assertNotIn("COMING ON A DATE", out)
+
+    def test_a_day_that_has_passed_is_not_coming(self):
+        self.assertNotIn("COMING", self.real(docs=self.docs(self.ADVISOR.format(day=self.ahead(-3)))))
+
+    def test_a_day_ahead_in_older_notes_is_still_shown(self):
+        old = self.REAL + f"\n## 2.1.340\n- Changed soon ({self.ahead()}): proxies must allow `/v1/messages`\n- Fixed old news\n"
+        out = self.real(log=old)
+        self.assertIn("Changed soon", out[out.index("COMING ON A DATE"):])
+        self.assertNotIn("old news", out)
+
+    def test_every_run_says_what_it_did_not_check(self):
+        out = self.real()
+        self.assertIn("3 releases, 1 of them silent", out)
+        self.assertEqual(out.count("NOT CHECKED"), 3)
+        out = self.real("--against", str(self.code), docs=str(self.root / "gone.txt"))
+        self.assertIn("NOT CHECKED: could not read", out)
+        self.assertNotIn("pass --against", out)
+
+    def test_a_windows_console_encoding_does_not_stop_the_list(self):
+        self.log.write_text(LOG + "\n## 1.8.0\n- Changed the arrow \u2192 and \u4e2d\n", encoding="utf-8")
+        env = {**os.environ, "BINNACLE_STATE_DIR": str(self.root / "state"), "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}
+        done = subprocess.run([sys.executable, str(TOOL), "delta", "demo", "--changelog", str(self.log), "--since", "1.7.0"],
+                              capture_output=True, env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("\u2192", done.stdout.decode("utf-8"))
 
 
 if __name__ == "__main__":

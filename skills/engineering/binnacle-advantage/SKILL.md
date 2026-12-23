@@ -17,7 +17,17 @@ Run [advantage.py](advantage.py), which sits beside this file. `<tool>` is `pi`,
 python <skill folder>/advantage.py delta <tool> --against <the user's own extensions, settings and projects>
 ```
 
-It lists every change since the last look and puts first the ones that name something in the user's code, with file and line. Next come changes to the kind of thing they ship, such as a skill, a plugin, a mod or an extension. It remembers the baseline, so the next run starts where this one stopped. A first run starts from the installed version. If the user wants more history, add `--since X.Y.Z`.
+It lists every change since the last look and puts first the ones that name something in the user's code, with file and line. Next come changes with a day still ahead, then changes to the kind of thing they ship, such as a skill, a plugin, a mod or an extension. Changes on surfaces they do not run come last; name more of those with `--without`. It remembers the baseline, so the next run starts where this one stopped. A first run starts from the installed version. If the user wants more history, add `--since X.Y.Z`.
+
+Release notes are never the whole update. Before you call it considered, answer all five:
+
+1. **What do the notes say?** The engine reads them and names the releases that say nothing.
+2. **What does the documentation say that the notes do not?** The engine compares them for `claude-code`. For another tool, add `--docs` with a file or an https URL.
+3. **What changes on a date, with no update at all?** Read every line under COMING ON A DATE. Check the maker's model or service notices too.
+4. **What does it touch here?** Code by `--against`, and the live setup below.
+5. **Does it still work?** Run what they rely on, before and after. This is the only answer for a silent release or a server-side change.
+
+The run prints what it checked and what it did not. Tell the user about every NOT CHECKED you leave open. Never report it as no news.
 
 Find out how their setup really runs: version, shell, model, thinking level, extensions, what is switched off and why. Read it from the machine, not from an old note. If Python is missing, read the changelog yourself and say the record was not kept.
 
@@ -56,7 +66,9 @@ python <skill folder>/advantage.py mark <tool> <id,id> <applied|test|deferred|ir
 python <skill folder>/advantage.py close <tool>
 ```
 
-`test` keeps a change open. `close` moves the baseline forward only when nothing is open. If you are interrupted, run `delta` again: settled changes stay settled.
+Once you have read the list, `mark <tool> rest irrelevant "reason"` settles what is left (`deferred` and `redundant` work too). It skips their own code, breaking changes and dated ones: each of those needs its own reason.
+
+When a later release undoes something they applied, the engine opens it again under OPEN AGAIN. `test` keeps a change open. `close` moves the baseline forward only when nothing is open. If you are interrupted, run `delta` again: settled changes stay settled.
 
 ## Tell them
 

@@ -1,6 +1,6 @@
 {
   "skill_harness_version": "0.4.0",
-  "calibrated_on": "2026-12-16",
+  "calibrated_on": "2026-12-23",
   "cards": {
     "reconsider": {
       "standing_cost_tokens": 0,
@@ -12,7 +12,7 @@
     },
     "binnacle-advantage": {
       "standing_cost_tokens": 0,
-      "skill_md_sha256": "71b1b513fc074a3da90684ec2adc65c0bc8cdaac002a17e36645f5664609df13"
+      "skill_md_sha256": "0626a703310eb71231893b77c110d354342557f62f4b4dfcd34a4c1ac7c77b03"
     },
     "clirunner-env": {
       "standing_cost_tokens": 0,

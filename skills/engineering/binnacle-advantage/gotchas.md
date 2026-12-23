@@ -9,3 +9,9 @@
 - [ANTICIPATED] If the maintainers reword an old entry, it gets a new ID and opens again.
 - [OBSERVED 2026-12-16] A later `--since` once hid a release: the run skipped 1.2.0, and `close` then counted it as seen. The engine now refuses a `--since` later than the record's baseline. Found in independent review.
 - [ANTICIPATED] Two runs on the same tool at once can overwrite each other's record. The last one to save wins. Run one at a time.
+- [OBSERVED 2026-12-23] The notes can leave out the change that matters most. Claude Code's advisor tool turns off on January 5, 2027 for subscriptions. Its documentation says so; no line of its changelog does. One repository's instructions told agents to call it. The engine now reads the documentation as well.
+- [ANTICIPATED] The documentation has gaps too. A new name documented without a version is not reported, because nothing says it is new.
+- [OBSERVED 2026-12-23] One dated change can appear once for each page that mentions it. Settle those IDs together with one reason.
+- [OBSERVED 2026-12-23] An update can change the model that does this judging. Claude Code 2.1.354 moved the default to Opus 5.6 and Sonnet 5.6 and reset effort to medium. Check both before you compare this run with an earlier one.
+- [OBSERVED 2026-12-23] Without `--without`, only the operating system, Claude Code's cloud provider switches and its VS Code extension are detected. A provider set in a settings file is missed. Use `--all-surfaces` if a line looks wrongly set aside.
+- [ANTICIPATED] A revert that names no version and shares no code name with the earlier change is not linked to it.
