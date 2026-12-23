@@ -14,9 +14,10 @@ fires, so breadth you never use is still paid for on every turn. A card run by h
 until you invoke it, and [which cards load in every session](#which-cards-load-in-every-session)
 says which is which. Both install routes copy files onto your
 machine and start nothing: there is no build step, no package to import, and no service to run.
-Most of what lands is Markdown. Every card also ships an `evals/evals.json`, and the `im-down`
-and `im-up` cards ship the Python scripts their own procedures call. Those scripts run only
-when you run them.
+Most of what lands is Markdown. Every card also ships an `evals/evals.json`. The `im-down` and
+`im-up` cards ship scripts their procedures call; Binnacle Advantage ships a standalone
+`advantage.py` engine, and Reconsider includes an optional `scripts/git_path.py` helper. These
+scripts run when invoked.
 
 No card has a conclusive controlled result showing that it improves agent performance. Where a card carries a controlled result, that result is
 `CANT_TELL_YET`. Most carry a dated record of the failure that produced them and no screen, and
@@ -365,5 +366,6 @@ EVIDENCE.md         provenance and evaluation record
 evals/evals.json    the card's evaluation cases
 ```
 
-Cards may carry more. A card that needs supporting prose adds it as a further Markdown file, and
-`im-down` and `im-up` each ship the Python scripts and fixtures their procedures call.
+Cards may carry more. A card that needs supporting prose adds it as a further Markdown file. The
+`im-down` and `im-up` cards ship the Python scripts and fixtures their procedures call, Binnacle
+Advantage ships its `advantage.py` engine, and Reconsider ships the `scripts/git_path.py` helper.

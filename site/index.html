@@ -16,8 +16,8 @@
   <meta name="twitter:image" content="https://mrbinnacle.github.io/skills/assets/social-preview.png">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="640">
-  <meta property="og:image:alt" content="MRBINNACLE / skills. Less prompting. Better plumbing. github.com/MrBinnacle/skills">
-  <meta name="twitter:image:alt" content="MRBINNACLE / skills. Less prompting. Better plumbing. github.com/MrBinnacle/skills">
+  <meta property="og:image:alt" content="MRBINNACLE / skills. Less prompting. Better plumbing. Tools for thinking and working with coding agents.">
+  <meta name="twitter:image:alt" content="MRBINNACLE / skills. Less prompting. Better plumbing. Tools for thinking and working with coding agents.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F2F4EF">
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1E2020">
@@ -192,6 +192,9 @@ python ./advantage.py delta pi --since 1.9.1 --against './mine'</pre></noscript>
         <li><a href="hud.html">Keep a thought while your agent works</a>. Binnacle HUD.</li>
         <li><a href="#verify-gate">Check work before accepting it</a>. Engineering cards and guards.</li>
         <li><a href="https://github.com/MrBinnacle/skills/blob/main/CATALOG.md#boundaries-and-handoffs">Carry work across sessions</a>. Session handoff.</li>
+        <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/orchestration/README.md">Set who decides when agents share work</a>. Binnacle Orchestration, the <code>mrbinnacle-orchestration</code> plugin.</li>
+        <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/meta/README.md">Find out why a skill or hook never runs</a>. Binnacle Skill Diagnostics, the <code>mrbinnacle-meta</code> plugin.</li>
+        <li><a href="https://github.com/MrBinnacle/skills/blob/main/mods/tips-anywhere/README.md">Read Claude Code’s notes on your phone</a>. Tips Anywhere, the <code>tips-anywhere</code> plugin, for Claude Code only.</li>
       </ul>
       <p>Skills provide reusable methods. Guards respond to agent events. Interface extensions change how you work alongside the agent.</p>
     </section>
@@ -201,8 +204,8 @@ python ./advantage.py delta pi --since 1.9.1 --against './mine'</pre></noscript>
       <p><strong>Explore what you haven't considered.</strong></p>
       <p>Two skills in the <code>binnacle-discovery</code> plugin:</p>
       <ul class="parts">
-        <li>What Else? Discover overlooked possibilities, explanations and approaches. Try <code>/what-else what could we do with what we already have?</code></li>
-        <li>Reconsider. Find out whether the reasons behind an existing decision still hold. Try <code>/reconsider do we still need our custom runner?</code></li>
+        <li>What Else? Discover overlooked possibilities, explanations and approaches. Try <code>/binnacle-discovery:what-else what could we do with what we already have?</code></li>
+        <li>Reconsider. Find out whether the reasons behind an existing decision still hold. Try <code>/binnacle-discovery:reconsider do we still need our custom runner?</code></li>
       </ul>
       <p>Invoke either skill when you need it, then ask in your own words. In Pi, use <code>/skill:what-else</code> or <code>/skill:reconsider</code>. Both are explicitly invoked, not always-on instructions.</p>
       <p>To get them, run this at the prompt of a Claude Code terminal session, version 2.1.275 or later:</p>
@@ -218,7 +221,7 @@ python ./advantage.py delta pi --since 1.9.1 --against './mine'</pre></noscript>
       <p><strong>Your tools changed. See what that means for your work.</strong></p>
       <p>Start with a new release or technological advancement. Investigate what changed, identify what matters to your projects, and ask your agent to implement and verify useful improvements within your authorized environment.</p>
       <p>The objective is to get something working better than before.</p>
-      <p>Try <code>/binnacle-advantage the latest Pi update</code> in Claude Code or <code>/skill:binnacle-advantage the latest Pi update</code> in Pi. In an initial trial, its engine found changelog entries that mentioned names in the maintainer’s code. We have not yet recorded a run that implemented and verified an improvement. The <a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/binnacle-advantage/EVIDENCE.md">Advantage evidence</a> records the changelog trial and its limits.</p>
+      <p>Try <code>/mrbinnacle-engineering:binnacle-advantage the latest Pi update</code> in Claude Code or <code>/skill:binnacle-advantage the latest Pi update</code> in Pi. In an initial trial, its engine found changelog entries that mentioned names in the maintainer’s code. We have not yet recorded a run that implemented and verified an improvement. The <a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/binnacle-advantage/EVIDENCE.md">Advantage evidence</a> records the changelog trial and its limits.</p>
       <p>It comes with the engineering cards:</p>
       <div class="commands">
         <kbd>/plugin install mrbinnacle-engineering --marketplace https://github.com/<wbr>MrBinnacle/<wbr>skills.git</kbd>

@@ -22,6 +22,9 @@ Choose what you want to accomplish.
 - [Keep a thought while your agent works](https://mrbinnacle.github.io/skills/hud.html). Binnacle HUD.
 - [Check work before accepting it](#see-a-guard-fire). Engineering cards and guards.
 - [Carry work across sessions](CATALOG.md#boundaries-and-handoffs). Session handoff.
+- [Set who decides when agents share work](skills/orchestration/README.md). Binnacle Orchestration, the `mrbinnacle-orchestration` plugin.
+- [Find out why a skill or hook never runs](skills/meta/README.md). Binnacle Skill Diagnostics, the `mrbinnacle-meta` plugin.
+- [Read Claude Code's notes on your phone](mods/tips-anywhere/README.md). Tips Anywhere, the `tips-anywhere` plugin, for Claude Code only.
 
 Skills provide reusable methods. Guards respond to agent events. Interface extensions change how you work alongside the agent.
 
@@ -31,8 +34,8 @@ Skills provide reusable methods. Guards respond to agent events. Interface exten
 
 Two skills in the `binnacle-discovery` plugin:
 
-- What Else? Discover overlooked possibilities, explanations and approaches. Try `/what-else what could we do with what we already have?`
-- Reconsider. Find out whether the reasons behind an existing decision still hold. Try `/reconsider do we still need our custom runner?`
+- What Else? Discover overlooked possibilities, explanations and approaches. Try `/binnacle-discovery:what-else what could we do with what we already have?`
+- Reconsider. Find out whether the reasons behind an existing decision still hold. Try `/binnacle-discovery:reconsider do we still need our custom runner?`
 
 Invoke either skill when you need it, then ask in your own words. In Pi, use `/skill:what-else` or `/skill:reconsider`. Both are explicitly invoked, not always-on instructions.
 
@@ -48,13 +51,13 @@ The What Else method helped drop an unsupported cost-waste flag. Reconsider narr
 
 ## Binnacle Advantage
 
-**Your tools have improved. Put those improvements to work.**
+**Your tools changed. See what that means for your work.**
 
 Start with a new release or technological advancement. Investigate what changed, identify what matters to your projects, and ask your agent to implement and verify useful improvements within your authorized environment.
 
 The objective is to get something working better than before.
 
-Try `/binnacle-advantage the latest Pi update` in Claude Code or `/skill:binnacle-advantage the latest Pi update` in Pi. In an initial trial, its engine found changelog entries that mentioned names in the maintainer’s code. We have not yet recorded a run that implemented and verified an improvement. The [Advantage evidence](skills/engineering/binnacle-advantage/EVIDENCE.md) records the changelog trial and its limits.
+Try `/mrbinnacle-engineering:binnacle-advantage the latest Pi update` in Claude Code or `/skill:binnacle-advantage the latest Pi update` in Pi. In an initial trial, its engine found changelog entries that mentioned names in the maintainer’s code. We have not yet recorded a run that implemented and verified an improvement. The [Advantage evidence](skills/engineering/binnacle-advantage/EVIDENCE.md) records the changelog trial and its limits.
 
 It comes with the engineering cards:
 
@@ -66,26 +69,26 @@ The [Pi package](#pi) includes it. For an older Claude Code, see [the install st
 
 ### Command examples
 
-Use these commands in Claude Code. In Pi, start each skill name with `/skill:`.
+Use these commands in Claude Code. In Pi, replace everything before the skill name with `/skill:`, as in `/skill:what-else surprise me`.
 
 ```text
-/what-else surprise me
-/what-else what environments could we support?
-/what-else why does this keep happening?
-/what-else what could we build with what we already have?
-/what-else how else could we establish that this works?
+/binnacle-discovery:what-else surprise me
+/binnacle-discovery:what-else what environments could we support?
+/binnacle-discovery:what-else why does this keep happening?
+/binnacle-discovery:what-else what could we build with what we already have?
+/binnacle-discovery:what-else how else could we establish that this works?
 
-/reconsider why are we still doing this?
-/reconsider do we still need our custom runner?
-/reconsider our decision not to support Windows
-/reconsider the admission policy
-/reconsider given the latest release, does this constraint still make sense?
+/binnacle-discovery:reconsider why are we still doing this?
+/binnacle-discovery:reconsider do we still need our custom runner?
+/binnacle-discovery:reconsider our decision not to support Windows
+/binnacle-discovery:reconsider the admission policy
+/binnacle-discovery:reconsider given the latest release, does this constraint still make sense?
 
-/binnacle-advantage the latest Pi update
-/binnacle-advantage what can we now stop maintaining ourselves?
-/binnacle-advantage apply the latest advancements across my active projects
-/binnacle-advantage reduce my agent operating costs
-/binnacle-advantage what can I now offer customers that I couldn't before?
+/mrbinnacle-engineering:binnacle-advantage the latest Pi update
+/mrbinnacle-engineering:binnacle-advantage what can we now stop maintaining ourselves?
+/mrbinnacle-engineering:binnacle-advantage apply the latest advancements across my active projects
+/mrbinnacle-engineering:binnacle-advantage reduce my agent operating costs
+/mrbinnacle-engineering:binnacle-advantage what can I now offer customers that I couldn't before?
 ```
 
 ## Binnacle HUD: a heads-up display for Claude Code and Pi

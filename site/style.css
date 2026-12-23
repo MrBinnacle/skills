@@ -354,8 +354,9 @@ code {
   border-top: 1px solid var(--line);
 }
 
-/* Long commands wrap inside their column instead of running into the next one. */
-#binnacle-discovery .parts code {
+/* Long commands, plugin names and paths wrap inside their column instead of running into the next one. */
+.parts code,
+.storage code {
   white-space: normal;
   overflow-wrap: anywhere;
 }
