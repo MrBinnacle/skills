@@ -4,7 +4,7 @@
 
 For Pi, use [`mechanisms/binnacle-hud/`](../../mechanisms/binnacle-hud/README.md) instead. It loads with the rest of this package's Pi extensions.
 
-Keep a Log of thoughts beside a Claude Code session, from the terminal or from the Claude app on your phone. The mod keeps each thought in session state. It does not send a thought to Claude or add it to the conversation. That a thought stays out of every later model request has not been verified.
+Keep a Log of thoughts beside a Claude Code session, and add to it from your phone. The mod keeps each thought in session state. It does not send a thought to Claude or add it to the conversation. That a thought stays out of every later model request has not been verified.
 
 Keep the decisions you and Claude agreed in Memory. The mod adds Memory to Claude's instructions only when you press Send and confirm it. From then on the lines are part of Claude's system instructions on every request, so a long chat or a compaction does not push them out of Claude's view.
 
@@ -65,7 +65,7 @@ Claude Code can keep sending the Memory lines that a session already had when yo
 - **In v4.3.5, the status can be wrong after you resume.** It can say "Not sent." while Claude still has the old lines. If you send Memory before your first prompt, it can say "In Claude's instructions" when the lines are not there. Do not rely on it in a resumed session.
 - **Since v4.4.0,** the HUD says "Can't confirm Memory." in a resumed session. It says the same when it first loads partway through a session, or cannot read how many prompts the session has had.
 
-**`/clear` empties the HUD. Before you run it, copy out every thought and Memory line you want to keep.** Claude Code resets each mod's session state on `/clear`, so the Log, the Memory draft, the record of your last Send, the heads-up list and any failed keeps are gone. The HUD gives no warning first, and it writes no file, so nothing brings them back. Recorded on 2026-11-28 in [#742](https://github.com/MrBinnacle/skills/pull/742), on Claude Code 2.1.332: with mod 4.3.4, the Log read "empty" after `/clear`, and a probe showed that `/clear` resets every session-state value a mod keeps. This was not run again on later versions of the mod.
+**`/clear` empties the HUD. Before you run it, copy out every thought and Memory line you want to keep.** Claude Code resets each mod's session state on `/clear`, so the Log, the Memory draft, the record of your last Send, the heads-up list and any failed keeps are gone. The HUD gives no warning first, and it writes no file, so nothing brings them back. Recorded on 2026-11-28 in [#742](https://github.com/MrBinnacle/skills/pull/742), on Claude Code 2.1.332: with mod 4.3.4, the Log read "empty" after `/clear`, and a probe showed that `/clear` resets every session-state value a mod keeps. Run again on 2026-12-23 with the v4.5.0 mod on Claude Code 2.1.357: `/clear` emptied the Log and Memory.
 
 To stop using the old lines, start a new session or run `/clear`. In the tests below, neither carried the old lines over (`/clear` was tested only on unreleased code after v4.3.5). Earlier requests are not recalled, and the old session still has the lines if you resume it.
 
@@ -136,7 +136,7 @@ The mod's `tsconfig.json` extends `.claude-plugin/types/tsconfig.json`, which is
 | `/hud narrow strip` | When the window has no room for the side panel, shows the full HUD above the prompt. |
 | `/log` | Asks for a thought in Claude Code's question dialog. |
 
-The side panel needs fullscreen (`/tui fullscreen`) and a window at least 110 columns wide. A click on the panel also puts the cursor in the field.
+In Claude Code's terminal, the side panel needs fullscreen (`/tui fullscreen`) and a window at least 110 columns wide. The panel also shows in the Claude Desktop app, in the Code tab of a session that runs on your own computer. It was seen there on Windows with HUD v4.4.0. Its keys, focus and dialogs have not been checked in Desktop. A click on the panel also puts the cursor in the field.
 
 **While Claude is replying:** in v4.3.5, Claude Code holds `/hud` until the reply ends. What you type before then goes to the prompt, and Enter sends it to Claude. Since v4.4.0, `/hud` opens at once. In either version, type a thought only when the panel says "enter keeps it in Log".
 
@@ -146,7 +146,7 @@ If Claude Code refuses `/hud` or `/log`, for example because a later release or 
 
 ## Log a thought from the phone
 
-The Claude app does not draw the panel, but it does draw the question dialog. To keep a thought from the phone:
+On a phone, the Claude app does not draw the panel, but it does draw the question dialog. To keep a thought from the phone:
 
 1. Open the session in the Claude app over [Remote Control](https://code.claude.com/docs/en/remote-control): run `/remote-control` in the terminal session first. It needs a paid Claude plan signed in through claude.ai, not an API key.
 2. Send `/log` with nothing after it.
@@ -206,8 +206,15 @@ On Claude Code 2.1.332 on Windows, on 2026-11-29, in live terminal sessions with
 
 Claude Code's type notes say that a resumed session's recorded section text stands. In some of these tests, a later change replaced it. The HUD does not rely on either.
 
+On 2026-12-23, HUD v4.4.0 and the v4.5.0 code went through the same steps on Claude Code 2.1.354. The evidence is of three kinds:
+
+- **Real terminal, on Linux, with a real model:** both versions kept a thought with Enter, left Memory unsent after **Not now**, and showed "In Claude's instructions" after **Send** and the next message. Esc returned the cursor to the prompt. After a resume, the Log was empty and the HUD said "Can't confirm Memory." One thing differed: after a Memory line was removed, the next words typed went to Claude's prompt in v4.4.0 and to the HUD field in v4.5.0.
+- **Simulated Desktop drawing:** the mod's own tests pass with the panel drawn for Claude Desktop. This does not run the app.
+- **Real Claude Desktop:** the panel was seen in a session on Windows with v4.4.0. Nothing was pressed or typed as part of a test, and v4.5.0 has not been run there.
+
 These are not verified:
 
+- The HUD's keys, focus, Memory dialogs and resumed sessions in the Claude Desktop app.
 - The row leaving the band in a live session with this mod, and a real note riding with a message.
 - How often Claude follows an instruction planted in a heads-up.
 - Whether the side agent offers fewer notes over time. It counts each message sent while its note is open and unanswered, and after a run of them it holds back later notes. With the row hidden, no note is ever answered, so every open note counts. A mod cannot answer for you, because it cannot write another plugin's store.

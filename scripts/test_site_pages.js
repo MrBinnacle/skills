@@ -67,10 +67,16 @@ const HUD_EYEBROW = ['15px', 'none', 'normal', '"IBM Plex Mono", ui-monospace, "
     ok(`${f} says heads-ups do not work in cloud sessions`, /cloud session/.test(read(f)));
   // /clear is how a reader stops old Memory, and it also empties the HUD without asking (#787)
   for (const f of ['README.md', 'site/index.html', 'site/hud.html']) {
-    const tips = read(f).split(/(?:run|use) (?:`|<code>)\/clear(?:`|<\/code>)/).slice(1);
-    ok(`${f} says /clear empties the HUD wherever it suggests /clear`,
-      tips.length > 0 && tips.every(t => /^[^]{0,250}empties the HUD/.test(t)));
+    const parts = read(f).split(/(?:run|use) (?:`|<code>)\/clear(?:`|<\/code>)/);
+    ok(`${f} says to copy out Log and Memory before it suggests /clear, and that the HUD ends up empty`,
+      parts.length > 1 && parts.slice(1).every((t, i) => /first copy out any Log thoughts and Memory draft lines[^]{0,80}$/.test(parts[i])
+        && /^\. Either one gives you an empty HUD/.test(t)));
   }
+  // Fullscreen and 110 columns are rules of the terminal; Claude Desktop draws the panel without them (MRB-373)
+  for (const f of ['README.md', 'site/hud.html', 'mods/binnacle-hud/README.md'])
+    ok(`${f} ties the 110-column rule to the terminal`,
+      read(f).split('110 columns').slice(0, -1).every(t => /terminal[^]{0,140}$/.test(t)));
+  ok('the HUD README does not say the whole Claude app lacks the panel', !/(^|\n)The Claude app does not draw the panel/.test(read('mods/binnacle-hud/README.md')));
   // Instructions from #783 and #787 that this copy branch started without
   for (const t of ['Since v4.5.0, the cursor then goes to the HUD field', '**`/clear` empties the HUD. Before you run it, copy out',
     'gives the prompt any character that has no button in the HUD', 'The Log lasts until you leave the session or run `/clear`'])
