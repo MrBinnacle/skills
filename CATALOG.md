@@ -1,6 +1,56 @@
 # Catalog
 
-The checked detail behind the [README](README.md): how cards are admitted, what form each takes, and what each card's own `EVIDENCE.md` says. `scripts/test_readme_admission_lead.py` checks each row of the card evidence table against that card's own `EVIDENCE.md`. `scripts/validate_scoreboard.py` checks the controlled results list against the records; rule 1 in the docstring of its `check_controlled_section_restates_nothing` states which cards the list counts as named. The maintainer runs them before each merge. No hosted workflow runs them.
+Start with [the problem you have](#find-a-skill-by-task) and open the skill that fits. Below that list is the checked detail behind the [README](README.md): how skills get in, what form each takes, and what each one's own `EVIDENCE.md` says has and has not been shown. A "card" on this page is a skill.
+
+## What the cards cover
+
+### Find a skill by task
+
+Choose a card by the problem you need to solve. You can read the instructions and use them in an ordinary review before installing anything. The names in the first column are the installed identifiers, not the product titles. See [which cards load in every session](#which-cards-load-in-every-session) before choosing how to invoke one. The [Card map](#card-map) groups the same cards by form.
+
+### A tool, test or agent reports success over wrong work
+
+| Card | What goes wrong |
+|---|---|
+| [`pull-rebase`](skills/engineering/pull-rebase/SKILL.md) | **Git pull and rebase safety.** On diverged history under `pull.rebase=true`, a pull rebases silently and rewrites every local commit, even with `--no-ff`. |
+| [`stale-deploy`](skills/engineering/stale-deploy/SKILL.md) | **Verify deployment freshness.** A poll matches content already on the page, so the check confirms a deploy that has not landed. |
+| [`mocked-stub`](skills/engineering/mocked-stub/SKILL.md) | **Detect bugs hidden by test mocks.** A test patches a helper that is a stub in production, so the suite passes over a branch that never ran. |
+| [`vacuous-check`](skills/engineering/vacuous-check/SKILL.md) | **Detect false success checks.** A success test accepts an error body, because it asks only whether the output is non-empty. |
+| [`clirunner-env`](skills/engineering/clirunner-env/SKILL.md) | **Test Click CLI environment variables.** A test's environment override leaves a key in place, the call the test exists to prevent happens, and the assertion still passes. |
+| [`subagent-handback`](skills/orchestration/subagent-handback/SKILL.md) | **Verify subagent research.** A subagent returns claims and citations nobody checked, from tools it may not hold. |
+
+### A guard or hook misfires
+
+| Card | What goes wrong |
+|---|---|
+| [`pretooluse-prose`](skills/engineering/pretooluse-prose/SKILL.md) | **Debug Claude Code PreToolUse Bash guards.** A command guard reads prose that mentions the command it polices, and blocks the text instead of the action. |
+| [`dead-predicate`](skills/meta/dead-predicate/SKILL.md) | **Debug skill routing triggers.** A router's silence reads as "no prompt needed it" when the cause is a predicate that cannot match. |
+
+### You want to think further
+
+| Card | What it does |
+|---|---|
+| [`what-else`](skills/discovery/what-else/SKILL.md) | **Find what the current framing misses.** Looks for another explanation, a better way to check, or a use nobody has considered. |
+| [`reconsider`](skills/discovery/reconsider/SKILL.md) | **Reopen a decision.** Checks whether the reasons behind it still hold. |
+
+### A tool you build on just improved
+
+| Card | What it does |
+|---|---|
+| [`binnacle-advantage`](skills/engineering/binnacle-advantage/SKILL.md) | **Put an update to work.** Finds changes that mention names in your code and points to the matching files and lines. For Claude Code it reads the documentation and announcements as well as the release notes. The skill then guides your agent through choosing, building and testing a possible improvement. |
+
+### Boundaries and handoffs
+
+| Card | What it does |
+|---|---|
+| [`im-down`](skills/engineering/im-down/SKILL.md) | **Save a session handoff.** Writes the session's closing state as a packet the receiver can validate. |
+| [`im-up`](skills/engineering/im-up/SKILL.md) | **Resume a session from a handoff.** A session start checks the previous session's stated paths, predicates, and sequence against the repository. |
+| [`closure-mode`](skills/engineering/closure-mode/SKILL.md) | **Verify work before starting the next phase.** Runs the verification list at a boundary instead of handing it back as options. |
+| [`decision-rights`](skills/orchestration/decision-rights/SKILL.md) | **Set decision rights for agent handoffs.** Separates what the reader may re-examine from what the handoff has settled. |
+| [`disposition-schema`](skills/orchestration/disposition-schema/SKILL.md) | **Consolidate parallel agent reviews.** Fixes the output shape so parallel reviews can be compared. |
+| [`halt-as-deliverable`](skills/engineering/halt-as-deliverable/SKILL.md) | **Report a blocked validation.** Records a halt by your own gate as the result, rather than routing around it. |
+
+For Claude Code session handoffs, use `im-down` and `im-up` as a pair. They run by hand, and each project needs a small configuration file. The first time you run `im-down` in a project it stops because that file is missing: ask Claude to set the handoff up, then close again. `im-down` can commit session state. Read both procedures before using them. Pi has a separate [session-packet extension](mechanisms/session-packet/README.md) with different close and open behavior. A passing packet check is not proof that all checks ran against the state being accepted; the released tools have known revision-binding and cache limitations. Verify the current repository state independently before acting on a packet.
 
 ## About the collection
 
@@ -123,7 +173,7 @@ integer that opens the card's `Occasions counted` row.
 | [`dead-predicate`](skills/meta/dead-predicate/EVIDENCE.md) | origin-trace | 5 |
 
 `scripts/test_readme_admission_lead.py` compares each row of this table with the card's record,
-so the records are the place to change a row. Nothing generates it.
+so the records are the place to change a row. Nothing generates it. `scripts/validate_scoreboard.py` checks the controlled results list against the records; rule 1 in the docstring of its `check_controlled_section_restates_nothing` states which cards the list counts as named. The maintainer runs them before each merge. No hosted workflow runs them.
 
 Standing-cost figures come from the pinned `skill-harness` audit. After changing a card's
 frontmatter, run `python scripts/refresh_standing_costs.py` and commit the refreshed snapshot.
@@ -144,56 +194,6 @@ frontmatter is the record of which it is, and `scripts/validate_card_files.py` r
 model-invocable card below the bar. A card that clears the bar later can return to always-on.
 [ADR 0008](docs/adr/0008-always-on-needs-two-occasions-or-a-controlled-result.md) records the
 decision and why a thin card runs by hand rather than leaving the published set.
-
-## What the cards cover
-
-### Find a skill by task
-
-Choose a card by the problem you need to solve. You can read the instructions and use them in an ordinary review before installing anything. The names in the first column are the installed identifiers, not the product titles. See [which cards load in every session](#which-cards-load-in-every-session) before choosing how to invoke one. The [Card map](#card-map) groups the same cards by form.
-
-### A tool, test or agent reports success over wrong work
-
-| Card | What goes wrong |
-|---|---|
-| [`pull-rebase`](skills/engineering/pull-rebase/SKILL.md) | **Git pull and rebase safety.** On diverged history under `pull.rebase=true`, a pull rebases silently and rewrites every local commit, even with `--no-ff`. |
-| [`stale-deploy`](skills/engineering/stale-deploy/SKILL.md) | **Verify deployment freshness.** A poll matches content already on the page, so the check confirms a deploy that has not landed. |
-| [`mocked-stub`](skills/engineering/mocked-stub/SKILL.md) | **Detect bugs hidden by test mocks.** A test patches a helper that is a stub in production, so the suite passes over a branch that never ran. |
-| [`vacuous-check`](skills/engineering/vacuous-check/SKILL.md) | **Detect false success checks.** A success test accepts an error body, because it asks only whether the output is non-empty. |
-| [`clirunner-env`](skills/engineering/clirunner-env/SKILL.md) | **Test Click CLI environment variables.** A test's environment override leaves a key in place, the call the test exists to prevent happens, and the assertion still passes. |
-| [`subagent-handback`](skills/orchestration/subagent-handback/SKILL.md) | **Verify subagent research.** A subagent returns claims and citations nobody checked, from tools it may not hold. |
-
-### A guard or hook misfires
-
-| Card | What goes wrong |
-|---|---|
-| [`pretooluse-prose`](skills/engineering/pretooluse-prose/SKILL.md) | **Debug Claude Code PreToolUse Bash guards.** A command guard reads prose that mentions the command it polices, and blocks the text instead of the action. |
-| [`dead-predicate`](skills/meta/dead-predicate/SKILL.md) | **Debug skill routing triggers.** A router's silence reads as "no prompt needed it" when the cause is a predicate that cannot match. |
-
-### You want to think further
-
-| Card | What it does |
-|---|---|
-| [`what-else`](skills/discovery/what-else/SKILL.md) | **Find what the current framing misses.** Looks for another explanation, a better way to check, or a use nobody has considered. |
-| [`reconsider`](skills/discovery/reconsider/SKILL.md) | **Reopen a decision.** Checks whether the reasons behind it still hold. |
-
-### A tool you build on just improved
-
-| Card | What it does |
-|---|---|
-| [`binnacle-advantage`](skills/engineering/binnacle-advantage/SKILL.md) | **Put an update to work.** Finds changes that mention names in your code and points to the matching files and lines. For Claude Code it reads the documentation and announcements as well as the release notes. The skill then guides your agent through choosing, building and testing a possible improvement. |
-
-### Boundaries and handoffs
-
-| Card | What it does |
-|---|---|
-| [`im-down`](skills/engineering/im-down/SKILL.md) | **Save a session handoff.** Writes the session's closing state as a packet the receiver can validate. |
-| [`im-up`](skills/engineering/im-up/SKILL.md) | **Resume a session from a handoff.** A session start checks the previous session's stated paths, predicates, and sequence against the repository. |
-| [`closure-mode`](skills/engineering/closure-mode/SKILL.md) | **Verify work before starting the next phase.** Runs the verification list at a boundary instead of handing it back as options. |
-| [`decision-rights`](skills/orchestration/decision-rights/SKILL.md) | **Set decision rights for agent handoffs.** Separates what the reader may re-examine from what the handoff has settled. |
-| [`disposition-schema`](skills/orchestration/disposition-schema/SKILL.md) | **Consolidate parallel agent reviews.** Fixes the output shape so parallel reviews can be compared. |
-| [`halt-as-deliverable`](skills/engineering/halt-as-deliverable/SKILL.md) | **Report a blocked validation.** Records a halt by your own gate as the result, rather than routing around it. |
-
-For Claude Code session handoffs, use `im-down` and `im-up` as a pair. They run by hand, and each project needs a small configuration file. The first time you run `im-down` in a project it stops because that file is missing: ask Claude to set the handoff up, then close again. `im-down` can commit session state. Read both procedures before using them. Pi has a separate [session-packet extension](mechanisms/session-packet/README.md) with different close and open behavior. A passing packet check is not proof that all checks ran against the state being accepted; the released tools have known revision-binding and cache limitations. Verify the current repository state independently before acting on a packet.
 
 ## Evidence records
 

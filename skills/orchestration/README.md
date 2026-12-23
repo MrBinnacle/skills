@@ -1,4 +1,4 @@
-# Orchestration skills
+# Binnacle Orchestration
 
 Give agents clear decision rights, check the research they return, and combine parallel reviews without dropping findings. This bucket installs as the `mrbinnacle-orchestration` plugin, and its [`plugin.json`](.claude-plugin/plugin.json) is the authoritative list of what it installs. Each card's `EVIDENCE.md` records where the card came from and what has and has not been measured; an installed card is not thereby shown to work.
 

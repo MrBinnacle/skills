@@ -1,4 +1,4 @@
-# Meta skills
+# Binnacle Skill Diagnostics
 
 Debug skills and hooks that silently fail to run. This bucket installs as the `mrbinnacle-meta` plugin, and its [`plugin.json`](.claude-plugin/plugin.json) is the authoritative list of what it installs. The card's `EVIDENCE.md` records where it came from and what has and has not been measured; an installed card is not thereby shown to work.
 
