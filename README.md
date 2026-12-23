@@ -137,7 +137,7 @@ An agent is asked for a 10% discount and writes a bug. In the first run it says 
   <img alt="Two runs of one coding task side by side. Without the verify-gate extension, the agent edits price.mjs, says it is done, and the project's tests fail afterwards. With it, the gate sends the agent back, the agent runs npm test, and it reports the failure." src="mechanisms/verify-gate/demo-light.svg" width="100%">
 </picture></p>
 
-The pictures are one run of that command, drawn by [`render-demo.mjs`](mechanisms/verify-gate/render-demo.mjs). Pi's agent loop, its edit and bash tools, npm test and the extension are real. The model's replies are scripted, so the demo needs Pi and no API key; this picture is from Pi 1.5.0. It has run on Windows only.
+The pictures are one run of that command, drawn by [`render-demo.mjs`](mechanisms/verify-gate/render-demo.mjs). Pi's agent loop, its edit and bash tools, npm test and the extension are real. The model's replies are scripted, so the demo needs Pi and no API key; this picture is from Pi 1.5.0. The demo has also run on Linux with Pi 1.11.0.
 
 ## Install
 
@@ -151,7 +151,7 @@ If you use the [Skills CLI](https://github.com/vercel-labs/skills/blob/v1.11.0/d
 npx skills@1.11.0 use MrBinnacle/skills@v4.4.0 --skill vacuous-check
 ```
 
-The command fetches the card into a temporary directory and prints a prompt. It does not start an agent or install the collection. Read the prompt before giving it to an agent. No Binnacle code or paid model call is needed to read the card directly. The exact CLI command is based on the documented source syntax and has not yet been run against this release.
+The command fetches the card into a temporary directory and prints a prompt. It does not start an agent or install the collection. Read the prompt before giving it to an agent. No Binnacle code or paid model call is needed to read the card directly. This command ran on Linux on 2026-12-22 and printed the card's prompt.
 
 ### Claude Code
 
@@ -168,6 +168,15 @@ Run these one at a time. Claude Code reads a paste of both as one malformed URL.
 ```
 
 Install `binnacle-discovery`, `mrbinnacle-orchestration`, `mrbinnacle-meta`, `binnacle-hud` and `tips-anywhere` the same way if you want them. They appear after `/reload-plugins`. If you install both `binnacle-hud` and `tips-anywhere`, do not choose **Hand to Claude** on the phone: Claude can get the note twice.
+
+**Already have it?** Installing again does not update a plugin: Claude Code says it is already installed and keeps the old version. In a shell, refresh the listing, then update each plugin you installed, then restart Claude Code:
+
+```sh
+claude plugin marketplace update mrbinnacle-skills
+claude plugin update mrbinnacle-engineering
+```
+
+A plugin you have not installed yet, such as `binnacle-discovery`, installs normally after the first command.
 
 `claude plugin details mrbinnacle-engineering` shows what a plugin adds to each session. `claude plugin uninstall mrbinnacle-engineering` removes it.
 

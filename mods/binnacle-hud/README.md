@@ -106,7 +106,14 @@ On an older Claude Code, run these two commands, each on its own. If you paste b
 /plugin install binnacle-hud
 ```
 
-If the marketplace is already added, update it first by running `claude plugin marketplace update mrbinnacle-skills` in a shell. To load the mod, run `/reload-plugins` or start a new session.
+**Already have it?** Installing again does not update a plugin: Claude Code says it is already installed and keeps the old version. In a shell, refresh the listing, then update each plugin you installed, then restart Claude Code:
+
+```sh
+claude plugin marketplace update mrbinnacle-skills
+claude plugin update binnacle-hud
+```
+
+If you have the marketplace but not the HUD, run the first of those commands, then install. To load the mod, run `/reload-plugins` or start a new session.
 
 For development, load it from a clone instead:
 

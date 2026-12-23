@@ -193,7 +193,7 @@ Choose a card by the problem you need to solve. You can read the instructions an
 | [`disposition-schema`](skills/orchestration/disposition-schema/SKILL.md) | **Consolidate parallel agent reviews.** Fixes the output shape so parallel reviews can be compared. |
 | [`halt-as-deliverable`](skills/engineering/halt-as-deliverable/SKILL.md) | **Report a blocked validation.** Records a halt by your own gate as the result, rather than routing around it. |
 
-For Claude Code session handoffs, use `im-down` and `im-up` as a pair. They require project configuration and run by hand; `im-down` can commit session state. Read both procedures before using them. Pi has a separate [session-packet extension](mechanisms/session-packet/README.md) with different close and open behavior. A passing packet check is not proof that all checks ran against the state being accepted; the released tools have known revision-binding and cache limitations. Verify the current repository state independently before acting on a packet.
+For Claude Code session handoffs, use `im-down` and `im-up` as a pair. They run by hand, and each project needs a small configuration file. The first time you run `im-down` in a project it stops because that file is missing: ask Claude to set the handoff up, then close again. `im-down` can commit session state. Read both procedures before using them. Pi has a separate [session-packet extension](mechanisms/session-packet/README.md) with different close and open behavior. A passing packet check is not proof that all checks ran against the state being accepted; the released tools have known revision-binding and cache limitations. Verify the current repository state independently before acting on a packet.
 
 ## Evidence records
 

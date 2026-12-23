@@ -154,7 +154,9 @@
         <div class="commands">
           <kbd>/plugin install binnacle-hud --marketplace https://github.com/<wbr>MrBinnacle/<wbr>skills.git</kbd>
         </div>
-        <p>On an older Claude Code, run <code>/plugin marketplace add https://github.com/<wbr>MrBinnacle/skills.git</code>, then <code>/plugin install binnacle-hud</code>, one at a time. If the marketplace is already added, run <code>claude plugin marketplace update mrbinnacle-skills</code> in a shell first. Then run <code>/reload-plugins</code> or start a new session.</p>
+        <p>On an older Claude Code, run <code>/plugin marketplace add https://github.com/<wbr>MrBinnacle/skills.git</code>, then <code>/plugin install binnacle-hud</code>, one at a time. Then run <code>/reload-plugins</code> or start a new session.</p>
+        <p><strong>Already have it?</strong> Installing again keeps the old version. In a shell, run <code>claude plugin marketplace update mrbinnacle-skills</code>, then <code>claude plugin update binnacle-hud</code>. Then restart Claude Code.</p>
+        <p>Have the marketplace but not the HUD? Run the first of those commands, then install.</p>
         <p>First use: in a fresh scratch session, turn on <code>/tui fullscreen</code> in a window at least 110 columns wide and run <code>/hud</code>. Type a harmless thought and press Enter: it is in the Log, and no turn starts. You do not need to send anything to Claude. If you later choose to try Memory, type a line, press Tab, then <kbd>a</kbd> to add it to Memory, and <kbd>s</kbd> to review the Send. Claude Code shows the lines and asks before they go.</p>
         <p>If the window has no room for the side panel, <code>/hud narrow strip</code> shows the HUD above the prompt. To remove the mod, run <code>claude plugin uninstall binnacle-hud</code> in a shell. For a project or local install, add <code>--scope project</code> or <code>--scope local</code>.</p>
       </div>

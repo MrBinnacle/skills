@@ -258,7 +258,7 @@ python ./advantage.py delta pi --since 1.9.1 --against './mine'</pre></noscript>
           <img src="assets/demo-light.svg" width="1280" height="876" loading="lazy" decoding="async" alt="Two runs of one coding task side by side. Without the verify-gate extension, the agent edits price.mjs, says it is done, and the project’s tests fail afterwards. With it, the gate sends the agent back, the agent runs npm test, and it reports the failure.">
         </picture></a>
         <p class="shot-link"><a href="https://github.com/MrBinnacle/skills/blob/main/mechanisms/verify-gate/demo-dark.svg">Open the demo picture full size</a></p>
-        <figcaption>The pictures are one run of that command, drawn by <a href="https://github.com/MrBinnacle/skills/blob/main/mechanisms/verify-gate/render-demo.mjs"><code>render-demo.mjs</code></a>. Pi’s agent loop, its edit and bash tools, npm test and the extension are real. The model’s replies are scripted, so the demo needs Pi and no API key; this picture is from Pi 1.5.0. It has run on Windows only.</figcaption>
+        <figcaption>The pictures are one run of that command, drawn by <a href="https://github.com/MrBinnacle/skills/blob/main/mechanisms/verify-gate/render-demo.mjs"><code>render-demo.mjs</code></a>. Pi’s agent loop, its edit and bash tools, npm test and the extension are real. The model’s replies are scripted, so the demo needs Pi and no API key; this picture is from Pi 1.5.0. The demo has also run on Linux with Pi 1.11.0.</figcaption>
       </figure>
       <p>With Pi, Node.js and npm available in your terminal, clone the repository and run the demo from its root. It needs no API key and takes a few seconds.</p>
       <div class="commands">
@@ -303,6 +303,7 @@ python ./advantage.py delta pi --since 1.9.1 --against './mine'</pre></noscript>
           <kbd>/plugin marketplace add https://github.com/<wbr>MrBinnacle/skills.git</kbd>
           <kbd>/plugin install mrbinnacle-engineering</kbd>
         </div>
+        <p><strong>Already have it?</strong> Installing again keeps the old version. In a shell, run <code>claude plugin marketplace update mrbinnacle-skills</code>, then <code>claude plugin update mrbinnacle-engineering</code> for each plugin you installed. Then restart Claude Code.</p>
         <p>Install <code>binnacle-discovery</code>, <code>mrbinnacle-orchestration</code>, <code>mrbinnacle-meta</code>, <code>binnacle-hud</code> and <code>tips-anywhere</code> the same way if you want them. They appear after <code>/reload-plugins</code>. If you install both <code>binnacle-hud</code> and <code>tips-anywhere</code>, do not choose <strong>Hand to Claude</strong> on the phone: Claude can get the note twice.</p>
       </div>
       <div class="route">
