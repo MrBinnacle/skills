@@ -167,7 +167,9 @@ Run these one at a time. Claude Code reads a paste of both as one malformed URL.
 /plugin install mrbinnacle-engineering
 ```
 
-Install `binnacle-discovery`, `mrbinnacle-orchestration`, `mrbinnacle-meta`, `binnacle-hud` and `tips-anywhere` the same way if you want them. They appear after `/reload-plugins`. If you install both `binnacle-hud` and `tips-anywhere`, do not choose **Hand to Claude** on the phone: Claude can get the note twice.
+Install `binnacle-discovery`, `mrbinnacle-orchestration` and `mrbinnacle-meta` the same way if you want them. They appear after `/reload-plugins`. Binnacle Advantage, `im-up` and `im-down` run Python scripts, so they need Python 3.10 or newer on your computer.
+
+The two mods need Claude Code 2.1.287 or later and have their own steps: [Binnacle HUD](mods/binnacle-hud/README.md#install-the-mod) and [Tips Anywhere](mods/tips-anywhere/README.md#install), which also needs your session open on your phone. If you install both `binnacle-hud` and `tips-anywhere`, do not choose **Hand to Claude** on the phone: Claude can get the note twice.
 
 **Already have it?** Installing again does not update a plugin: Claude Code says it is already installed and keeps the old version. In a shell, refresh the listing, then update each plugin you installed, then restart Claude Code:
 
@@ -181,6 +183,8 @@ A plugin you have not installed yet, such as `binnacle-discovery`, installs norm
 `claude plugin details mrbinnacle-engineering` shows what a plugin adds to each session. `claude plugin uninstall mrbinnacle-engineering` removes it.
 
 ### Pi
+
+[Pi](https://pi.dev) is a separate terminal coding agent.
 
 ```bash
 pi install git:github.com/MrBinnacle/skills@v4.4.0
@@ -216,7 +220,7 @@ This recipe follows [Pi 1.7.0's documented package filters](https://github.com/e
 |---|---|---|
 | [`verify-gate`](mechanisms/verify-gate/) | Prompts Pi once to check observed edits before settling. | Pi |
 | [`eol-guard`](mechanisms/eol-guard/) | Tells the agent when it has converted a file's line endings. | Pi |
-| [`reviewer`](mechanisms/reviewer/) | Reviews a diff in a fresh read-only session. | Pi |
+| [`reviewer`](mechanisms/reviewer/) | Reviews a diff in a fresh read-only session. Type `/review` and what the change should do. | Pi |
 | [`session-packet`](mechanisms/session-packet/) | Hands a session's state to the next one. | Pi |
 | [`binnacle-hud`](mechanisms/binnacle-hud/) | A panel for your thoughts, confirmed Memory and session observations. Send an open observer note yourself, or enable `forward` mode for eligible automatic delivery. | Pi |
 | [`binnacle-hud`](mods/binnacle-hud/README.md) | A side panel for your thoughts, confirmed Memory and Claude Code's built-in heads-ups, with automatic note routing. | Claude Code |

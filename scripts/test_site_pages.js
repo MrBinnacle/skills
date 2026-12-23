@@ -57,6 +57,12 @@ const HUD_EYEBROW = ['15px', 'none', 'normal', '"IBM Plex Mono", ui-monospace, "
   for (const f of ['mods/tips-anywhere/README.md', 'mods/binnacle-hud/README.md', 'site/hud.html'])
     ok(`${f} says how to turn the notes on`,
       require('fs').readFileSync(require('path').join(__dirname, '..', f), 'utf8').includes(enable));
+  // On older versions the mods install without an error and then do nothing, and Tips Anywhere needs the phone connected
+  const read = f => require('fs').readFileSync(require('path').join(__dirname, '..', f), 'utf8');
+  for (const f of ['mods/tips-anywhere/README.md', 'mods/binnacle-hud/README.md', 'site/hud.html'])
+    ok(`${f} asks for the version mods need, with no route for older ones`,
+      /2\.1\.287 or later is required/.test(read(f)) && !/2\.1\.275|older Claude Code, run/.test(read(f)));
+  ok('Tips Anywhere says how to open the session on the phone', read('mods/tips-anywhere/README.md').includes('run `/remote-control`'));
 
   // Text-only zoom: a reader who doubles the text size must not have to scroll sideways
   for (const page of ['index.html', 'hud.html']) {

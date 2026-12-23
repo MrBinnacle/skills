@@ -37,4 +37,4 @@ Result: 15 changes, 0 already settled, 1 touches your code (c5120ec: `before_age
 
 The cut matters: an uncut changelog fetched later holds newer releases, so its counts are larger. Cut at the same heading and the counts match.
 
-The page's builder, layout and overflow fixes are checked by `scripts/test_site_pages.js` (43 checks; needs Node and Playwright).
+The page's builder, layout and overflow fixes are checked by `scripts/test_site_pages.js` (47 checks; needs Node and Playwright).

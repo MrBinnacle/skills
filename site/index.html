@@ -297,7 +297,7 @@ python ./advantage.py delta pi --since 1.9.1 --against './mine'</pre></noscript>
         <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/pull-rebase/SKILL.md">Git pull and rebase safety</a> — check the configured pull strategy before rewriting local commits.</li>
         <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/orchestration/decision-rights/SKILL.md">Set decision rights for agent handoffs</a> (by hand) and <a href="https://github.com/MrBinnacle/skills/blob/main/skills/meta/dead-predicate/SKILL.md">debug skill routing triggers</a>.</li>
       </ul>
-      <p>Pi also loads the verify-gate, eol-guard, reviewer and session-packet extensions and Binnacle HUD. Claude Code offers the card bundles, Binnacle HUD and <a href="https://github.com/MrBinnacle/skills/blob/main/mods/tips-anywhere/README.md">tips-anywhere</a>, which brings Claude Code’s notes to the phone app.</p>
+      <p>Pi also loads the verify-gate, eol-guard, reviewer and session-packet extensions and Binnacle HUD. For the reviewer, type <code>/review</code> and what the change should do. Claude Code offers the card bundles, Binnacle HUD and <a href="https://github.com/MrBinnacle/skills/blob/main/mods/tips-anywhere/README.md">tips-anywhere</a>, which brings Claude Code’s notes to the phone app.</p>
     </section>
 
     <section class="install" id="install">
@@ -320,11 +320,12 @@ python ./advantage.py delta pi --since 1.9.1 --against './mine'</pre></noscript>
           <kbd>/plugin install mrbinnacle-engineering</kbd>
         </div>
         <p><strong>Already have it?</strong> Installing again keeps the old version. In a shell, run <code>claude plugin marketplace update mrbinnacle-skills</code>, then <code>claude plugin update mrbinnacle-engineering</code> for each plugin you installed. Then restart Claude Code.</p>
-        <p>Install <code>binnacle-discovery</code>, <code>mrbinnacle-orchestration</code>, <code>mrbinnacle-meta</code>, <code>binnacle-hud</code> and <code>tips-anywhere</code> the same way if you want them. They appear after <code>/reload-plugins</code>. If you install both <code>binnacle-hud</code> and <code>tips-anywhere</code>, do not choose <strong>Hand to Claude</strong> on the phone: Claude can get the note twice.</p>
+        <p>Install <code>binnacle-discovery</code>, <code>mrbinnacle-orchestration</code> and <code>mrbinnacle-meta</code> the same way if you want them. They appear after <code>/reload-plugins</code>. Binnacle Advantage, <code>im-up</code> and <code>im-down</code> run Python scripts, so they need Python 3.10 or newer on your computer.</p>
+        <p>The two mods need Claude Code 2.1.287 or later and have their own steps: <a href="hud.html#install">Binnacle HUD</a> and <a href="https://github.com/MrBinnacle/skills/blob/main/mods/tips-anywhere/README.md#install">Tips Anywhere</a>, which also needs your session open on your phone. If you install both <code>binnacle-hud</code> and <code>tips-anywhere</code>, do not choose <strong>Hand to Claude</strong> on the phone: Claude can get the note twice.</p>
       </div>
       <div class="route">
         <h2>Install in Pi</h2>
-        <p>Choose <a href="https://github.com/MrBinnacle/skills#pi">the full package</a> or read <a href="https://github.com/MrBinnacle/skills#try-just-the-verification-guard">the instructions to select only the verification guard in Pi 1.7.0</a>.</p>
+        <p><a href="https://pi.dev">Pi</a> is a separate terminal coding agent. Choose <a href="https://github.com/MrBinnacle/skills#pi">the full package</a> or read <a href="https://github.com/MrBinnacle/skills#try-just-the-verification-guard">the instructions to select only the verification guard in Pi 1.7.0</a>.</p>
       </div>
     </section>
 

@@ -68,7 +68,7 @@ To stop using the old lines, start a new session or run `/clear`. In the tests b
 
 ## Heads-ups reach Claude with no key press
 
-**Claude Code ships with these notes off.** Until you turn them on, the Heads-ups section stays empty. Log and Memory work without them. The notes need Claude Code 2.1.287 or later. To turn them on, run `/plugin enable cc-plugin-you-should-know@builtin` at the Claude Code prompt. Not every session offers them, and each check uses your plan or API credit: see [Claude Code's docs](https://code.claude.com/docs/en/interactive-mode#you-should-know-suggestions).
+**Claude Code ships with these notes off.** Until you turn them on, the Heads-ups section stays empty. Log and Memory work without them. To turn them on, run `/plugin enable cc-plugin-you-should-know@builtin` at the Claude Code prompt. Not every session offers them, and each check uses your plan or API credit: see [Claude Code's docs](https://code.claude.com/docs/en/interactive-mode#you-should-know-suggestions).
 
 Claude Code's built-in side agent (`cc-plugin-you-should-know`) watches the session and sometimes offers a note, the "Heads up" row above the prompt with Learn more, Knew this already and Dismiss. With this mod installed:
 
@@ -92,20 +92,12 @@ Claude Code brings a cleared draft back itself. After Ctrl+C, press Up on the em
 
 Marketplace installs require a pin to **v4.1.0 or later**; v4.0.0 does not contain this mod. A version bump alone does not make the mod installable: the marketplace must also be pinned to that release.
 
-On Claude Code 2.1.275 or later, one command adds the marketplace and installs the mod. Run it at the prompt of a Claude Code terminal session:
+Claude Code 2.1.287 or later is required. An older version can say the mod is installed and still not know its commands, so [update Claude Code](https://code.claude.com/docs/en/setup#update-claude-code) first; `claude --version` in a shell shows yours.
+
+One command adds the marketplace and installs the mod. Run it at the prompt of a Claude Code terminal session:
 
 ```text
 /plugin install binnacle-hud --marketplace https://github.com/MrBinnacle/skills.git
-```
-
-On an older Claude Code, run these two commands, each on its own. If you paste both at once, Claude Code reads them as one malformed URL.
-
-```text
-/plugin marketplace add https://github.com/MrBinnacle/skills.git
-```
-
-```text
-/plugin install binnacle-hud
 ```
 
 **Already have it?** Installing again does not update a plugin: Claude Code says it is already installed and keeps the old version. In a shell, refresh the listing, then update each plugin you installed, then restart Claude Code:
@@ -115,7 +107,7 @@ claude plugin marketplace update mrbinnacle-skills
 claude plugin update binnacle-hud
 ```
 
-If you have the marketplace but not the HUD, run the first of those commands, then install. To load the mod, run `/reload-plugins` or start a new session.
+If you have the marketplace but not the HUD, run the first of those commands, then install. To load the mod, run `/reload-plugins` or start a new session. If Claude Code does not know the command right after an update, restart it once more.
 
 For development, load it from a clone instead:
 
@@ -151,7 +143,7 @@ If Claude Code refuses `/hud` or `/log`, for example because a later release or 
 
 The Claude app does not draw the panel, but it does draw the question dialog. To keep a thought from the phone:
 
-1. Open the session in the Claude app over Remote Control.
+1. Open the session in the Claude app over [Remote Control](https://code.claude.com/docs/en/remote-control): run `/remote-control` in the terminal session first. It needs a paid Claude plan signed in through claude.ai, not an API key.
 2. Send `/log` with nothing after it.
 3. Type the thought under **Other** in the dialog, and send it.
 

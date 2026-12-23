@@ -10,27 +10,35 @@ Claude Code runs a side agent that sometimes spots something worth knowing and s
 
 ## Install
 
-On Claude Code 2.1.275 or later, one command adds the marketplace and installs the mod. Run it at the prompt of a Claude Code terminal session:
+Claude Code 2.1.287 or later is required. An older version can say the mod is installed and still not know its commands, so [update Claude Code](https://code.claude.com/docs/en/setup#update-claude-code) first; `claude --version` in a shell shows yours.
+
+One command adds the marketplace and installs the mod. Run it at the prompt of a Claude Code terminal session:
 
 ```text
 /plugin install tips-anywhere --marketplace https://github.com/MrBinnacle/skills.git
 ```
 
-On an older Claude Code, run these two commands one at a time. Claude Code reads a paste of both in one block as a single malformed URL.
+The mod loads after `/reload-plugins`, or in a new session. If Claude Code does not know the command right after an update, restart it once more.
 
-```text
-/plugin marketplace add https://github.com/MrBinnacle/skills.git
+**Already have it?** Installing again keeps the old version. In a shell, run these, then restart Claude Code:
+
+```sh
+claude plugin marketplace update mrbinnacle-skills
+claude plugin update tips-anywhere
 ```
 
-```text
-/plugin install tips-anywhere
-```
+## Open the session on your phone
 
-The mod loads after `/reload-plugins`, or in a new session.
+The phone shows a session that is running on your computer through Claude Code's Remote Control.
+
+1. In the session on your computer, run `/remote-control` and accept the question the first time.
+2. Open that session in the Claude app on your phone or tablet. Keep the computer on and Claude Code running.
+
+Remote Control needs a Pro, Max, Ultra, Team or Enterprise plan, signed in through claude.ai. An API key does not work. On Team and Enterprise, an Owner must turn it on first. [Claude Code's docs](https://code.claude.com/docs/en/remote-control) have the full requirements.
 
 ## Turn on the notes it relays
 
-Tips Anywhere passes on notes from Claude Code's own "You should know" feature, and Claude Code ships with that feature off. Until you turn it on, no real heads-up arrives. It needs Claude Code 2.1.287 or later. Run this at the Claude Code prompt:
+Tips Anywhere passes on notes from Claude Code's own "You should know" feature, and Claude Code ships with that feature off. Until you turn it on, no real heads-up arrives. Run this at the Claude Code prompt:
 
 ```text
 /plugin enable cc-plugin-you-should-know@builtin
