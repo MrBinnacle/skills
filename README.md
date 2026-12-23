@@ -92,7 +92,7 @@ It lists the changes that mention names in your code, with the file and line. Fo
 
 A match is a place to look, not proof that you are affected. We have not yet recorded a run that implemented and verified an improvement. The [Advantage evidence](skills/engineering/binnacle-advantage/EVIDENCE.md) says what was tested.
 
-**With the skill installed,** your agent runs that file, picks what matters to your project and helps you put it to work. In Claude Code, run `/mrbinnacle-engineering:binnacle-advantage` to look at Claude Code's own latest changes. In Pi, run `/skill:binnacle-advantage`. Add words to aim it, such as `just look` or `reduce my agent operating costs`.
+**With the skill installed,** your agent runs that file, picks what matters to your project and helps you put it to work. The first time, say which version you last looked at: in Claude Code, `/mrbinnacle-engineering:binnacle-advantage just look, since 2.1.332`. Without one, a first run starts from the version you have installed, so it can find little if you are up to date. After you close a round, the next run starts where that one stopped. In Pi, use `/skill:binnacle-advantage` with a Pi version. `just look` leaves your project files alone; leave it out, or name a goal such as `reduce my agent operating costs`, to put a change to work.
 
 It comes with the engineering skills:
 
@@ -119,7 +119,7 @@ Use these commands in Claude Code. In Pi, replace everything before the skill na
 /binnacle-discovery:reconsider the admission policy
 /binnacle-discovery:reconsider given the latest release, does this constraint still make sense?
 
-/mrbinnacle-engineering:binnacle-advantage just look
+/mrbinnacle-engineering:binnacle-advantage just look, since 2.1.332
 /mrbinnacle-engineering:binnacle-advantage what can we now stop maintaining ourselves?
 /mrbinnacle-engineering:binnacle-advantage apply the latest advancements across my active projects
 /mrbinnacle-engineering:binnacle-advantage reduce my agent operating costs
