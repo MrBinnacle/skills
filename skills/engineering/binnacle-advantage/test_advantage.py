@@ -1,5 +1,5 @@
 """Run: python test_advantage.py"""
-import datetime, email.utils, json, os, subprocess, sys, tempfile, unittest
+import datetime, email.utils, importlib.util, json, os, subprocess, sys, tempfile, unittest, unittest.mock
 from pathlib import Path
 
 TOOL = Path(__file__).with_name("advantage.py")
@@ -124,6 +124,7 @@ class Advantage(unittest.TestCase):
         (other / "plain.ts").write_text("nothing shared here\n", encoding="utf-8")
         out = self.run_tool("delta", "demo", "--changelog", str(self.log), "--against", str(other))
         self.assertNotIn("ext.ts", out)
+        self.assertIn(f"not searched this time: {self.code}", out)
         self.assertFalse(any(c.get("touches") for c in self.record()["changes"].values()))
         out = self.run_tool("delta", "demo", "--changelog", str(self.log))  # no target: the last matches stand
         self.assertNotIn("ext.ts", out)
@@ -414,7 +415,7 @@ Source: https://code.claude.com/docs/en/changelog
 
     def test_a_changed_statement_shows_without_a_version_or_a_day(self):
         page = self.docs(self.WORDING.format(when="before"))
-        self.assertIn("kept as the first reading", self.real(docs=page))
+        self.assertIn("first reading, so earlier rewording cannot be seen", self.real(docs=page))
         self.docs(self.WORDING.format(when="before").replace("(/a)", "(/b)").replace("stays", " **stays**"))
         self.assertIn("0 pages changed", self.real(docs=page))  # a moved link is not a changed statement
         self.docs(self.WORDING.format(when="after"))
@@ -450,7 +451,7 @@ Source: https://code.claude.com/docs/en/changelog
         page = self.docs(self.WORDING.format(when="before") + other)
         self.real(docs=page)
         self.docs(self.WORDING.format(when="before"))
-        self.assertIn("Gone soon: page removed.", self.real(docs=page))
+        self.assertIn("Gone soon: Page removed.", self.real(docs=page))
 
     def test_documentation_that_cannot_be_read_does_not_replace_the_reading(self):
         page = self.docs(self.WORDING.format(when="before"))
@@ -488,6 +489,182 @@ Source: https://code.claude.com/docs/en/changelog
 
     def test_an_announcements_page_whose_layout_changed_is_not_no_news(self):
         self.assertRegex(self.real("--news", self.news()), r"announcements   NOT CHECKED: could not read .*no announcements found")
+
+    # Found by independent review of PR 797, each with the neighbours that failed the same way.
+
+    PAGE = "# Safety\nSource: https://code.claude.com/docs/en/safety\n\n{}\n"
+
+    def said(self, *lines, **more):
+        return self.real(docs=self.docs(self.PAGE.format("\n".join(lines))), **more)
+
+    def test_two_events_on_one_page_and_day_are_two_changes(self):
+        day = self.ahead()
+        out = self.said(f"The review tool turns off on {day}.", f"The approval gate will be removed on {day}.")
+        self.assertIn("The review tool turns off", out)
+        self.assertIn("The approval gate will be removed", out)
+        self.assertEqual(sum(c.get("source") == "docs" for c in self.real_changes().values()), 2)
+        out = self.said("Added `newGate` in 2.1.354.", "`newGate` blocks writes since 2.1.354.")
+        out = out[out.index("IN THE DOCUMENTATION"):out.index("REWORDED")]
+        self.assertIn("Added `newGate`", out)
+        self.assertIn("blocks writes", out)
+
+    def test_settling_one_event_does_not_settle_another_or_a_new_kind_of_ending(self):
+        day = self.ahead()
+        self.said(f"The review tool is deprecated and turns off on {day}.")
+        review = next(i for text, i in self.real_ids().items() if "review tool" in text)
+        self.run_tool("mark", "claude-code", review, "applied", "moved off it")
+        out = self.said(f"The review tool will be switched off on {day}.", f"The approval gate turns off on {day}.")
+        coming = out[out.index("COMING ON A DATE"):out.index("REWORDED")]
+        self.assertIn("approval gate", coming)
+        self.assertNotIn("review tool", coming)  # only reworded: settled stays settled
+        out = self.said(f"The review tool is deprecated and turns off on {day}.", f"The review tool retires on {day}, except for teams.")
+        self.assertIn("except for teams", out)
+        self.said(f"The review tool is deprecated and turns off on {day}.")
+        out = self.said(f"The review tool is deprecated and turns off on {day}.", f"The review tool turns off on {day}.")
+        self.assertIn("review tool turns off", out[out.index("COMING ON A DATE"):out.index("REWORDED")])  # the settled one still stands
+        out = self.said(f"The review tool will be removed on {day}.")
+        self.assertIn("review tool will be removed", out[out.index("COMING ON A DATE"):out.index("REWORDED")])
+
+    def reworded(self, old, new):
+        for kept in (self.root / "state").glob("*"):
+            kept.unlink()
+        self.said(old)
+        return self.said(new)
+
+    def test_code_keeps_every_character(self):
+        fence = "```bash\n{}\n```"
+        for old, new in (("Run `--foo bar`.", "Run `--foobar`."), ("Match `**/*.js` files", "Match `/*.js` files"),
+                         ("Pipe `a|b` on", "Pipe `ab` on"), ("Use `a  b` here", "Use `a b` here"),
+                         ("Match `[ab](c)` now", "Match `[ab](d)` now"),
+                         (fence.format("if x:\n    a()\n    b()"), fence.format("if x:\n    a()\nb()"))):
+            self.assertIn("1 page changed", self.reworded(old, new), new)
+        for old, new in (("The  tool **runs** [here](/a).", "The tool runs [here](/b)."), ("| a | b |", "|a   |b|"),
+                         (fence.format("run"), "  ```bash\n  run\n  ```")):
+            self.assertIn("0 pages changed", self.reworded(old, new), new)
+
+    def test_values_that_trade_places_and_a_repeated_line_are_changes(self):
+        out = self.reworded("## Timeout\nDefault: 30\n## Retries\nDefault: 60", "## Timeout\nDefault: 60\n## Retries\nDefault: 30")
+        self.assertRegex(out, r"Moved: (Timeout: Default: 60|Retries: Default: 30|Timeout: Default: 30|Retries: Default: 60)")
+        self.assertIn("Now says: Default: 60", self.reworded("## A\nDefault: 60\n## B\nDefault: 30", "## A\nDefault: 60\n## B\nDefault: 60"))
+
+    def test_a_shortened_page_says_so_can_be_read_in_full_and_is_not_settled_unread(self):
+        out = self.reworded("Start here.", "Start here.\n" + "\n".join(f"Rule {n} is new." for n in range(9)))
+        self.assertIn("(+6 more)", out)
+        self.assertIn("shortened: read all of it with show", out)
+        ident = next(i for i, c in self.real_changes().items() if c.get("source") == "page")
+        full = self.run_tool("show", "claude-code", ident)
+        for n in range(9):
+            self.assertIn(f"Now says: Rule {n} is new.", full)
+        self.run_tool("mark", "claude-code", "rest", "irrelevant", "read")
+        self.assertIsNone(self.real_changes()[ident].get("disposition"))
+        self.run_tool("show", "claude-code", "nothere", ok=False)
+
+    def test_a_name_that_is_gone_from_the_same_files_is_no_longer_reported(self):
+        self.delta("--since", "1.9.0")
+        (self.code / "ext.ts").write_text("pi.on(newThing)\n", encoding="utf-8")
+        out = self.delta()
+        self.assertNotIn("TOUCHES YOUR CODE", out)
+        self.assertFalse(any(c.get("touches") for c in self.record()["changes"].values()))
+
+    def test_a_file_that_could_not_be_read_is_not_a_file_without_the_name(self):
+        self.delta("--since", "1.9.0")
+        (self.code / "ext.ts").write_text("x" * 1_000_001, encoding="utf-8")  # too large to open now
+        (self.code / "b.ts").write_text("nothing\n", encoding="utf-8")
+        out = self.delta()
+        self.assertRegex(out, r"your code .*NOT CHECKED: could not read .*ext\.ts")
+        self.assertIn("ext.ts:2", out)
+
+    def test_matches_from_an_earlier_run_say_so(self):
+        self.delta("--since", "1.9.0")
+        out = self.run_tool("delta", "demo", "--changelog", str(self.log))
+        self.assertIn(f"NOT CHECKED: pass --against. Matches below are from {datetime.date.today()}", out)
+
+    def settle_all(self):
+        self.run_tool("mark", "claude-code", ",".join(self.real_changes()), "irrelevant", "read")
+        return self.run_tool("close", "claude-code")
+
+    def test_documentation_missed_in_a_closed_round_is_still_owed(self):
+        for missed in ("none", str(self.root / "docs.txt")):
+            for kept in (self.root / "state").glob("*"):
+                kept.unlink()
+            (self.root / "docs.txt").unlink(missing_ok=True)
+            self.real(docs=missed)
+            self.assertIn("Closed without: ", self.settle_all())
+            out = self.said("New setting `newApprovalGate` since 2.1.354.")
+            self.assertIn("newApprovalGate", out[out.index("IN THE DOCUMENTATION"):])
+            self.assertIn("Read further back than 2.1.355", out)
+            self.settle_all()
+            self.assertNotIn("Read further back", self.said("New setting `newApprovalGate` since 2.1.354."))  # paid once
+
+    def test_a_reading_covers_only_the_release_it_saw(self):
+        self.said("Nothing here.")
+        self.settle_all()
+        (self.root / "docs.txt").unlink()
+        later = "# Changelog\n\n## 2.1.356\n- Fixed a crash\n\n" + self.REAL[self.REAL.index("## 2.1.355"):]
+        self.real(log=later, docs=str(self.root / "docs.txt"))
+        self.settle_all()
+        out = self.said("New setting `newApprovalGate` since 2.1.356.", log=later)
+        self.assertIn("newApprovalGate", out[out.index("IN THE DOCUMENTATION"):out.index("REWORDED")])
+
+    def test_one_source_that_fails_does_not_reset_the_others(self):
+        spec = importlib.util.spec_from_file_location("engine", TOOL)
+        engine = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(engine)
+        page = lambda name, line: f"# {name}\nSource: https://example.com/{name}\n\n{line}\n"
+        with unittest.mock.patch.dict(os.environ, {"BINNACLE_STATE_DIR": str(self.root / "state")}):
+            close = lambda: os.replace(engine.snapshot("two", waiting=True), engine.snapshot("two"))
+            engine.compare_docs("two", {"a": page("a", "Older a."), "b": page("b", "Old b.")}, "1.0.0")
+            close()
+            engine.compare_docs("two", {"a": page("a", "Old a.")}, "1.0.0")
+            close()
+            found, said = engine.compare_docs("two", {"a": page("a", "New a.")}, "1.0.0")
+            self.assertEqual([c["text"] for c in found], ["a: Now says: New a. No longer says: Old a."])
+            found, said = engine.compare_docs("two", {"a": page("a", "New a."), "b": page("b", "New b.")}, "1.0.0")
+            self.assertEqual(len(found), 2)
+            self.assertNotIn("first reading", said)
+
+    def test_announcements_missed_in_a_closed_round_are_still_owed(self):
+        self.real("--news", str(self.root / "missing"))
+        self.assertIn("missing", self.settle_all())
+        path = self.root / "state" / "claude-code.json"
+        record = json.loads(path.read_text(encoding="utf-8"))
+        record["history"][0]["on"] = str(datetime.date.today() - datetime.timedelta(days=100))
+        path.write_text(json.dumps(record), encoding="utf-8")
+        out = self.real("--news", self.news((90, "off", "It turns off"), (300, "old", "Long ago")))
+        self.assertIn("It turns off", out)
+        self.assertNotIn("Long ago", out)
+
+    def test_reopening_leaves_the_history_as_it_was_and_shows_until_settled(self):
+        self.settle_a_hook()
+        before = self.record()["history"]
+        self.log.write_text("## 1.2.0\n- Removed `newHookName` (added in 1.1.0)\n" + self.log.read_text(encoding="utf-8"), encoding="utf-8")
+        for _ in range(3):
+            out = self.delta()
+            again = out[out.index("OPEN AGAIN"):]
+            self.assertRegex(again, r"you settled it as applied on \S+: moved to it")
+            self.assertIn("1.2.0", again)
+        self.assertEqual(self.record()["history"], before)
+        self.run_tool("mark", "demo", ",".join(self.record()["changes"]), "applied", "moved back")
+        self.run_tool("close", "demo")
+        self.assertEqual(self.record()["history"][0], before[0])
+        self.assertNotIn("OPEN AGAIN", self.delta("--since", "1.0.0"))
+
+    def settle_a_hook(self):
+        self.log.write_text("## 1.1.0\n- Added `newHookName`\n## 1.0.0\n- Initial\n", encoding="utf-8")
+        self.delta("--since", "1.0.0")
+        self.run_tool("mark", "demo", ",".join(self.record()["changes"]), "applied", "moved to it")
+        self.run_tool("close", "demo")
+
+    def test_everything_still_open_is_listed_again(self):
+        self.real(docs=self.docs(self.ADVISOR.format(day=self.ahead())))
+        path = self.root / "state" / "claude-code.json"
+        record = json.loads(path.read_text(encoding="utf-8"))
+        ident = next(i for i, c in record["changes"].items() if c.get("due"))
+        record["changes"][ident].update(due="2026-01-01", section="2026-01-01")  # the day came before anyone settled it
+        path.write_text(json.dumps(record), encoding="utf-8")
+        out = self.said("The page says something else now.")
+        self.assertIn(ident, out)
+        self.assertNotIn("COMING ON A DATE", out)
 
     def test_a_windows_console_encoding_does_not_stop_the_list(self):
         self.log.write_text(LOG + "\n## 1.8.0\n- Changed the arrow \u2192 and \u4e2d\n", encoding="utf-8")

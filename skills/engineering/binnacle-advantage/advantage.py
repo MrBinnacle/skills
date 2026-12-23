@@ -8,12 +8,15 @@ unless you pass local ones, downloads the maker's public changelog, documentatio
   advantage.py mark pi 3f2a9c1 applied "what and how verified"
   advantage.py mark pi rest irrelevant "why"          settle what is left, except your code and breaking changes
   advantage.py status pi                              what is still open
+  advantage.py show pi 3f2a9c1                        all of one change, with nothing cut short
   advantage.py close pi                               move the baseline forward, once nothing is open
 """
 from __future__ import annotations
 
 import argparse
+import copy
 import datetime
+import difflib
 import gzip
 import hashlib
 import html
@@ -48,6 +51,13 @@ POST = re.compile(r'>([A-Z][a-z]{2}) (\d{1,2}), (20\d\d)</span><h\d[^>]*><a href
 RECENT = 60  # days of announcements a run lists
 ENDS = re.compile(r"\b(?:turn(?:s|ed|ing)? off|deprecat\w+|retir\w+|remov\w+|shut(?:s|ting)? down|discontinu\w+|no longer|sunset\w*)\b", re.I)
 MODEL = re.compile(r"\bclaude-[a-z]+-\d+(?:-\d+)*\b")
+# How a dated ending is worded. A new wording is the same event only when the rest of the sentence is the same and it
+# claims no new kind of ending: "deprecated and turns off" may become "switched off", but never "removed".
+OFF = re.compile(r"\b(?:turn|switch|shut)\w*\s+(?:off|down)\b", re.I)
+KIND = {"off": r"off", "deprecated": r"deprecat\w+", "retired": r"retir\w+", "removed": r"remov\w+", "discontinued": r"discontinu\w+", "sunset": r"sunset\w*"}
+SMALL = {"a", "an", "the", "is", "are", "was", "were", "be", "been", "being", "will", "this", "that", "these", "those"}
+CODE = re.compile(r"``.+?``|`[^`]+`")
+FENCE = re.compile(r"(\s*)(`{3,}|~{3,})(.*)")
 FRONT = re.compile(r"\A---\ntitle: (.+)\nurl: (\S+)\n(?:.*\n)*?---\n")
 # Words that put a name in the past. "It replaces the `advisor` tool" records a finished move; it does not call the advisor.
 LEFT = r"(?:replac(?:es|ed|ing)|instead of|rather than|no longer (?:us|call|need)\w*|formerly|(?:moved|migrated) (?:off|from|away from)|stopped using|supersed(?:es|ed)|retired|removed|dropped)"
@@ -235,55 +245,112 @@ def pages_in(text: str) -> list[tuple[str, str, str]]:
     return [page for page in pages if not re.search(r"/(?:changelog|whats-new)\b", page[1])]
 
 
-def statements(body: str) -> dict[str, str]:
-    """Each line that says something, without its links and spacing, so a page that is only laid out anew has not changed."""
-    plain = (" ".join(re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line).split()) for line in body.splitlines())
-    # Only layout is ignored: `-p` and `-P`, 1.5 and 15, >= and <= are different statements.
-    return {re.sub(r"\*\*|[`|\s]", "", line): line for line in plain if re.search(r"\w", line)}
+def statements(body: str) -> list[tuple[str, str]]:
+    """Each line that says something, in order, with the heading above it. Prose loses only its layout: spacing,
+    bold marks and where a link points. Code keeps every character, because `--foo bar` and `--foobar` differ."""
+    said, heading, fence = [], "", None
+    for line in body.splitlines():
+        mark = FENCE.match(line)
+        if fence:
+            if mark and mark[2].startswith(fence[2]) and not mark[3].strip():
+                fence = None
+            elif line.strip():
+                said.append((heading, line.removeprefix(fence[1]).rstrip()))
+            continue
+        if mark and "`" not in mark[3]:
+            fence = mark
+            continue
+        spans: list[str] = []
+        plain = CODE.sub(lambda span: spans.append(span[0]) or f"\0{len(spans) - 1}\0", line)
+        plain = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", plain).replace("**", "")
+        plain = " ".join(re.sub(r"\s*\|\s*", " | ", plain).split())
+        plain = re.sub("\0(\\d+)\0", lambda n: spans[int(n[1])], plain)
+        if re.match(r"#+ ", plain):
+            heading = plain.lstrip("# ")
+        if re.search(r"\w", plain):
+            said.append((heading, plain))
+    return said
+
+
+def differences(old: list[tuple[str, str]], new: list[tuple[str, str]]) -> dict[str, list[str]]:
+    """What the page now says, no longer says, and says in another place. Two values that trade places are a change."""
+    came, went = [], []
+    for tag, a, b, c, d in difflib.SequenceMatcher(None, [line for _, line in old], [line for _, line in new], autojunk=False).get_opcodes():
+        if tag != "equal":
+            went += old[a:b]
+            came += new[c:d]
+    left, moved, now = [line for _, line in went], [], []
+    for heading, line in came:
+        if line in left:
+            left.remove(line)
+            moved.append(f"{heading}: {line}" if heading and heading not in line else line)
+        else:
+            now.append(line)
+    return {"Now says": now, "No longer says": left, "Moved": moved}
 
 
 def snapshot(subject: str, waiting: bool = False) -> Path:
     return state_file(subject).with_name(f"{subject}.docs{'.next' if waiting else ''}.gz")
 
 
-def compare_docs(subject: str, sources: list[str], texts: list[str], latest: str) -> tuple[list[dict], str]:
-    """Statements that changed since the reading kept at the last close, with or without a version or a day in them."""
-    now = {link or title: {"title": title, "body": body} for text in texts for title, link, body in pages_in(text)}
-    kept = snapshot(subject)
-    before = None
+def read_snapshot(path: Path) -> dict:
+    """The kept reading of each source. Empty when there is none yet or it is damaged."""
     try:
-        with gzip.open(kept, "rt", encoding="utf-8") as reading:
-            before = json.load(reading)
-    except (OSError, EOFError, ValueError):
-        pass  # none yet, or damaged: this reading takes its place
-    first = not isinstance(before, dict) or before.get("sources") != sources
-    kept.parent.mkdir(parents=True, exist_ok=True)
-    path = kept if first else snapshot(subject, waiting=True)
+        with gzip.open(path, "rt", encoding="utf-8") as reading:
+            return json.load(reading)["sources"]
+    except (OSError, EOFError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def write_snapshot(path: Path, sources: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
     with gzip.open(temporary, "wt", encoding="utf-8", compresslevel=6) as out:
-        json.dump({"on": str(datetime.date.today()), "sources": sources, "pages": now}, out, ensure_ascii=False)
+        json.dump({"sources": sources}, out, ensure_ascii=False)
     os.replace(temporary, path)
-    if first:
-        return [], "kept as the first reading, so the next run shows every statement that changes"
-    found = []
-    for link in sorted(now.keys() | before["pages"].keys()):
-        old, new = (statements(side.get(link, {}).get("body", "")) for side in (before["pages"], now))
-        came, went = [new[k] for k in new if k not in old], [old[k] for k in old if k not in new]
-        if not came and not went:
+
+
+def compare_docs(subject: str, texts: dict[str, str], latest: str) -> tuple[list[dict], str]:
+    """Statements that changed since the reading kept at the last close, with or without a version or a day in them.
+    Each source has its own kept reading, so one that could not be read this time does not reset the others."""
+    kept, waiting = read_snapshot(snapshot(subject)), read_snapshot(snapshot(subject, waiting=True))
+    found, first, days = [], [], []
+    for source, text in texts.items():
+        now = {link or title: {"title": title, "body": body} for title, link, body in pages_in(text)}
+        waiting[source] = {"on": str(datetime.date.today()), "pages": now}
+        if source not in kept:
+            first.append(source)
+            kept[source] = waiting[source]
             continue
-        title = (now.get(link) or before["pages"][link])["title"]
-        lines = [*came, *went]
-        weigh = lambda line: (not ENDS.search(line), not names_in(line if "`" in line else f"`{line}`"))
-        say = lambda verb, some: f" {verb}: " + " / ".join(sorted(some, key=weigh)[:3]) + (f" (+{len(some) - 3} more)" if len(some) > 3 else "") if some else ""
-        state = "new page." if link not in before["pages"] else "page removed." if link not in now else ""
-        found.append({"version": latest, "section": "", "source": "page", "link": link if link.startswith("https://") else "",
-                      "text": f"{title}: {state}{say('Now says', came)}{say('No longer says', went) if link in now else ''}".strip(),
-                      "names": sorted(set().union(*(names_in(line) for line in lines))),
-                      "id": hashlib.sha256(f"page {link} {sorted(lines)}".encode()).hexdigest()[:7]})
-    return found, f"compared with the reading of {before['on']}: {len(found)} page{'s' * (len(found) != 1)} changed"
+        before = kept[source]["pages"]
+        days.append(kept[source]["on"])
+        for link in sorted(now.keys() | before.keys()):
+            if now.get(link) == before.get(link):
+                continue
+            changed = differences(*(statements(side.get(link, {}).get("body", "")) for side in (before, now)))
+            state = "New page. " if link not in before else "Page removed. " if link not in now else ""
+            if not state and not any(changed.values()):
+                continue
+            weigh = lambda line: (not ENDS.search(line), not names_in(line if "`" in line else f"`{line}`"))
+            parts = [f"{verb}: " + " / ".join(sorted(some, key=weigh)[:3]) + (f" (+{len(some) - 3} more)" if len(some) > 3 else "")
+                     for verb, some in changed.items() if some]
+            found.append({"version": latest, "section": "", "source": "page", "from": source, "link": link if link.startswith("https://") else "",
+                          "text": f"{(now.get(link) or before[link])['title']}: {state}{' '.join(parts)}".strip(), "lines": changed,
+                          "names": sorted(set().union(*(names_in(line) for some in changed.values() for line in some), set())),
+                          "id": hashlib.sha256(f"page {link} {state} {json.dumps(changed)}".encode()).hexdigest()[:7]})
+    if first:
+        write_snapshot(snapshot(subject), kept)
+    write_snapshot(snapshot(subject, waiting=True), {**kept, **waiting})
+    notes = []
+    if days:
+        notes.append(f"compared with the reading of {min(days)}: {len(found)} page{'s' * (len(found) != 1)} changed")
+    if first:
+        notes.append(("first reading of " + ", ".join(first) if days else "first reading")
+                     + ", so earlier rewording cannot be seen. The next run shows what changed after it")
+    return found, "; ".join(notes)
 
 
-def read_news(source: str, text: str, latest: str) -> list[dict]:
+def read_news(source: str, text: str, latest: str, since: datetime.date) -> list[dict]:
     """Recent announcements from an RSS feed or from the maker's announcements page. ValueError when it holds none."""
     posts = []
     if re.search(r"<rss\b|<item>", text[:5000]):
@@ -297,15 +364,27 @@ def read_news(source: str, text: str, latest: str) -> list[dict]:
                           html.unescape(re.sub(r"<[^>]+>", "", title))))
     if not posts:
         raise ValueError("no announcements found in it")
-    since = datetime.date.today() - datetime.timedelta(days=RECENT)
     return [{"version": latest, "section": str(day), "text": " ".join(title.split()), "link": link.strip(), "source": "news",
-             "id": hashlib.sha256(f"news {link.strip() or title}".encode()).hexdigest()[:7]} for day, link, title in posts if day >= since]
+             "id": hashlib.sha256(f"news {link.strip()} {title}".encode()).hexdigest()[:7]} for day, link, title in posts if day >= since]
+
+
+def event(said: str) -> str:
+    """A statement without the words that carry no meaning. This names the event: the same sentence with a comma moved
+    is the same event, and another sentence about the same page and day is another one."""
+    words = (word.rstrip(".,;:") for word in OFF.sub("off", said).split())
+    return " ".join(word for n, word in enumerate(words) if word and (word if n else word.lower()) not in SMALL)
+
+
+def about(name: str) -> tuple[str, set[str]]:
+    """What an event is about, and which kinds of ending it states."""
+    kinds = {kind for kind, pattern in KIND.items() if re.search(rf"\b{pattern}\b", name, re.I)}
+    return " ".join(re.sub(rf"\b(?:{'|'.join(KIND.values())}|and)\b", "", name, flags=re.I).split()), kinds
 
 
 def read_docs(text: str, notes: str, start: str, latest: str) -> tuple[list[dict], int]:
     """What the documentation says and the release notes do not: days when something changes or ends, and names
     tied to a release in this window. A name documented without a version cannot be dated, so it is not found."""
-    found, seen, pages = [], set(), pages_in(text)
+    found, pages = {}, pages_in(text)
     for title, link, body in pages:
         lead = ""
         for line in body.splitlines():
@@ -315,40 +394,53 @@ def read_docs(text: str, notes: str, start: str, latest: str) -> tuple[list[dict
             item = re.match(r"[*-] ", plain)
             if not item:
                 lead = plain if plain.endswith(":") else ""
-            said = f"{title}: {lead + ' ' if item and lead else ''}{plain[2:] if item else plain}"
-            day = due(plain)
-            model = next(iter(MODEL.findall(plain)), "") if "|" in plain else ""  # one row for each model in a table
-            if day and (link, title, day, model) not in seen:
-                seen.add((link, title, day, model))
-                found.append({"version": latest, "section": day, "text": said, "due": day, "link": link, "key": f"{link or title} {day} {model}".rstrip()})
-            cited = next((v for v in VERSION.findall(plain) if key(start) < key(v) <= key(latest)), None)
-            if not cited:
+            statement = f"{lead + ' ' if item and lead else ''}{plain[2:] if item else plain}"
+            change = {"version": latest, "section": "", "text": f"{title}: {statement}", "link": link, "source": "docs", "event": event(statement)}
+            if day := due(plain):
+                change.update(section=day, due=day)
+                found.setdefault((link or title, day, change["event"]), change)
                 continue
-            fresh = {n for n in names_in(plain if "`" in plain else f"`{plain}`") if n not in notes and n not in seen}
-            if fresh:
-                seen |= fresh
-                found.append({"version": cited, "section": "", "text": said, "link": link, "key": " ".join(sorted(fresh))})
-    for change in found:
-        # Named by what it is about, not by its wording, so an edited page does not open a settled change again.
-        change["id"] = hashlib.sha256(f"docs {change.pop('key')}".encode()).hexdigest()[:7]
-        change["source"] = "docs"
-    return found, len(pages)
+            cited = next((v for v in VERSION.findall(plain) if key(start) < key(v) <= key(latest)), None)
+            if cited and any(n not in notes for n in names_in(plain if "`" in plain else f"`{plain}`")):
+                found.setdefault(("", cited, change["event"]), {**change, "version": cited})
+    for where, change in found.items():
+        change["id"] = hashlib.sha256(f"docs {' '.join(where)}".encode()).hexdigest()[:7]
+    return list(found.values()), len(pages)
 
 
-def scan(paths: list[str], wanted: set[str], skip: Path | None = None) -> dict[str, list[str]]:
-    """Where each name appears in your files. A line that says the name was replaced is marked so.
+def settled_before(extra: list[dict], known: dict[str, dict]) -> None:
+    """Give a reworded event the ID it was settled under, so an edited page does not open it again. Only when the old
+    wording is gone, the rest of the sentence is unchanged and no new kind of ending is claimed. Otherwise it is new."""
+    current = {c["id"] for c in extra}
+    for change in extra:
+        if change["id"] in known:
+            continue
+        subject, kinds = about(change["event"])
+        for old in known.values():
+            if old.get("source") != "docs" or old["id"] in current or is_open(old) or old.get("link") != change["link"]:
+                continue
+            if (old.get("due"), "" if old.get("due") else old["version"]) != (change.get("due"), "" if change.get("due") else change["version"]):
+                continue
+            was, had = about(old.get("event", ""))
+            if was == subject and kinds and kinds <= had:
+                change["id"] = old["id"]
+                current.add(old["id"])
+                break
+
+
+def scan(paths: list[str], wanted: set[str], skip: Path | None = None) -> tuple[dict[str, list[str]], list[str]]:
+    """Where each name appears in your files, and what could not be read. A line that says the name was replaced is marked so.
     Files that look like credentials are never opened.
     The folder in skip (the tool's own record) is never read, so the record cannot count as your code."""
     hits: dict[str, list[str]] = {}
-    if not wanted:
-        return hits
+    unread: list[str] = []
     skip = skip.resolve() if skip else None
-    pattern = re.compile(r"(?<![\w])(" + "|".join(sorted(map(re.escape, wanted), key=len, reverse=True)) + r")(?!\w|-\d(?!\d{7}))")
+    pattern = re.compile(r"(?<![\w])(" + ("|".join(sorted(map(re.escape, wanted), key=len, reverse=True)) or "(?!)") + r")(?!\w|-\d(?!\d{7}))")
     for start in paths:
-        root = Path(start).expanduser()
+        root = Path(os.path.abspath(Path(start).expanduser()))
         if not root.exists():
             sys.exit(f"--against path not found: {root}")
-        walk = [(str(root.parent), [], [root.name])] if root.is_file() else os.walk(root)
+        walk = [(str(root.parent), [], [root.name])] if root.is_file() else os.walk(root, onerror=lambda error: unread.append(str(error.filename)))
         for folder, dirs, files in walk:
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not SECRET.search(d) and Path(folder, d).resolve() != skip]
             for name in files:
@@ -359,9 +451,11 @@ def scan(paths: list[str], wanted: set[str], skip: Path | None = None) -> dict[s
                     continue
                 try:
                     if path.stat().st_size > 1_000_000:
+                        unread.append(str(path))
                         continue
                     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
                 except OSError:
+                    unread.append(str(path))
                     continue
                 for number, line in enumerate(lines, 1):
                     for found in pattern.findall(line):
@@ -370,7 +464,7 @@ def scan(paths: list[str], wanted: set[str], skip: Path | None = None) -> dict[s
                         place = f"{path}:{number}{PAST if past else ''}"
                         if place not in hits.setdefault(found, []):
                             hits[found].append(place)
-    return hits
+    return hits, unread
 
 
 def builds(paths: list[str]) -> dict[str, str]:
@@ -438,29 +532,27 @@ def surface_of(text: str, subject: str, away: dict[str, str]) -> str | None:
                  if name in away and (subject == "claude-code" or name in generic) and pattern.search(text)), None)
 
 
-def reopen(record: dict, window: list[dict]) -> list[tuple[dict, dict]]:
-    """A later release can undo a change you already acted on. Open that change again, once for each undoing."""
-    closed = {c["id"]: c for round_ in record["history"] for c in round_["changes"]}
-    known = {**closed, **record["changes"]}
-    pairs = []
+def reopen(record: dict, window: list[dict]) -> None:
+    """A later release can undo a change you already acted on. Open a copy of that change, once for each undoing.
+    The settled one stays in the history as it was, and the copy carries what was decided, when and why."""
+    known = {**{c["id"]: c for round_ in record["history"] for c in round_["changes"]}, **record["changes"]}
     for undo in window:
         cited = ADDED_IN.search(undo["text"])
         if not (cited or UNDOES.match(undo["text"])):
             continue
         names = names_in(undo["text"])
-        for target in known.values():
+        for target in list(known.values()):
             if target["id"] == undo["id"] or target.get("disposition") not in ("applied", "deferred"):
                 continue
             if undo["id"] in target.get("undone_by", []) or not names & names_in(target["text"]):
                 continue
             if key(target["version"]) != key(cited.group(1)) if cited else key(target["version"]) >= key(undo["version"]):
                 continue
-            was = f"{target['disposition']}: {target.get('reason', '')}".rstrip(": ")
-            target.update(disposition="test", reason=f"{undo['version']} ({undo['id']}) undoes this. Was {was}",
-                          on=str(datetime.date.today()), undone_by=[*target.get("undone_by", []), undo["id"]])
-            record["changes"][target["id"]] = target
-            pairs.append((target, undo))
-    return pairs
+            was = {k: target.get(k, "") for k in ("disposition", "reason", "on")}
+            again = copy.deepcopy(target)
+            again.update(disposition="test", reason=f"{undo['version']} ({undo['id']}) undoes this: {undo['text'][:300]}",
+                         on=str(datetime.date.today()), undone_by=[*target.get("undone_by", []), undo["id"]], was=[*target.get("was", []), was])
+            known[again["id"]] = record["changes"][again["id"]] = again
 
 
 def says_nothing(text: str) -> bool:
@@ -471,28 +563,48 @@ def is_open(change: dict) -> bool:
     return change.get("disposition") in OPEN
 
 
+def reopened(change: dict) -> bool:
+    return is_open(change) and bool(change.get("undone_by"))
+
+
 def only_named(change: dict) -> bool:
     """True when no hit is a live use for certain: each line says the name was replaced, or is prose using a plain word."""
     return all(place.endswith(PAST) or (name.isalpha() and name.islower() and re.search(r"\.md:\d+$", place))
                for name, places in change["touches"].items() for place in places)
 
 
-def show(change: dict, width: int) -> None:
-    width = max(width, 1000) if rank(change) <= 1 else width  # never cut a breaking or undone change
-    text = change["text"] if len(change["text"]) <= width else change["text"][: width - 3] + "..."
+def show(change: dict, width: int | None) -> None:
+    """One change. With no width, all of it: every changed line of a page and every place a name appears."""
+    width = max(width, 1000) if width and rank(change) <= 1 else width  # never cut a breaking or undone change
+    whole = not width or len(change["text"]) <= width
+    text = change["text"] if whole else change["text"][: width - 3] + "..."
     section = change.get("due") or change["section"]
     label = f"[{section}] " if section else ""
     source = change.get("source")
     print(f"  {change['id']}  {source if source in ('news', 'page') or source == 'docs' and change.get('due') else change['version']}  {label}{text}")
     if change.get("link"):
         print(f"           {change['link']}")
+    if width and shortened(change, width):
+        print(f"           shortened: read all of it with show, ID {change['id']}")
+    for verb, lines in change.get("lines", {}).items() if not width else ():
+        for line in lines:
+            print(f"           {verb}: {line}")
     for name, places in change.get("touches", {}).items():
         # One line that may still use it and one that says it was replaced: together they show which it is.
         past = [place for place in places if place.endswith(PAST)]
         live = [place for place in places if place not in past]
         places = live[:1] + past[:1] + live[1:] + past[1:]
-        more = f" (+{len(places) - 2} more)" if len(places) > 2 else ""
-        print(f"           {'named: ' if change.get('group') == 'named' else 'touches '}{name}: {', '.join(places[:2])}{more}")
+        more = f" (+{len(places) - 2} more)" if width and len(places) > 2 else ""
+        print(f"           {'named: ' if change.get('group') == 'named' else 'touches '}{name}: {', '.join(places[:2] if width else places)}{more}")
+    for was in change.get("was", []):
+        print(f"           you settled it as {was['disposition']} on {was['on']}: {was['reason']}")
+    if change.get("undone_by") or not width and change.get("disposition"):
+        print(f"           {change['disposition']}: {change.get('reason', '')}")
+
+
+def shortened(change: dict, width: int = 700) -> bool:
+    """True when a list shows only part of a changed page."""
+    return any(len(lines) > 3 for lines in change.get("lines", {}).values()) or bool(change.get("lines")) and len(change["text"]) > width
 
 
 def delta(args) -> int:
@@ -522,75 +634,120 @@ def delta(args) -> int:
     manual = args.docs or record.get("docs")
     own = source == SUBJECTS.get(args.subject, (None, None))[1]
     shelf = manual or (DOCS.get(args.subject) if own else None)
+    # Each source is read from where that source was last covered, not from the baseline. A source that failed, was turned
+    # off or was not known yet is still owed the releases that were closed without it.
+    history = record["history"]
+    began = min(start, history[0]["from"] if history else start, key=key)
+    covered, read = record.setdefault("covered", {}), record.setdefault("read", {})
+    owed = []
     compared = "NOT CHECKED: no documentation read"
     documented = "NOT CHECKED: no documentation given. Pass --docs with a file or an https URL"
+    texts, moved = {}, []
     if shelf == "none":
         documented = "NOT CHECKED: turned off with --docs none"
     elif shelf:
-        shelves, texts, missed = [shelf] if isinstance(shelf, str) else list(shelf), [], []
-        for one in shelves:
+        missed, extra, pages, late = [], {}, 0, []
+        for one in [shelf] if isinstance(shelf, str) else shelf:
             try:
-                texts.append(read_source(one))
+                texts[one] = read_source(one)
             except (OSError, ValueError) as error:
                 missed.append(f"could not read {one} ({getattr(error, 'reason', None) or error})")
-        extra, pages = [], 0
-        for text in texts:
-            more, count = read_docs(text, "\n".join(c["text"] for c in everything), start, latest)
-            extra, pages = extra + more, pages + count
-        window += extra
-        documented = (f"read, {pages} page{'s' * (pages != 1)}: {sum(bool(c.get('due')) for c in extra)} with a day still ahead, "
-                      f"{sum(not c.get('due') for c in extra)} naming something the notes leave out") if texts else ""
-        if missed:
-            documented = "; ".join(filter(None, [documented, f"NOT CHECKED: {', '.join(missed)}"]))
-            compared = "NOT CHECKED: part of the documentation could not be read"
-        else:
-            moved, compared = compare_docs(args.subject, shelves, texts, latest)
+                continue
+            since = min(start, covered.get(one, began), key=key)
+            if key(since) < key(start):
+                late.append(f"{one} from {since}")
+            more, count = read_docs(texts[one], "\n".join(c["text"] for c in everything), since, latest)
+            pages += count
+            for change in more:
+                extra.setdefault(change["id"], {**change, "from": one})
+            read[one] = latest
+        settled_before(list(extra.values()), {**{c["id"]: c for round_ in history for c in round_["changes"]}, **record["changes"]})
+        window += extra.values()
+        documented = (f"read, {pages} page{'s' * (pages != 1)}: {sum(bool(c.get('due')) for c in extra.values())} with a day still ahead, "
+                      f"{sum(not c.get('due') for c in extra.values())} naming something the notes leave out") if texts else ""
+        if late:
+            documented += f". Read further back than {start}, to cover what an earlier round missed: {', '.join(late)}"
+        if texts:
+            moved, compared = compare_docs(args.subject, texts, latest)
             window += moved
+        if missed:
+            gap = f"NOT CHECKED: {', '.join(missed)}"
+            documented, compared = "; ".join(filter(None, [documented, gap])), "; ".join([compared, gap] if texts else [gap])
+            owed += missed
+    if not texts:
+        owed = owed or ["documentation"]
     feed = args.news or record.get("news") or (NEWS.get(args.subject) if own else None)
     announced = "NOT CHECKED: no announcements given. Pass --news with an RSS file or an https URL"
+    told = {}
+    if feed in (None, "none"):
+        owed.append("announcements")
     if feed == "none":
         announced = "NOT CHECKED: turned off with --news none"
     elif feed:
-        told, missed = {}, []
+        missed, today = [], datetime.date.today()
+        recent = oldest = today - datetime.timedelta(days=RECENT)
         for one in [feed] if isinstance(feed, str) else feed:
+            # Reach back to the last day this source was read, or to the first round, when that is longer ago.
+            last = covered.get(one) or (history[0]["on"] if history else None)
+            since = min(recent, datetime.date.fromisoformat(last)) if last else recent
             try:
-                told.update({c["id"]: c for c in read_news(one, read_source(one), latest)})
+                told.update({c["id"]: c for c in read_news(one, read_source(one), latest, since)})
+                read[one], oldest = str(today), min(oldest, since)
             except (OSError, ValueError, TypeError, ElementTree.ParseError) as error:
-                missed.append(f"NOT CHECKED: could not read {one} ({getattr(error, 'reason', None) or error})")
+                missed.append(f"could not read {one} ({getattr(error, 'reason', None) or error})")
         for change in told.values():
             if day := due(change["text"]):
                 change["due"] = day
         window += told.values()
-        announced = "; ".join([f"read, {len(told)} in the last {RECENT} days"] * (not missed or bool(told)) + missed)
-    wanted = {c["id"]: names_in(c["text"]) | set(c.pop("names", [])) | feature_in(c) for c in window}
-    # An unsettled page change that a newer reading of the page replaced is no longer there to settle.
+        span = f"in the last {RECENT} days" if oldest == recent else f"since {oldest}"
+        announced = "; ".join([f"read, {len(told)} {span}"] * (not missed or bool(told)) + [f"NOT CHECKED: {one}" for one in missed])
+        owed += missed
+    # Documentation read again replaces what an earlier reading found and nobody settled. A day that has come is kept:
+    # it leaves the list of coming days because it happened, not because the page changed.
     current = {c["id"] for c in window}
-    if compared.startswith("compared"):
-        record["changes"] = {i: c for i, c in record["changes"].items()
-                             if c.get("source") != "page" or i in current or c.get("disposition")}
-    touched = scan(args.against, set().union(*wanted.values(), set()), state_file(args.subject).parent)
-    # Matches found against other files describe other code. Keep them only when this run checks nothing new.
-    target = sorted(str(Path(a).expanduser().resolve()) for a in args.against)
-    keep = not target or target == record.get("against")
+    today = str(datetime.date.today())
+    record["changes"] = {i: c for i, c in record["changes"].items() if i in current or c.get("disposition")
+                         or c.get("from") not in texts or c.get("due", today + "~") <= today}
+    # Everything still open is part of this run, whatever found it.
+    reopen(record, window)
+    window += [c for i, c in record["changes"].items() if i not in current and is_open(c)]
+    wanted = {c["id"]: names_in(c["text"]) | set(c.get("names", [])) | feature_in(c) for c in window}
+    touched, unread = scan(args.against, set().union(*wanted.values(), set()), state_file(args.subject).parent)
+    roots = [Path(os.path.abspath(Path(a).expanduser())) for a in args.against]
     # A change settled in an earlier round stays settled; close moved it into history.
-    closed = {c["id"]: c for round_ in record["history"] for c in round_["changes"]}
+    closed = {c["id"]: c for round_ in history for c in round_["changes"]}
     for change in window:
+        keep = ("disposition", "reason", "on", "undone_by", "was")
         if change["id"] not in record["changes"] and change["id"] in closed:
-            change.update({k: closed[change["id"]][k] for k in ("disposition", "reason", "on") if k in closed[change["id"]]})
+            change.update({k: closed[change["id"]][k] for k in keep if k in closed[change["id"]]})
             continue
         kept = record["changes"].get(change["id"], {})
-        change.update({k: kept[k] for k in ("disposition", "reason", "on") if k in kept})
-        found = {n: touched[n] for n in sorted(wanted[change["id"]]) if n in touched}
-        if found or (keep and kept.get("touches")):
-            change["touches"] = found or kept["touches"]
+        change.update({k: kept[k] for k in keep if k in kept})
+        # Files read in this run speak for themselves, also when they no longer hold the name. Older matches stand only
+        # where nothing was read: no --against, or a file that could not be opened this time.
+        old = {n: [p for p in places if not roots or p.startswith(tuple(f"{u}{end}" for u in unread for end in (":", os.sep)))]
+               for n, places in kept.get("touches", {}).items()}
+        found = {n: list(dict.fromkeys([*touched.get(n, []), *old.get(n, [])])) for n in sorted(wanted[change["id"]] | old.keys())}
+        change.pop("touches", None)
+        if found := {n: places for n, places in found.items() if places}:
+            change["touches"] = found
         record["changes"][change["id"]] = change
-    if target:
-        record["against"] = target
+    if roots:
+        searched = f"searched for shared names under {', '.join(args.against)}"
+        if unread:
+            searched += f"; NOT CHECKED: could not read {', '.join(unread[:3])}" + (f" and {len(unread) - 3} more" if len(unread) > 3 else "")
+            owed.append(f"{len(unread)} of your files")
+        # Folders passed last time and not this time: their matches are dropped, so say that nobody looked there.
+        if left := sorted(set(record.get("against", [])) - set(map(str, roots))):
+            searched += f"; not searched this time: {', '.join(left)}"
+        record.update(against=sorted(map(str, roots)), scanned=today)
+    else:
+        searched = "NOT CHECKED: pass --against" + (f". Matches below are from {record['scanned']}" if record.get("scanned") else "")
+        owed.append("your code")
     if args.without is not None:
         record["without"] = [] if args.without == ["none"] else args.without
     away = {} if args.all_surfaces else elsewhere(args.subject, record.get("without", []))
-    undone = reopen(record, window)
-    record.update(baseline=record["baseline"] or start, installed=here, latest=latest)
+    record.update(baseline=record["baseline"] or start, installed=here, latest=latest, owed=owed)
     if args.changelog:
         record["changelog"] = args.changelog
     if args.docs:
@@ -600,10 +757,12 @@ def delta(args) -> int:
 
     ships = builds(args.against)
     pending = [c for c in window if is_open(c)]
-    named = [c for c in pending if c.get("touches") and only_named(c)]
-    yours = [c for c in pending if c.get("touches") and c not in named]
-    dated = sorted((c for c in pending if c.get("due") and not c.get("touches")), key=lambda c: c["due"])
-    others = [c for c in pending if not c.get("touches") and not c.get("due")]
+    undone = [c for c in pending if reopened(c)]
+    fresh = [c for c in pending if not reopened(c)]
+    named = [c for c in fresh if c.get("touches") and only_named(c)]
+    yours = [c for c in fresh if c.get("touches") and c not in named]
+    dated = sorted((c for c in fresh if c.get("due", "") > today and not c.get("touches")), key=lambda c: c["due"])
+    others = [c for c in fresh if not c.get("touches") and c not in dated]
     kinds = {c["id"]: [k for k in ships if KINDS[k].search(c["text"])] for c in others}
     built = [c for c in others if kinds[c["id"]]]
     apart = {c["id"]: surface_of(c["text"], args.subject, away) for c in others if not kinds[c["id"]]}
@@ -621,6 +780,7 @@ def delta(args) -> int:
     ahead = " (update available)" if here and key(latest) > key(here) else ""
     print(f"{args.subject}: installed {here or 'unknown'}, latest {latest}{ahead}, looking from {start}")
     print(f"{len(window)} changes, {len(window) - len(pending)} already settled, {len(yours)} touch your code"
+          + (f", {len(undone)} open again" if undone else "")
           + (f", {len(named)} named in your files" if named else "")
           + (f", {len(built)} more about what you build ({', '.join(sorted(ships))})" if built else ""))
     if silent:
@@ -630,13 +790,12 @@ def delta(args) -> int:
     print(f"  documentation   {documented}")
     print(f"  its wording     {compared}")
     print(f"  announcements   {announced}")
-    print(f"  your code       {'searched for shared names under ' + ', '.join(args.against) if args.against else 'NOT CHECKED: pass --against'}")
+    print(f"  your code       {searched}")
     print("  the software    NOT CHECKED: notes and documentation are what the maker says. Only running old and new shows what it does")
     if undone:
         print("\nOPEN AGAIN: A LATER RELEASE UNDOES SOMETHING YOU SETTLED")
-        for target, undo in undone:
-            show(target, 400)
-            print(f"           undone by {undo['id']} in {undo['version']}: {undo['text'][:300]}")
+        for change in undone:
+            show(change, 400)
     if yours:
         print("\nTOUCHES YOUR CODE")
         for change in sorted(yours, key=rank):
@@ -690,7 +849,7 @@ def mark(args) -> int:
         if args.disposition not in BULK:
             sys.exit(f"'{args.ids}' settles many changes at once, so it takes only {', '.join(BULK)}. Nothing was marked.")
         idents = [i for i, c in record["changes"].items() if c.get("disposition") is None and c.get("group") != "yours"
-                  and rank(c) > 1 and (args.ids == "rest" or c.get("group") == "elsewhere")]
+                  and rank(c) > 1 and not shortened(c) and (args.ids == "rest" or c.get("group") == "elsewhere")]
     else:
         idents = args.ids.split(",")
         unknown = [i for i in idents if i not in record["changes"]]
@@ -701,6 +860,17 @@ def mark(args) -> int:
     save(record)
     left = sum(map(is_open, record["changes"].values()))
     print(f"{len(idents)} marked {args.disposition}; {left} open" + (". Run status to see them." if left and args.ids in ("rest", "elsewhere") else ""))
+    return 0
+
+
+def one(args) -> int:
+    record = load(args.subject)
+    known = {**{c["id"]: c for round_ in record["history"] for c in round_["changes"]}, **record["changes"]}
+    unknown = [i for i in args.ids.split(",") if i not in known]
+    if unknown:
+        sys.exit(f"No such change: {', '.join(unknown)}.")
+    for ident in args.ids.split(","):
+        show(known[ident], None)
     return 0
 
 
@@ -728,10 +898,15 @@ def close(args) -> int:
         sys.exit(f"{len(pending)} changes are still open, so the baseline stays at {record['baseline']}. Run status.")
     record["history"].append({"from": record["baseline"], "to": record["latest"], "on": str(datetime.date.today()),
                               "changes": list(record["changes"].values())})
+    # Only what was really read counts as covered. The next run reads the rest from where that source stopped.
+    record.setdefault("covered", {}).update(record.pop("read", {}))
+    owed = record.pop("owed", [])
     record.update(baseline=record["latest"], changes={})
     if snapshot(args.subject, waiting=True).is_file():
         os.replace(snapshot(args.subject, waiting=True), snapshot(args.subject))
     print(f"{args.subject}: baseline is now {record['baseline']}. Record: {save(record)}")
+    if owed:
+        print(f"Closed without: {'; '.join(owed)}. The next run that can read them starts from where they stopped.")
     return 0
 
 
@@ -765,6 +940,8 @@ def main() -> int:
     sub.add_argument("disposition", choices=DISPOSITIONS)
     sub.add_argument("reason")
     add("status", status)
+    sub = add("show", one)
+    sub.add_argument("ids", help="one ID or several joined with commas")
     add("close", close)
     args = top.parse_args()
     return args.run(args)

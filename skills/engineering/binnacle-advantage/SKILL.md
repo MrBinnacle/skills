@@ -22,7 +22,7 @@ It lists every change since the last look and puts first the ones that name some
 Release notes are never the whole update. Before you call it considered, answer all five:
 
 1. **What do the notes say?** The engine reads them and names the releases that say nothing.
-2. **What does the documentation say that the notes do not?** The engine compares them for `claude-code`, lists the maker's recent announcements, and from the second run shows every statement that was reworded. For another tool, add `--docs` and `--news` with a file or an https URL.
+2. **What does the documentation say that the notes do not?** The engine compares them for `claude-code`, lists the maker's recent announcements, and from the second run finds statements that were reworded. Where a list says it is shortened, `show <tool> <id>` prints the rest. For another tool, add `--docs` and `--news` with a file or an https URL.
 3. **What changes on a date, with no update at all?** Read every line under COMING ON A DATE.
 4. **What does it touch here?** Code by `--against`, and the live setup below.
 5. **Does it still work?** Run what they rely on, before and after. This is the only answer for a silent release, a server-side change, or a new default model: the tool's built-in instructions can change with the model and no note says so.
@@ -66,9 +66,9 @@ python <skill folder>/advantage.py mark <tool> <id,id> <applied|test|deferred|ir
 python <skill folder>/advantage.py close <tool>
 ```
 
-Once you have read the list, `mark <tool> rest irrelevant "reason"` settles what is left (`deferred` and `redundant` work too). It skips their own code, breaking changes and dated ones: each of those needs its own reason.
+Once you have read the list, `mark <tool> rest irrelevant "reason"` settles what is left (`deferred` and `redundant` work too). It skips their own code, breaking changes, dated ones and shortened pages: each of those needs its own reason.
 
-When a later release undoes something they applied, the engine opens it again under OPEN AGAIN. `test` keeps a change open. `close` moves the baseline forward only when nothing is open. If you are interrupted, run `delta` again: settled changes stay settled.
+When a later release undoes something they applied, the engine opens it again under OPEN AGAIN. The earlier decision stays in the history. `test` keeps a change open. `close` moves the baseline forward only when nothing is open, and names what the round never read. The next run that can read it starts from where that source stopped. If you are interrupted, run `delta` again: settled changes stay settled.
 
 ## Tell them
 
