@@ -65,6 +65,16 @@ const HUD_EYEBROW = ['15px', 'none', 'normal', '"IBM Plex Mono", ui-monospace, "
   // In a cloud session Claude Code stores the notes where neither mod looks (seen on 2.1.357)
   for (const f of ['mods/tips-anywhere/README.md', 'mods/binnacle-hud/README.md', 'site/hud.html', 'README.md'])
     ok(`${f} says heads-ups do not work in cloud sessions`, /cloud session/.test(read(f)));
+  // /clear is how a reader stops old Memory, and it also empties the HUD without asking (#787)
+  for (const f of ['README.md', 'site/index.html', 'site/hud.html']) {
+    const tips = read(f).split(/(?:run|use) (?:`|<code>)\/clear(?:`|<\/code>)/).slice(1);
+    ok(`${f} says /clear empties the HUD wherever it suggests /clear`,
+      tips.length > 0 && tips.every(t => /^[^]{0,250}empties the HUD/.test(t)));
+  }
+  // Instructions from #783 and #787 that this copy branch started without
+  for (const t of ['Since v4.5.0, the cursor then goes to the HUD field', '**`/clear` empties the HUD. Before you run it, copy out',
+    'gives the prompt any character that has no button in the HUD', 'The Log lasts until you leave the session or run `/clear`'])
+    ok(`the HUD README keeps "${t.slice(0, 48)}"`, read('mods/binnacle-hud/README.md').includes(t));
   ok('Tips Anywhere says how to open the session on the phone', read('mods/tips-anywhere/README.md').includes('run `/remote-control`'));
 
   // Text-only zoom: a reader who doubles the text size must not have to scroll sideways
