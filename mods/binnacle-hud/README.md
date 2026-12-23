@@ -136,7 +136,7 @@ The mod's `tsconfig.json` extends `.claude-plugin/types/tsconfig.json`, which is
 | `/hud narrow strip` | When the window has no room for the side panel, shows the full HUD above the prompt. |
 | `/log` | Asks for a thought in Claude Code's question dialog. |
 
-In Claude Code's terminal, the side panel needs fullscreen (`/tui fullscreen`) and a window at least 110 columns wide. The panel also shows in the Claude Desktop app, in the Code tab of a session that runs on your own computer. It was seen there on Windows with HUD v4.4.0. Its keys, focus and dialogs have not been checked in Desktop. A click on the panel also puts the cursor in the field.
+In Claude Code's terminal, the side panel needs fullscreen (`/tui fullscreen`) and a window at least 110 columns wide. The panel also shows in the Claude Desktop app, in the Code tab of a session that runs on your own computer. It was seen there on Windows with HUD v4.4.0. Its keys, focus and dialogs have not been checked in Desktop. In the terminal, a click on the panel also puts the cursor in the field.
 
 **While Claude is replying:** in v4.3.5, Claude Code holds `/hud` until the reply ends. What you type before then goes to the prompt, and Enter sends it to Claude. Since v4.4.0, `/hud` opens at once. In either version, type a thought only when the panel says "enter keeps it in Log".
 

@@ -158,7 +158,7 @@ Too early to send. Too good to forget. Keep a thought in the Log without startin
 
 A solid arrow is a step that can happen. A dashed arrow depends on a rule. The double box is a confirmation you answer. The horizontal line is where the agent's context begins. The arrows show what the HUD does. They do not show whether Claude can read Claude Code's Memory question. These are diagrams, not screenshots.
 
-**Before you install it,** read [what the HUD sends and keeps](#what-binnacle-hud-sends-and-keeps). In Claude Code's terminal, the side panel needs fullscreen and a window at least 110 columns wide. The panel also shows in the Claude Desktop app's Code tab, seen on Windows; its keys and dialogs have not been checked there. In Claude Code, the heads-ups are off until you turn them on; once on, they go to Claude without asking you. In Pi, the observer makes extra calls to your model until you turn it off. If you used Pi with HUD v4.3.0 to v4.3.4, its saved notes can hold private `!!` output.
+**Before you install it,** read [what the HUD sends and keeps](#what-binnacle-hud-sends-and-keeps). In Claude Code's terminal, the side panel needs fullscreen and a window at least 110 columns wide. The panel also shows in the Claude Desktop app's Code tab, seen on Windows with v4.4.0; its keys and dialogs have not been checked there. In Claude Code, the heads-ups are off until you turn them on; once on, they go to Claude without asking you. In Pi, the observer makes extra calls to your model until you turn it off. If you used Pi with HUD v4.3.0 to v4.3.4, its saved notes can hold private `!!` output.
 
 ## See a guard fire
 
