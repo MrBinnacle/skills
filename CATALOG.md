@@ -180,7 +180,7 @@ Choose a card by the problem you need to solve. You can read the instructions an
 
 | Card | What it does |
 |---|---|
-| [`binnacle-advantage`](skills/engineering/binnacle-advantage/SKILL.md) | **Put an update to work.** Shows which changes touch your own code, then turns the best one into a working improvement in your project. |
+| [`binnacle-advantage`](skills/engineering/binnacle-advantage/SKILL.md) | **Put an update to work.** Finds release notes that mention names in your code and points to the matching files and lines. The skill then guides your agent through choosing, building and testing a possible improvement. |
 
 ### Boundaries and handoffs
 

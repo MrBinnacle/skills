@@ -122,7 +122,7 @@ In released v4.4.0 on Claude Code 2.1.346 (Windows, scripted local gateway), kep
 
 ## See a guard fire
 
-With Pi installed, clone the repository and run the demo from its root. It needs no API key and takes a few seconds.
+With Pi, Node.js and npm available in your terminal, clone the repository and run the demo from its root. It needs no API key and takes a few seconds.
 
 ```sh
 git clone https://github.com/MrBinnacle/skills.git

@@ -125,9 +125,9 @@
 <p class="fine">One Python file · Python 3.10+ · Internet required<br>No Binnacle installation, account or AI model required.</p>
 </div>
 <article aria-label="Recorded result">
-<div class="eyebrow">Binnacle Advantage · Recorded run · Dec 16, 2026</div>
+<div class="eyebrow">Binnacle Advantage · Reproduced Dec 21, 2026</div>
 <div class="counts"><div><b>1,756</b>changelog entries</div><span>→</span><div><b>10</b>entries with matching code identifiers</div></div>
-<p class="fine">Claude Code 2.1.332–2.1.351 · Two released Binnacle mods<br>198 additional entries related to mods or plugins.</p>
+<p class="fine">Claude Code 2.1.332–2.1.351 · Two released Binnacle mods<br>198 additional entries related to mods or plugins.<br><a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/binnacle-advantage/EVIDENCE.md#recorded-runs-shown-on-the-site">How to reproduce these counts</a></p>
 <div class="paper"><div class="eyebrow">2.1.334 &nbsp; / &nbsp; a20ad72</div>
 <h3>One name, three hits</h3>
 <code>autoFocus</code> appears in a change to <code>Client</code>. Where does your code use it?
@@ -138,7 +138,7 @@
 <p>Line 496 sets a property on <code>Input</code>. Line 513 and <code>tests/actions.test.tsx</code> line 130 are comments. Check whether the change to <code>Client</code> affects <code>Input</code> before editing anything.</p>
 <p class="fine">Source excerpts from the recorded revision, shortened for display. <a href="https://github.com/MrBinnacle/skills/blob/c403ed63cf1a999632252d1610cdfe4a90f3b9f7/mods/binnacle-hud/hooks/register.tsx#L496">Inspect the source</a></p></details></div>
 <p class="warning">2.1.351, 2.1.350: the notes do not say what changed. That is not evidence that nothing did.</p>
-<details><summary>Read the recorded Claude Code output</summary><pre>$ python advantage.py delta claude-code --since 2.1.332 --against mods
+<details><summary>Read the recorded Claude Code output</summary><pre>$ python3 advantage.py delta claude-code --since 2.1.332 --against mods --changelog cl-to-2.1.351.md --installed 2.1.351
 
 claude-code: installed 2.1.351, latest 2.1.351, looking from 2.1.332
 1756 changes, 0 already settled, 10 touch your code, 198 more about what you build (mod, plugin)
@@ -150,8 +150,8 @@ TOUCHES YOUR CODE
 <details><summary>See a one-line Pi example</summary><pre>$ cat mine/brief.ts
 export default (pi) =&gt; { pi.on(&quot;before_agent_start&quot;, async (e, ctx) =&gt; ({ systemPrompt: ctx.getSystemPrompt() + &quot;\nBe brief.&quot; })) }
 
-$ python advantage.py delta pi --since 1.9.1 --against mine
-pi: installed unknown, latest 1.10.0, looking from 1.9.1
+$ python3 advantage.py delta pi --since 1.9.1 --against mine --changelog pi-to-1.10.0.md --installed 1.10.0
+pi: installed 1.10.0, latest 1.10.0, looking from 1.9.1
 15 changes, 0 already settled, 1 touch your code
 
 TOUCHES YOUR CODE
@@ -260,7 +260,7 @@ python ./advantage.py delta pi --since 1.9.1 --against './mine'</pre></noscript>
         <p class="shot-link"><a href="https://github.com/MrBinnacle/skills/blob/main/mechanisms/verify-gate/demo-dark.svg">Open the demo picture full size</a></p>
         <figcaption>The pictures are one run of that command, drawn by <a href="https://github.com/MrBinnacle/skills/blob/main/mechanisms/verify-gate/render-demo.mjs"><code>render-demo.mjs</code></a>. Pi’s agent loop, its edit and bash tools, npm test and the extension are real. The model’s replies are scripted, so the demo needs Pi and no API key; this picture is from Pi 1.5.0. It has run on Windows only.</figcaption>
       </figure>
-      <p>With Pi installed, clone the repository and run the demo from its root. It needs no API key and takes a few seconds.</p>
+      <p>With Pi, Node.js and npm available in your terminal, clone the repository and run the demo from its root. It needs no API key and takes a few seconds.</p>
       <div class="commands">
         <kbd>git clone https://github.com/<wbr>MrBinnacle/skills.git</kbd>
         <kbd>cd skills</kbd>
