@@ -20,7 +20,7 @@ The mod draws a side panel, the Binnacle HUD, next to the chat. The panel has th
 
 ## Give Claude your Memory lines
 
-1. Type a line in the field. Press Tab to reach the actions, then press `a` to add the line to Memory.
+1. Type a line in the field. Press Tab to reach the actions, then press `a` to add the line to Memory. In the Claude Desktop app, click **to memory** instead, and use the buttons for the other steps too: `a` and `2` did nothing there in a test of v4.4.0.
    If you pressed Enter by habit, the line is in the Log. Press Tab, then `p`, to copy the newest Log thought into Memory. The Log keeps it.
 2. To remove a line, press its number. With more than nine lines, `0` removes the last one.
    Since v4.5.0, the cursor then goes to the HUD field, so you can type the new wording at once. To remove another line, press Tab first. In v4.4.0 and earlier, press Tab to return to the field before you type. Otherwise your text goes to Claude's prompt, and Enter sends it. In every version, a stray key on the HUD's actions goes to Claude's prompt, and so does text typed after a Send or Withdraw dialog.
@@ -136,7 +136,7 @@ The mod's `tsconfig.json` extends `.claude-plugin/types/tsconfig.json`, which is
 | `/hud narrow strip` | When the window has no room for the side panel, shows the full HUD above the prompt. |
 | `/log` | Asks for a thought in Claude Code's question dialog. |
 
-In Claude Code's terminal, the side panel needs fullscreen (`/tui fullscreen`) and a window at least 110 columns wide. The panel also shows in the Claude Desktop app, in the Code tab of a session that runs on your own computer. It was seen there on Windows with HUD v4.4.0. Its keys, focus and dialogs have not been checked in Desktop. In the terminal, a click on the panel also puts the cursor in the field.
+In Claude Code's terminal, the side panel needs fullscreen (`/tui fullscreen`) and a window at least 110 columns wide. The panel also shows in the Claude Desktop app, in the Code tab of a session that runs on your own computer. It was tested there on Windows with HUD v4.4.0, and its buttons and dialogs worked. Click the buttons: the two shortcut keys tried, `a` and `2`, did nothing. In a Claude project thread that runs on your computer, the panel appeared in one thread and not in another. In the terminal, a click on the panel also puts the cursor in the field.
 
 **While Claude is replying:** in v4.3.5, Claude Code holds `/hud` until the reply ends. What you type before then goes to the prompt, and Enter sends it to Claude. Since v4.4.0, `/hud` opens at once. In either version, type a thought only when the panel says "enter keeps it in Log".
 
@@ -210,17 +210,17 @@ On 2026-12-23, HUD v4.4.0 and the v4.5.0 code went through the same steps on Cla
 
 - **Real terminal, on Linux, with a real model:** both versions kept a thought with Enter, left Memory unsent after **Not now**, and showed "In Claude's instructions" after **Send** and the next message. Esc returned the cursor to the prompt. After a resume, the Log was empty and the HUD said "Can't confirm Memory." One thing differed: after a Memory line was removed, the next words typed went to Claude's prompt in v4.4.0 and to the HUD field in v4.5.0.
 - **Simulated Desktop drawing:** the mod's own tests pass with the panel drawn for Claude Desktop. This does not run the app.
-- **Real Claude Desktop:** the panel was seen in a session on Windows with v4.4.0. Nothing was pressed or typed as part of a test, and v4.5.0 has not been run there.
+- **Real Claude Desktop, on Windows, with a real model:** a script worked the v4.4.0 panel once, in a new session in the Code tab. **keep**, **to memory**, **Not now**, **Send**, **withdraw** and **remove** all worked as buttons. A test mod recorded what Claude Code gave the model: the approved line was in the instructions for the next message and gone after the withdrawal, and the Log line was in none of the three requests. With a panel button focused, `a` did nothing on two tries and `2` on one. After a line was removed, the next words typed went to the HUD field. v4.5.0 has not been run there.
 
 These are not verified:
 
-- The HUD's keys, focus, Memory dialogs and resumed sessions in the Claude Desktop app.
+- In the Claude Desktop app: v4.5.0, resumed sessions, heads-ups, and the shortcut keys other than `a` and `2`.
 - The row leaving the band in a live session with this mod, and a real note riding with a message.
 - How often Claude follows an instruction planted in a heads-up.
 - Whether the side agent offers fewer notes over time. It counts each message sent while its note is open and unanswered, and after a run of them it holds back later notes. With the row hidden, no note is ever answered, so every open note counts. A mod cannot answer for you, because it cannot write another plugin's store.
 - Whether the row's headline is always the note's line word for word. If it is not, the row stays above the prompt, and the note is still listed and sent.
 
-- Memory with a real model.
+- Whether a real model acts on a Memory line. With a real model, only that the line was in its instructions was checked.
 - Memory in a request after a real compaction, from `/compact` or an automatic one. That the lines survive follows from the system prompt not being compacted; it was not observed.
 - Other ways to resume or copy a session, such as a fork, and any of these cases on another Claude Code version.
 - That the model read the lines. The status rests on the mod's hook adding them to the memory section, which is not proof that the model read them.
