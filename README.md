@@ -79,7 +79,9 @@ Start with a new release or technological advancement. Investigate what changed,
 
 The objective is to get something working better than before.
 
-**Try it without installing it.** Advantage is one Python file. It needs Python 3.10 or newer and an internet connection, and no account or AI model. Change `2.1.332` to the Claude Code version you last looked at, and the path to your project:
+**Start with the version you last looked at.** Advantage lists what changed after it. `2.1.332` in these examples works as written; change it if you know the version you last looked at.
+
+With nothing installed, Advantage is one Python file. It needs Python 3.10 or newer and an internet connection, and no account or AI model:
 
 ```sh
 curl -fLO https://raw.githubusercontent.com/MrBinnacle/skills/v4.5.0/skills/engineering/binnacle-advantage/advantage.py
@@ -88,19 +90,23 @@ python3 advantage.py delta claude-code --since 2.1.332 --against path/to/your/pr
 
 In Windows PowerShell, type `curl.exe` for `curl` and `python` for `python3`.
 
-It lists the changes that mention names in your code, with the file and line. For Claude Code it also reads the documentation and the maker's announcements, and lists what changes or ends on a date. When we ran it on Claude Code 2.1.352 to 2.1.356, the release notes did not say that the advisor tool turns off on January 5, 2027. The documentation did, and Advantage listed it. Each run also says what it could not check.
-
-A match is a place to look, not proof that you are affected. We have not yet recorded a run that implemented and verified an improvement. The [Advantage evidence](skills/engineering/binnacle-advantage/EVIDENCE.md) says what was tested.
-
-**With the skill installed,** your agent runs that file, picks what matters to your project and helps you put it to work. The first time, say which version you last looked at: in Claude Code, `/mrbinnacle-engineering:binnacle-advantage just look, since 2.1.332`. Without one, a first run starts from the version you have installed, so it can find little if you are up to date. After you close a round, the next run starts where that one stopped. In Pi, use `/skill:binnacle-advantage` with a Pi version. `just look` leaves your project files alone; leave it out, or name a goal such as `reduce my agent operating costs`, to put a change to work.
-
-It comes with the engineering skills:
+With the skill, your agent runs that file, picks what matters to your project and helps you put it to work. Install it with the engineering skills, run `/reload-plugins`, then ask:
 
 ```text
 /plugin install mrbinnacle-engineering --marketplace https://github.com/MrBinnacle/skills.git
 ```
 
-The [Pi package](#pi) includes it. For an older Claude Code, see [the install steps](#claude-code).
+```text
+/mrbinnacle-engineering:binnacle-advantage just look, since 2.1.332
+```
+
+`just look` leaves your project files alone. To put a change to work, name a goal instead, such as `reduce my agent operating costs, since 2.1.332`. In Pi, the [package](#pi) includes the skill: `/skill:binnacle-advantage just look, since 1.9.1`, with a Pi version. For an older Claude Code, see [the install steps](#claude-code).
+
+**An almost empty first list usually means no earlier version was given.** A first run without one starts from the version you have installed, so there is little left to show. Add an earlier version and run it again: you get the full list. If it says 0 touch your code, no change names anything in the files you chose; the list of changes and dates is still there to read. After you close a round, the next run starts where that one stopped.
+
+Advantage lists the changes that mention names in your code, with the file and line. For Claude Code it also reads the documentation and the maker's announcements, and lists what changes or ends on a date. When we ran it on Claude Code 2.1.352 to 2.1.356, the release notes did not say that the advisor tool turns off on January 5, 2027. The documentation did, and Advantage listed it. Each run also says what it could not check.
+
+A match is a place to look, not proof that you are affected. We have not yet recorded a run that implemented and verified an improvement. The [Advantage evidence](skills/engineering/binnacle-advantage/EVIDENCE.md) says what was tested.
 
 ### Command examples
 
@@ -118,8 +124,13 @@ Use these commands in Claude Code. In Pi, replace everything before the skill na
 /binnacle-discovery:reconsider our decision not to support Windows
 /binnacle-discovery:reconsider the admission policy
 /binnacle-discovery:reconsider given the latest release, does this constraint still make sense?
+```
 
+For Advantage, start with the version. The others follow on from that first look:
+
+```text
 /mrbinnacle-engineering:binnacle-advantage just look, since 2.1.332
+
 /mrbinnacle-engineering:binnacle-advantage what can we now stop maintaining ourselves?
 /mrbinnacle-engineering:binnacle-advantage apply the latest advancements across my active projects
 /mrbinnacle-engineering:binnacle-advantage reduce my agent operating costs
@@ -252,7 +263,7 @@ This recipe follows [Pi 1.7.0's documented package filters](https://github.com/e
 
 Claude Code ships with its heads-up notes off. If you [turn them on](mods/binnacle-hud/README.md#heads-ups-reach-claude-with-no-key-press), the mod gives them to Claude automatically and has no setting to stop that; the checks behind them use your plan or API credit. In a Claude Code cloud session, the notes did not reach the mod. If you would rather read each note before Claude does, do not install this version. In Pi, the HUD does not automatically forward notes in its default `panel` mode. The HUD omits saved note headlines from observer input and still checks exact repeats locally. A reworded repeat can still be raised, including in forward mode after the first note was dismissed. Unless you turn it off, Pi's observer makes extra calls to your session's model, which can use your provider's quota or credit. `/hud observer off` stops new reviews.
 
-The Log and the Memory draft belong to one session, and a copy of a Pi session can keep both. In Pi, a Send lasts for one window, until its session starts again, and each window needs its own Send. While the v4.4.0 HUD is loaded, it asks Pi to stop automatic cache refreshes. This does not change ordinary request caching or global settings. Another extension can override the decision, and a refresh already in flight cannot be recalled. This can increase the cost or latency of a later request. Pi saves the Log, Memory draft and notes in its session file. By default the agent's shell tool has the path to that file. The agent can read saved text into its requests; the observer can then read the resulting tool output. Forget does not erase earlier records. If you used v4.3.5 or earlier, Pi can send old Memory lines again when the HUD is removed or downgraded, so start a new session first. In Claude Code, a resumed session can keep sending Memory you approved earlier, and the HUD cannot list or withdraw it. To stop using it, start a new session or run `/clear`.
+The Log and the Memory draft belong to one session, and a copy of a Pi session can keep both. In Pi, a Send lasts for one window, until its session starts again, and each window needs its own Send. While the HUD is loaded, it asks Pi to stop automatic cache refreshes. This does not change ordinary request caching or global settings. Another extension can override the decision, and a refresh already in flight cannot be recalled. This can increase the cost or latency of a later request. Pi saves the Log, Memory draft and notes in its session file. By default the agent's shell tool has the path to that file. The agent can read saved text into its requests; the observer can then read the resulting tool output. Forget does not erase earlier records. If you used v4.3.5 or earlier, Pi can send old Memory lines again when the HUD is removed or downgraded, so start a new session first. In Claude Code, a resumed session can keep sending Memory you approved earlier, and the HUD cannot list or withdraw it. To stop using it, start a new session or run `/clear`.
 
 In released v4.4.0 on Claude Code 2.1.346 (Windows, scripted local gateway), kept Log thoughts were absent from the inspected request bodies and files under the test config folder. That is not a privacy guarantee: other versions, the phone and automatic compaction with a kept thought were not covered. Memory status reports prompt assembly, not delivery; in one test all six request attempts were rejected. Replaced and withdrawn Memory can remain in the transcript. A resumed or background-forked session can still send old approved Memory. In a live v4.4.0 test on 2.1.348, text typed right after removing a Memory line could go to Claude's prompt. Since v4.5.0, the cursor goes to the HUD field after a removal, so that text stays in the HUD. A stray key on the HUD's actions, and text typed after a Send or Withdraw dialog, still go to Claude's prompt. See [the host-specific limits](https://mrbinnacle.github.io/skills/hud.html#memory).
 
