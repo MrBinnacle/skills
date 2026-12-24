@@ -50,6 +50,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
+          package-manager-cache: false # package.json names npm but the repo keeps no lock file
 
       - name: Install Claude Code
         run: |
@@ -86,6 +87,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
+          package-manager-cache: false # package.json names npm but the repo keeps no lock file
 
       - name: Run journey.py on Claude Code 2.1.287
         run: |
