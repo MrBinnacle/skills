@@ -49,7 +49,7 @@ If the check still passes, it was not protecting you from that fault. The [`vacu
 - [Carry work across sessions](CATALOG.md#boundaries-and-handoffs). Session handoff.
 - [Set who decides when agents share work](skills/orchestration/README.md). Binnacle Orchestration, the `mrbinnacle-orchestration` plugin.
 - [Diagnose why a skill or hook did not run](skills/meta/README.md). Binnacle Skill Diagnostics, the `mrbinnacle-meta` plugin.
-- [Read Claude Code's notes on your phone](mods/tips-anywhere/README.md). Tips Anywhere, the `tips-anywhere` plugin, for Claude Code only. Claude Code ships with those notes off; the linked page shows how to turn them on.
+- [Read Claude Code's notes on your phone](mods/tips-anywhere/README.md). Tips Anywhere, the `tips-anywhere` plugin, for Claude Code only (tried on an iPhone with a sample note; a real one is not yet verified there). Claude Code ships with those notes off; the linked page shows how to turn them on.
 
 A skill is a method your agent follows, written in a Markdown file you can read first. A few also run scripts that come with them. A guard acts when your agent does something, such as finishing without a check. The HUD and Tips Anywhere add to the screen you work in. You can [install one set](#install) without the rest.
 
@@ -294,7 +294,7 @@ In released v4.4.0 on Claude Code 2.1.346 (Windows, scripted local gateway), kep
 | [`session-packet`](mechanisms/session-packet/) | Hands a session's state to the next one. | Pi |
 | [`binnacle-hud`](mechanisms/binnacle-hud/) | A panel for your thoughts, confirmed Memory and session observations. Send an open observer note yourself, or enable `forward` mode for eligible automatic delivery. | Pi |
 | [`binnacle-hud`](mods/binnacle-hud/README.md) | A side panel for your thoughts, confirmed Memory and Claude Code's built-in heads-ups. Copy a thought into your next prompt, and choose whether heads-ups go to Claude. | Claude Code |
-| [`tips-anywhere`](mods/tips-anywhere/README.md) | Brings Claude Code's "You should know" notes to the phone app. | Claude Code |
+| [`tips-anywhere`](mods/tips-anywhere/README.md) | Brings Claude Code's "You should know" notes to the phone app (tried on an iPhone with a sample note; a real one is not yet verified there). | Claude Code |
 | [Find a skill by task](CATALOG.md#find-a-skill-by-task) | False success checks, deployment verification, subagent research, session handoffs and more. | See each skill's page. |
 
 [mechanisms/](mechanisms/README.md) says what each guard fires on. Each mod's README says what it keeps and what it sends.

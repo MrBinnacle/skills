@@ -31,7 +31,7 @@
     {
       "name": "tips-anywhere",
       "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "mods/tips-anywhere", "ref": "v4.4.0", "sha": "1f8203518ba9ef21034041bded918e6834030477"},
-      "description": "A Claude Code mod, not a skill. Answer Claude Code's \"You should know\" heads-ups from your phone or tablet, with buttons. Those heads-ups are off until you turn them on; the README says how."
+      "description": "A Claude Code mod, not a skill. Answer Claude Code's \"You should know\" heads-ups from your phone or tablet, with buttons (tried on an iPhone with a sample note; a real one is not yet verified on a phone). Those heads-ups are off until you turn them on; the README says how."
     },
     {
       "name": "binnacle-hud",

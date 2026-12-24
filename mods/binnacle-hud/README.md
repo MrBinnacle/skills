@@ -174,7 +174,7 @@ On a phone, the Claude app does not draw the panel, but it does draw the questio
 
 The reply is "Kept in the Log." The reply never repeats the thought. In the HUD, the thought shows the word `phone`.
 
-If a keep fails, the HUD shows the submitted text beside the capture field, including in the collapsed strip. Failed attempts stay visible in session state even after later keeps, so you can recover them without replacing a newer draft. Once you have them, choose **Dismiss** (Tab, then `d`). A failed `/log` also replies that the save failed, without repeating the thought.
+If a keep fails, the HUD shows the submitted text beside the capture field, including in the collapsed strip. To retry a thought that is still in the field, keep it again: press Enter in the terminal, or choose **Keep in Log** in the Desktop app. It is not added twice. If it is no longer in the field, empty the field and choose **Edit copy** beside the failed thought to put it back, then keep it. A failed copy stays after later keeps, until you keep it or choose **Dismiss** (Tab, then `d`). A failed `/log` also replies that the save failed, without repeating the thought.
 
 If you type text after `/log`, the mod keeps nothing and asks you to use the dialog. Text after a command is part of the conversation.
 
