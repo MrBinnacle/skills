@@ -154,9 +154,9 @@ Too early to send. Too good to forget. Keep a thought in the Log without startin
 
 Not every instruction belongs in CLAUDE.md. Some principles are specific to the work in front of you. Memory gives those principles a place to live for the duration of a session.
 
+- **You finally reproduced the bug:** "The failure only occurs before the service restarts. Preserve that state."
 - **You're trying to ship, not redesign it again:** "Fix what would make this release fail a real user. Record everything else for later."
 - **You've become the project coordinator:** "Treat my attention as the scarce resource. Resolve ordinary decisions yourself. Bring me only consequential choices, with a recommendation."
-- **You finally reproduced the bug:** "The failure only occurs before the service restarts. Preserve that state."
 
 You see the exact lines and confirm them before Binnacle HUD adds them to the agent's instructions, and you can withdraw them. Your CLAUDE.md stays as it is. These are instructions, not controls: they don't block anything.
 
