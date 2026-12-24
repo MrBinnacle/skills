@@ -7,9 +7,9 @@
 
 # MRBINNACLE / skills
 
-Less prompting. Better plumbing.
+Check your coding agent's work before you accept it, see which new releases touch your code, and keep a thought without prompting. For Claude Code and Pi.
 
-Tools for thinking and working with coding agents, for Claude Code and Pi.
+Less prompting. Better plumbing.
 
 ## The check passed. The work was still broken.
 
@@ -32,8 +32,11 @@ the test safely, stop and explain why.
 
 If the check still passes, it was not protecting you from that fault. The [`vacuous-check`](skills/engineering/vacuous-check/SKILL.md) skill goes further: common ways a check passes when the work failed, and rules for writing one that fails when it should.
 
-**Two more you can try before installing anything here:**
+**More you can see before installing anything here:**
 
+- **Does your check pass when there was nothing to check?** [Try it in the browser](https://mrbinnacle.github.io/skills/check-demo.html).
+- **Did a skill help, or would the agent have managed anyway?** [Look at one recorded comparison](https://mrbinnacle.github.io/skills/skill-harness-demo.html) from [Skill Harness](https://github.com/MrBinnacle/skill-harness), a separate tool that runs the same task with a skill and without it.
+- **You had a thought while the agent was working.** [See how Binnacle HUD keeps it](https://mrbinnacle.github.io/skills/hud.html) without sending it.
 - **Claude Code shipped an update. Does it touch your code?** [Run one Python file](#binnacle-advantage) and get the changes that mention names in your project, with file and line.
 - **Your agent said "Done." Did it run the tests?** [Watch a guard send it back](#see-a-guard-fire) to run them, in Pi.
 
@@ -45,21 +48,21 @@ If the check still passes, it was not protecting you from that fault. The [`vacu
 - [Check work before accepting it](CATALOG.md#find-a-skill-by-task). Engineering skills, and [guards](#see-a-guard-fire) for Pi.
 - [Carry work across sessions](CATALOG.md#boundaries-and-handoffs). Session handoff.
 - [Set who decides when agents share work](skills/orchestration/README.md). Binnacle Orchestration, the `mrbinnacle-orchestration` plugin.
-- [Find out why a skill or hook never runs](skills/meta/README.md). Binnacle Skill Diagnostics, the `mrbinnacle-meta` plugin.
+- [Diagnose why a skill or hook did not run](skills/meta/README.md). Binnacle Skill Diagnostics, the `mrbinnacle-meta` plugin.
 - [Read Claude Code's notes on your phone](mods/tips-anywhere/README.md). Tips Anywhere, the `tips-anywhere` plugin, for Claude Code only. Claude Code ships with those notes off; the linked page shows how to turn them on.
 
-A skill is a method your agent follows, in one Markdown file you can read first. A guard acts when your agent does something, such as finishing without a check. The HUD and Tips Anywhere add to the screen you work in. You can [install one set](#install) without the rest.
+A skill is a method your agent follows, written in a Markdown file you can read first. A few also run scripts that come with them. A guard acts when your agent does something, such as finishing without a check. The HUD and Tips Anywhere add to the screen you work in. You can [install one set](#install) without the rest.
 
 ## Binnacle Discovery
 
-**Explore what you haven't considered.**
+**Find the option you missed, or check whether an old decision still holds.**
 
 Two skills in the `binnacle-discovery` plugin:
 
 - What Else? Discover overlooked possibilities, explanations and approaches. Try `/binnacle-discovery:what-else what could we do with what we already have?`
 - Reconsider. Find out whether the reasons behind an existing decision still hold. Try `/binnacle-discovery:reconsider do we still need our custom runner?`
 
-Invoke either skill when you need it, then ask in your own words. In Pi, use `/skill:what-else` or `/skill:reconsider`. Both are explicitly invoked, not always-on instructions.
+Invoke either skill when you need it, then ask in your own words. In Pi, use `/skill:what-else` or `/skill:reconsider`. Both run only when you call them.
 
 To get them, run this at the prompt of a Claude Code terminal session, version 2.1.275 or later:
 
@@ -69,15 +72,13 @@ To get them, run this at the prompt of a Claude Code terminal session, version 2
 
 The [Pi package](#pi) includes them. For an older Claude Code, see [the install steps](#claude-code).
 
-The What Else method helped drop an unsupported cost-waste flag. Reconsider narrowed a claim about guard coverage. Both methods were applied by hand. Neither skill has demonstrated superiority to asking a plain question. See the [What Else evidence](skills/discovery/what-else/EVIDENCE.md) and [Reconsider evidence](skills/discovery/reconsider/EVIDENCE.md) for host versions and test limits.
+In one session, sub-agents took 46.9% of the cost, and the plan was to flag that as waste. What Else asked what else would produce the same number. Useful parallel work would, so the flag was dropped. Reconsider was used on a decision that trusted two guards to stop a kind of instruction. The same text went down six routes, and three let it through. Both methods were applied by hand, not by running the installed skills. Neither skill has been shown to beat asking a plain question. See the [What Else evidence](skills/discovery/what-else/EVIDENCE.md) and [Reconsider evidence](skills/discovery/reconsider/EVIDENCE.md) for host versions and test limits.
 
 ## Binnacle Advantage
 
 **Your tools changed. See what that means for your work.**
 
-Start with a new release or technological advancement. Investigate what changed, identify what matters to your projects, and ask your agent to implement and verify useful improvements within your authorized environment.
-
-The objective is to get something working better than before.
+Claude Code, Pi or a library you use ships an update, and the notes run to pages. Advantage shows which changes mention names in your own code. For a library, give it the address of the changelog. Then your agent helps you put the best one to work and check it.
 
 **Start with the version you last looked at.** Advantage lists what changed after it. `2.1.332` in these examples works as written; change it if you know the version you last looked at.
 
@@ -89,6 +90,8 @@ python3 advantage.py delta claude-code --since 2.1.332 --against path/to/your/pr
 ```
 
 In Windows PowerShell, type `curl.exe` for `curl` and `python` for `python3`.
+
+The script downloads public release notes, documentation and announcements, and compares them with your files on your computer. It has no upload step. With the skill, your agent works with your files as it does in any session.
 
 With the skill, your agent runs that file, picks what matters to your project and helps you put it to work. Install it with the engineering skills, run `/reload-plugins`, then ask:
 
@@ -145,7 +148,7 @@ For Advantage, start with the version. The others follow on from that first look
 
 Your coding agent is working, and you have a thought. It does not need to become the next prompt. Binnacle HUD gives it a place beside the session.
 
-Too early to send. Too good to forget. Keep a thought in the Log without starting another agent turn; revisit it later and decide whether to send confirmed Memory.
+Too early to send. Too good to forget. Keep a thought in the Log without starting another agent turn; revisit it when you are ready. In Claude Code, copy it into your next prompt. To have your agent keep following a line, add it to Memory and confirm.
 
 **[See how Binnacle HUD works](https://mrbinnacle.github.io/skills/hud.html)** | Install: [Claude Code](mods/binnacle-hud/README.md#install-the-mod) or [Pi](#pi) | Use: [Claude Code](mods/binnacle-hud/README.md) or [Pi](mechanisms/binnacle-hud/README.md#use)
 
@@ -158,7 +161,7 @@ Too early to send. Too good to forget. Keep a thought in the Log without startin
 
 A solid arrow is a step that can happen. A dashed arrow depends on a rule. The double box is a confirmation you answer. The horizontal line is where the agent's context begins. The arrows show what the HUD does. They do not show whether Claude can read Claude Code's Memory question. These are diagrams, not screenshots.
 
-**Before you install it,** read [what the HUD sends and keeps](#what-binnacle-hud-sends-and-keeps). In Claude Code's terminal, the side panel needs fullscreen and a window at least 110 columns wide. The panel also works in the Claude Desktop app's Code tab, tested on Windows with v4.4.0. Click its buttons there: the two shortcut keys tried did nothing. In Claude Code, the heads-ups are off until you turn them on; once on, they go to Claude without asking you. In Pi, the observer makes extra calls to your model until you turn it off. If you used Pi with HUD v4.3.0 to v4.3.4, its saved notes can hold private `!!` output.
+**Before you install it,** read [what the HUD sends and keeps](#what-binnacle-hud-sends-and-keeps). In Claude Code's terminal, the side panel needs fullscreen and a window at least 110 columns wide. The panel also works in the Claude Desktop app's Code tab, tested on Windows with v4.4.0. Click its buttons there: the two shortcut keys tried did not work. In Claude Code, the heads-ups are off until you turn them on. Once they are on, a new install keeps them in the panel until you hand one to Claude; an install updated from v4.4.0 or earlier gives them to Claude without asking, until you switch Auto-route OFF. In Pi, the observer makes extra calls to your model until you turn it off. If you used Pi with HUD v4.3.0 to v4.3.4, its saved notes can hold private `!!` output.
 
 ## See a guard fire
 
@@ -183,7 +186,7 @@ The pictures are one run of that command, drawn by [`render-demo.mjs`](mechanism
 
 ### Try one skill before installing the collection
 
-Every skill is one Markdown file, listed by task in [the catalog](CATALOG.md#find-a-skill-by-task). Start with [`vacuous-check`](skills/engineering/vacuous-check/SKILL.md): read it, then ask your agent whether a check in your project can report success when the operation fails. Keep the review read-only until you decide whether to change the check.
+Every skill starts with a Markdown file you can read first, listed by task in [the catalog](CATALOG.md#find-a-skill-by-task). Start with [`vacuous-check`](skills/engineering/vacuous-check/SKILL.md): read it, then ask your agent whether a check in your project can report success when the operation fails. Keep the review read-only until you decide whether to change the check.
 
 The [Skills CLI](https://github.com/vercel-labs/skills/blob/v1.11.0/docs/commands.md#skills-use), version 1.11.0, can also print a ready-made prompt for just that skill:
 
@@ -191,11 +194,11 @@ The [Skills CLI](https://github.com/vercel-labs/skills/blob/v1.11.0/docs/command
 npx skills@1.11.0 use MrBinnacle/skills@v4.5.0 --skill vacuous-check
 ```
 
-It fetches the skill into a temporary directory and prints a prompt. It does not start an agent or install the collection. Read the prompt before giving it to an agent. The same command was run on Linux on 2026-12-23 with the v4.4.0 tag.
+It fetches the skill into a temporary directory and prints a prompt. It does not start an agent or install the collection. Read the prompt before giving it to an agent. That command was last run on 2026-12-23, on Linux, with the older v4.4.0 tag.
 
 ### Claude Code
 
-These commands install the engineering skills, `vacuous-check` and Binnacle Advantage among them.
+These commands install all 11 engineering skills, `vacuous-check` and Binnacle Advantage among them. If you only want `vacuous-check`, [use that one alone](#try-one-skill-before-installing-the-collection).
 
 Run these one at a time. Claude Code reads a paste of both as one malformed URL.
 
@@ -209,7 +212,7 @@ Run these one at a time. Claude Code reads a paste of both as one malformed URL.
 
 For another set, put its name in the second command: `binnacle-discovery`, `mrbinnacle-orchestration` or `mrbinnacle-meta`. They appear after `/reload-plugins`. Binnacle Advantage, `im-up` and `im-down` run Python scripts, so they need Python 3.10 or newer on your computer.
 
-The two mods need Claude Code 2.1.287 or later and have their own steps: [Binnacle HUD](mods/binnacle-hud/README.md#install-the-mod) and [Tips Anywhere](mods/tips-anywhere/README.md#install), which also needs your session open on your phone. If you install both `binnacle-hud` and `tips-anywhere`, do not choose **Hand to Claude** on the phone: Claude can get the note twice.
+The two mods need Claude Code 2.1.287 or later and have their own steps: [Binnacle HUD](mods/binnacle-hud/README.md#install-the-mod) and [Tips Anywhere](mods/tips-anywhere/README.md#install), which also needs your session open on your phone. If you install both `binnacle-hud` and `tips-anywhere`, update both to v4.5.0 or later: they then share a record of each note, so one does not send a note the other already handed over. With an older copy of either, Claude can get the same note twice.
 
 **Already have it?** Installing again does not update a plugin: Claude Code says it is already installed and keeps the old version. In a shell, refresh the listing, then run the update line for each plugin you have, then restart Claude Code:
 
@@ -232,7 +235,7 @@ A plugin you have not installed yet, such as `binnacle-discovery`, installs norm
 [Pi](https://pi.dev) is a separate terminal coding agent.
 
 ```bash
-pi install git:github.com/MrBinnacle/skills@v4.4.0
+pi install git:github.com/MrBinnacle/skills@v4.5.0
 ```
 
 This installs the skills, the four guards and Binnacle HUD, whose observer makes extra calls to your model until you run `/hud observer off`. `pi list` confirms the install, and `pi remove` with the same source undoes it.
@@ -245,7 +248,7 @@ If you only want Pi to request a check after an edit, you do not need the HUD, o
 {
   "packages": [
     {
-      "source": "git:github.com/MrBinnacle/skills@v4.4.0",
+      "source": "git:github.com/MrBinnacle/skills@v4.5.0",
       "extensions": ["mechanisms/verify-gate/index.ts"],
       "skills": [],
       "prompts": [],
@@ -257,11 +260,11 @@ If you only want Pi to request a check after an edit, you do not need the HUD, o
 
 Start Pi in that project, inspect the package selection with `pi config`, and review the project trust prompt before allowing its settings. Remove the entry to undo the selection. Resources from your other installed packages are unchanged; use a scratch profile if you need isolation from those too.
 
-This recipe follows [Pi 1.7.0's documented package filters](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/packages.md) and this release's manifest. With this filter, Pi 1.7.0 (Windows), 1.8.0 and 1.10.0 (Linux) each resolved only the verification guard from v4.4.0 in a scratch profile. Removing the package entry cleared the selection. For an actual demonstration without model calls, use the [scripted guard demo](#see-a-guard-fire) above. The guard can request one continuation; it does not establish that the check is sufficient or that the work is correct.
+This recipe follows [Pi 1.7.0's documented package filters](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/packages.md) and this release's manifest. With this filter, Pi 1.7.0 (Windows), 1.8.0 and 1.10.0 (Linux) each resolved only the verification guard in a scratch profile. Those runs used the older v4.4.0 tag. Removing the package entry cleared the selection. For an actual demonstration without model calls, use the [scripted guard demo](#see-a-guard-fire) above. The guard can request one continuation; it does not establish that the check is sufficient or that the work is correct.
 
 ## What Binnacle HUD sends and keeps
 
-Claude Code ships with its heads-up notes off. If you [turn them on](mods/binnacle-hud/README.md#heads-ups-reach-claude-with-no-key-press), the mod gives them to Claude automatically and has no setting to stop that; the checks behind them use your plan or API credit. In a Claude Code cloud session, the notes did not reach the mod. If you would rather read each note before Claude does, do not install this version. In Pi, the HUD does not automatically forward notes in its default `panel` mode. The HUD omits saved note headlines from observer input and still checks exact repeats locally. A reworded repeat can still be raised, including in forward mode after the first note was dismissed. Unless you turn it off, Pi's observer makes extra calls to your session's model, which can use your provider's quota or credit. `/hud observer off` stops new reviews.
+Claude Code ships with its heads-up notes off. If you [turn them on](mods/binnacle-hud/README.md#choose-where-heads-ups-go), the Auto-route switch in the panel decides where they go. OFF, the default for a new install, keeps each note until you hand it to Claude. ON gives them to Claude without asking you; an install updated from v4.4.0 or earlier starts there. The checks behind the notes use your plan or API credit either way. In a Claude Code cloud session, the notes did not reach the mod. To read each note before Claude does, keep Auto-route OFF. In Pi, the HUD does not automatically forward notes in its default `panel` mode. The HUD omits saved note headlines from observer input and still checks exact repeats locally. A reworded repeat can still be raised, including in forward mode after the first note was dismissed. Unless you turn it off, Pi's observer makes extra calls to your session's model, which can use your provider's quota or credit. `/hud observer off` stops new reviews.
 
 The Log and the Memory draft belong to one session, and a copy of a Pi session can keep both. In Pi, a Send lasts for one window, until its session starts again, and each window needs its own Send. While the HUD is loaded, it asks Pi to stop automatic cache refreshes. This does not change ordinary request caching or global settings. Another extension can override the decision, and a refresh already in flight cannot be recalled. This can increase the cost or latency of a later request. Pi saves the Log, Memory draft and notes in its session file. By default the agent's shell tool has the path to that file. The agent can read saved text into its requests; the observer can then read the resulting tool output. Forget does not erase earlier records. If you used v4.3.5 or earlier, Pi can send old Memory lines again when the HUD is removed or downgraded, so start a new session first. In Claude Code, a resumed session can keep sending Memory you approved earlier, and the HUD cannot list or withdraw it. To stop using it, first copy out any Log thoughts and Memory draft lines you want to keep. Then start a new session or run `/clear`. Either one gives you an empty HUD.
 
@@ -278,7 +281,7 @@ In released v4.4.0 on Claude Code 2.1.346 (Windows, scripted local gateway), kep
 | [`reviewer`](mechanisms/reviewer/) | Reviews a diff in a fresh read-only session. Type `/review` and what the change should do. | Pi |
 | [`session-packet`](mechanisms/session-packet/) | Hands a session's state to the next one. | Pi |
 | [`binnacle-hud`](mechanisms/binnacle-hud/) | A panel for your thoughts, confirmed Memory and session observations. Send an open observer note yourself, or enable `forward` mode for eligible automatic delivery. | Pi |
-| [`binnacle-hud`](mods/binnacle-hud/README.md) | A side panel for your thoughts, confirmed Memory and Claude Code's built-in heads-ups, with automatic note routing. | Claude Code |
+| [`binnacle-hud`](mods/binnacle-hud/README.md) | A side panel for your thoughts, confirmed Memory and Claude Code's built-in heads-ups. Copy a thought into your next prompt, and choose whether heads-ups go to Claude. | Claude Code |
 | [`tips-anywhere`](mods/tips-anywhere/README.md) | Brings Claude Code's "You should know" notes to the phone app. | Claude Code |
 | [Find a skill by task](CATALOG.md#find-a-skill-by-task) | False success checks, deployment verification, subagent research, session handoffs and more. | See each skill's page. |
 
@@ -288,7 +291,7 @@ In released v4.4.0 on Claude Code 2.1.346 (Windows, scripted local gateway), kep
 
 If your agent keeps making a mistake that nothing here covers, [open an issue](https://github.com/MrBinnacle/skills/issues/new) and say what happened. Fixes and new guards are welcome as pull requests. Report a security problem through [the private form](https://github.com/MrBinnacle/skills/security/advisories/new), not a public issue.
 
-## How it is kept
+## How we admit, test and retire skills
 
 [ADMISSION.md](ADMISSION.md) is the rule for which skills get in, and [RETIRED.md](RETIRED.md) lists the ones that left. The [runtime delivery matrix](docs/product/runtime-delivery-matrix.md) records which installs were checked, on what, and when. The [changelog](CHANGELOG.md) says what each version changed.
 

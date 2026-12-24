@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Agent skills, guards and developer tools | MrBinnacle</title>
-  <meta name="description" content="Explore possibilities, apply new capabilities, work alongside coding agents and verify their work. Skills and developer tools for Claude Code and Pi.">
-  <meta property="og:description" content="Explore possibilities, apply new capabilities, work alongside coding agents and verify their work. Skills and developer tools for Claude Code and Pi.">
-  <meta name="twitter:description" content="Explore possibilities, apply new capabilities, work alongside coding agents and verify their work. Skills and developer tools for Claude Code and Pi.">
+  <meta name="description" content="Check your coding agent's work before you accept it, see which new releases touch your code, and keep a thought without prompting. For Claude Code and Pi.">
+  <meta property="og:description" content="Check your coding agent's work before you accept it, see which new releases touch your code, and keep a thought without prompting. For Claude Code and Pi.">
+  <meta name="twitter:description" content="Check your coding agent's work before you accept it, see which new releases touch your code, and keep a thought without prompting. For Claude Code and Pi.">
   <meta property="og:title" content="Agent skills, guards and developer tools | MrBinnacle">
   <meta name="twitter:title" content="Agent skills, guards and developer tools | MrBinnacle">
   <meta property="og:type" content="website">
@@ -26,6 +26,7 @@
   <link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="ship-it.css">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -113,15 +114,45 @@
 
   <main id="main" class="wrap">
 
-    <!-- Copy below is README.md's own wording (opening, Binnacle HUD, See a guard fire (headed "Check the work before calling it done." here), Install, How it is kept, Contribute). Change it there first. -->
-    <section class="lead">
+    <!-- Copy below is README.md's own wording (opening, Binnacle HUD, See a guard fire (headed "Check the work before calling it done." here), Install, How we admit, test and retire skills, Contribute). Change it there first. -->
+    <!-- ship-it:start -->
+<!-- Opening exercise. The incident is PR #655: the picture and the program that drew it shared one missing space, so the check comparing them passed. The request is README.md's, word for word (test_ship_it.js compares them). Buttons are hidden until ship-it.js runs; without it the four steps read top to bottom. -->
+<section id="ship-it" aria-label="Would you ship it?">
+  <div class="step">
+    <h1>The check passed. Ship it?</h1>
+    <dl class="slip"><dt>Claude made</dt><dd>A picture for my README</dd><dt>The check asked</dt><dd>Does it match the program that drew it?</dd><dt>Result</dt><dd class="res">Passed</dd></dl>
+    <div class="act"><button type="button" data-to="1" data-h="You just shipped this." hidden>Ship it</button><button type="button" class="alt" data-to="1" data-h="Good thing you looked." hidden>Open it first</button></div>
+  </div>
+  <div class="step">
+    <h2>You just shipped this.</h2>
+    <div class="slip duo"><figure><img src="ship-broken.png" width="1100" height="330" alt="A browser page with a red error box where the picture should be."><figcaption><b>Broken</b> What people would have seen.</figcaption></figure><div><p class="ran">Ran 23 tests<br>0 failed</p><p class="cap"><b>Passed</b> What Claude told me.</p></div></div>
+    <div class="act"><p>All my tests passed. The picture was broken. One space was missing, in the picture and in the program that drew it, so they matched. The check never asked whether the picture rendered.</p><button type="button" data-to="2" hidden>Ask a better question</button><p class="small">This happened to me on November 8. This screen and test result are recreated from that day’s files.</p></div>
+  </div>
+  <div class="step long">
+    <h2>If the picture were broken, would the check notice?</h2>
+    <dl class="slip pair"><div><dt>The old check</dt><dd class="res">Missed it</dd></div><div><dt>The new one</dt><dd class="res">Caught it</dd></div></dl>
+    <div class="act"><p>The new check reads the picture itself. Give it the broken one and it fails, which is what you want.</p><button type="button" data-to="3" hidden>Put the space back</button></div>
+  </div>
+  <div class="step long">
+    <h2>Now “passed” means something.</h2>
+    <div class="slip ask"><p class="cap"><b>Now yours</b> Paste this to your coding agent, in your project. There is nothing to install.</p><p id="ship-it-request">Pick a passing check in this project. Work only in a scratch copy or isolated test fixture; do not edit the live project, tracked files, or production data. Introduce one fault the check ought to reject, run the check against that scratch copy, and show me the exact fault, command and result. Leave the original files unchanged. If you cannot isolate the test safely, stop and explain why.</p><button type="button" id="ship-it-copy" hidden>Copy the request</button><p class="small" id="ship-it-msg" role="status"></p></div>
+    <div class="act"><p>Pick a check that passes. Give it one thing it ought to reject. Does it?</p><img src="ship-fixed.webp" width="1280" height="938" alt="The repaired picture: a dark board comparing two runs of a coding agent."><p class="small">The picture with the space back. <a href="https://github.com/MrBinnacle/skills/pull/655">See the original fix</a></p></div>
+  </div>
+  <p class="small">Open-source tools for Claude Code and Pi. You can look at these three without installing anything:</p>
+  <nav aria-label="Three things to try next"><ul>
+    <li><a href="check-demo.html">Does your check pass on nothing?</a><span>Try one in your browser.</span></li>
+    <li><a href="skill-harness-demo.html">Did the skill help?</a><span>See a recorded run.</span></li>
+    <li><a href="hud.html">A thought is not a prompt</a><span>Keep one while your agent works.</span></li>
+  </ul></nav>
+</section>
+    <!-- ship-it:end -->
+
+    <section class="lead" id="release-changes">
 <div>
-<h1>Less prompting. Better plumbing.</h1>
-<p>Tools for thinking and working with coding agents, for Claude Code and Pi.</p>
 <h2>Which release changes touch your code?</h2>
-<p>A new release might give you something you can use or make something you maintain unnecessary. Find out where to look first.</p>
 <p>Binnacle Advantage compares Claude Code or Pi release notes with names in your code and points you to the matching files and lines. For Claude Code it also reads the documentation and the maker’s recent announcements, because the release notes leave things out.</p>
-<a class="go" href="#try">Try it on your code ↓</a> <a class="all" href="#tools">Explore all tools</a>
+<p>A new release might give you something you can use or make something you maintain unnecessary. Find out where to look first.</p>
+<a class="go" href="#try">Try it on your code ↓</a>
 <p class="fine">One Python file · Python 3.10+ · Internet required<br>No Binnacle installation, account or AI model required.</p>
 </div>
 <article aria-label="Recorded result">
@@ -129,8 +160,8 @@
 <div class="counts"><div><b>1,756</b>changelog entries</div><span>→</span><div><b>10</b>entries with matching code identifiers</div></div>
 <p class="fine">Claude Code 2.1.332–2.1.351 · Two released Binnacle mods<br>198 additional entries related to mods or plugins.<br><a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/binnacle-advantage/EVIDENCE.md#recorded-runs-shown-on-the-site">How to reproduce these counts</a></p>
 <div class="paper"><div class="eyebrow">2.1.334 &nbsp; / &nbsp; a20ad72</div>
-<h3>One name, three hits</h3>
-<code>autoFocus</code> appears in a change to <code>Client</code>. Where does your code use it?
+<h3><code>autoFocus</code> is in the notes, and in this code</h3>
+The release notes mention it in a change to <code>Client</code>. Where does your code use it?
 <div class="file">mods/binnacle-hud/hooks/register.tsx</div>
 <div class="line"><b>496</b> value={now} <strong>autoFocus</strong> onSubmit=…</div>
 <div class="line"><b>513</b> // not to <strong>autoFocus</strong> …</div>
@@ -185,7 +216,7 @@ TOUCHES YOUR CODE
 <p>Open a terminal in the folder where you want it and save it there. Use Python 3.10 or newer. <a href="https://github.com/MrBinnacle/skills/blob/v4.5.0/skills/engineering/binnacle-advantage/advantage.py">Read source</a></p>
 <p class="fine">PowerShell</p><pre>Invoke-WebRequest https://raw.githubusercontent.com/MrBinnacle/skills/v4.5.0/skills/engineering/binnacle-advantage/advantage.py -OutFile advantage.py</pre>
 <p class="fine">Bash / zsh</p><pre>curl -fLO https://raw.githubusercontent.com/MrBinnacle/skills/v4.5.0/skills/engineering/binnacle-advantage/advantage.py</pre>
-<a class="jump" href="#builder">Set your comparison ↓</a><p class="storage">It downloads public release notes and, for Claude Code, the public documentation and announcements. It reads the files you select on your computer and never uploads them. Your record and a compressed copy of the documentation, a few megabytes, stay in <code>~/.agents/state/binnacle-advantage</code>. Delete that folder and they are gone. The record lists your file paths and line numbers. To find your version, it runs <code>claude --version</code> or <code>pi --version</code>. It leaves project source unchanged. Keep sensitive files out of scope.</p>
+<a class="jump" href="#builder">Set your comparison ↓</a><p class="storage">It downloads public release notes and, for Claude Code, the public documentation and announcements. It compares them with the files you select, on your computer, and has no upload step. Your record and a compressed copy of the documentation, a few megabytes, stay in <code>~/.agents/state/binnacle-advantage</code>. Deleting that folder removes those saved files from this computer, not from any backup. The record lists your file paths and line numbers. To find your version, it runs <code>claude --version</code> or <code>pi --version</code>. It leaves project source unchanged. Keep sensitive files out of scope.</p>
 <details><summary>Scope and limits</summary>Start with one file or a small folder. A wider scan can include comments, tests and docs. Some files are skipped. Each run searches the files you name again and drops matches that are gone. Without <code>--against</code>, it shows the last matches and says when they were found. To skip the documentation or the announcements, add <code>--docs none</code> or <code>--news none</code>; the output then says they were not checked. Set <code>BINNACLE_STATE_DIR</code> to a separate folder for each project. <a href="https://github.com/MrBinnacle/skills/blob/v4.5.0/skills/engineering/binnacle-advantage/SKILL.md">Read the usage notes</a></details></div>
 <div><h3>2. Set your comparison</h3>
 <div id="builder" tabindex="-1" hidden>
@@ -201,42 +232,41 @@ python ./advantage.py delta pi --since 1.9.1 --against './mine'</pre></noscript>
 <p>Look under <code>TOUCHES YOUR CODE</code>. <code>COMING ON A DATE</code> lists what changes or ends soon, and <code>WHAT THIS RUN CHECKED</code> names anything it could not read. Does the change describe the same behavior your project uses? Ask your agent what would change and which test could show the difference. The recorded trials found matches. They haven’t established a verified improvement.</p>
 <details><summary>No matches or a path error?</summary>Check the folder from your terminal and verify the baseline. Try the containing folder for a broader comparison. A change can affect your project without naming anything in it. If a saved baseline conflicts, follow the tool’s guidance and rerun without <code>--since</code>.</details>
 </section>
-<section id="tools"><h2>Explore all tools</h2>
+<section id="tools"><h2>What do you want to do?</h2>
 <ul class="parts">
-        <li><a href="#binnacle-discovery">Think beyond the current approach</a>. Binnacle Discovery.</li>
-        <li><a href="#binnacle-advantage">Investigate a release</a>. Binnacle Advantage.</li>
+        <li><a href="#binnacle-discovery">Find the option you missed, or check whether an old decision still holds</a>. Binnacle Discovery.</li>
+        <li><a href="#binnacle-advantage">See which new releases touch your code, and put one to work</a>. Binnacle Advantage.</li>
         <li><a href="hud.html">Keep a thought while your agent works</a>. Binnacle HUD.</li>
-        <li><a href="#verify-gate">Check work before accepting it</a>. Engineering cards and guards.</li>
+        <li><a href="#verify-gate">Check work before accepting it</a>. Engineering skills and guards.</li>
         <li><a href="https://github.com/MrBinnacle/skills/blob/main/CATALOG.md#boundaries-and-handoffs">Carry work across sessions</a>. Session handoff.</li>
         <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/orchestration/README.md">Set who decides when agents share work</a>. Binnacle Orchestration, the <code>mrbinnacle-orchestration</code> plugin.</li>
-        <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/meta/README.md">Find out why a skill or hook never runs</a>. Binnacle Skill Diagnostics, the <code>mrbinnacle-meta</code> plugin.</li>
+        <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/meta/README.md">Diagnose why a skill or hook did not run</a>. Binnacle Skill Diagnostics, the <code>mrbinnacle-meta</code> plugin.</li>
         <li><a href="https://github.com/MrBinnacle/skills/blob/main/mods/tips-anywhere/README.md">Read Claude Code’s notes on your phone</a>. Tips Anywhere, the <code>tips-anywhere</code> plugin, for Claude Code only. Claude Code ships with those notes off; the linked page shows how to turn them on.</li>
       </ul>
-      <p>Skills provide reusable methods. Guards respond to agent events. Interface extensions change how you work alongside the agent.</p>
+      <p>A skill is a method your agent follows, written in a Markdown file you can read first. A few also run scripts that come with them. A guard acts when your agent does something, such as finishing without a check. The HUD and Tips Anywhere add to the screen you work in.</p>
     </section>
 
     <section class="feature" id="binnacle-discovery" aria-labelledby="discovery-h">
       <h2 id="discovery-h">Binnacle Discovery</h2>
-      <p><strong>Explore what you haven't considered.</strong></p>
+      <p><strong>Find the option you missed, or check whether an old decision still holds.</strong></p>
       <p>Two skills in the <code>binnacle-discovery</code> plugin:</p>
       <ul class="parts">
         <li>What Else? Discover overlooked possibilities, explanations and approaches. Try <code>/binnacle-discovery:what-else what could we do with what we already have?</code></li>
         <li>Reconsider. Find out whether the reasons behind an existing decision still hold. Try <code>/binnacle-discovery:reconsider do we still need our custom runner?</code></li>
       </ul>
-      <p>Invoke either skill when you need it, then ask in your own words. In Pi, use <code>/skill:what-else</code> or <code>/skill:reconsider</code>. Both are explicitly invoked, not always-on instructions.</p>
+      <p>Invoke either skill when you need it, then ask in your own words. In Pi, use <code>/skill:what-else</code> or <code>/skill:reconsider</code>. Both run only when you call them.</p>
       <p>To get them, run this at the prompt of a Claude Code terminal session, version 2.1.275 or later:</p>
       <div class="commands">
         <kbd>/plugin install binnacle-discovery --marketplace https://github.com/<wbr>MrBinnacle/<wbr>skills.git</kbd>
       </div>
       <p>The Pi package includes them. For an older Claude Code, see <a href="#host-install">the install steps</a>.</p>
-      <p>The What Else method helped drop an unsupported cost-waste flag. Reconsider narrowed a claim about guard coverage. Both methods were applied by hand. Neither skill has demonstrated superiority to asking a plain question. See the <a href="https://github.com/MrBinnacle/skills/blob/main/skills/discovery/what-else/EVIDENCE.md">What Else evidence</a> and <a href="https://github.com/MrBinnacle/skills/blob/main/skills/discovery/reconsider/EVIDENCE.md">Reconsider evidence</a> for host versions and test limits.</p>
+      <p>In one session, sub-agents took 46.9% of the cost, and the plan was to flag that as waste. What Else asked what else would produce the same number. Useful parallel work would, so the flag was dropped. Reconsider was used on a decision that trusted two guards to stop a kind of instruction. The same text went down six routes, and three let it through. Both methods were applied by hand, not by running the installed skills. Neither skill has been shown to beat asking a plain question. See the <a href="https://github.com/MrBinnacle/skills/blob/main/skills/discovery/what-else/EVIDENCE.md">What Else evidence</a> and <a href="https://github.com/MrBinnacle/skills/blob/main/skills/discovery/reconsider/EVIDENCE.md">Reconsider evidence</a> for host versions and test limits.</p>
     </section>
 
     <section class="feature" id="binnacle-advantage" aria-labelledby="advantage-h">
       <h2 id="advantage-h">Binnacle Advantage</h2>
       <p><strong>Your tools changed. See what that means for your work.</strong></p>
-      <p>Start with a new release or technological advancement. Investigate what changed, identify what matters to your projects, and ask your agent to implement and verify useful improvements within your authorized environment.</p>
-      <p>The objective is to get something working better than before.</p>
+      <p>Claude Code, Pi or a library you use ships an update, and the notes run to pages. Advantage shows which changes mention names in your own code. For a library, give it the address of the changelog. Then your agent helps you put the best one to work and check it.</p>
       <p><strong>Start with the version you last looked at.</strong> Advantage lists what changed after it. <code>2.1.332</code> here works as written; change it if you know the version you last looked at.</p>
       <p>Install it with the engineering skills, run <code>/reload-plugins</code>, then ask:</p>
       <div class="commands">
@@ -256,7 +286,7 @@ python ./advantage.py delta pi --since 1.9.1 --against './mine'</pre></noscript>
       <p class="lede">Keep your thoughts. Choose what becomes context. See what surfaces.</p>
       <p>Your coding agent is working, and you have a thought. It does not need to become the next prompt. Binnacle HUD gives it a place beside the session.</p>
       <h3>Too early to send. Too good to forget.</h3>
-      <p>“Does this also cover imports?” Keep the thought in the Log without starting another agent turn. Revisit it later; send confirmed Memory only if you want to add instructions.</p>
+      <p>“Does this also cover imports?” Keep the thought in the Log without starting another agent turn. Revisit it when you are ready, and copy it into your next prompt in Claude Code. Send Memory only if you want to add instructions.</p>
       <p class="actions"><a class="cta" href="hud.html">See how Binnacle HUD works</a></p>
       <picture>
         <source media="(max-width: 767.98px) and (prefers-color-scheme: dark)" srcset="hud-lanes-dark-narrow.svg" width="320" height="1404">
@@ -291,8 +321,8 @@ python ./advantage.py delta pi --since 1.9.1 --against './mine'</pre></noscript>
 
     <section class="install" id="packages">
       <h2>Find a skill by task</h2>
-      <p>Choose a task below. Each link opens the card or its setup instructions. The <a href="https://github.com/MrBinnacle/skills/blob/main/CATALOG.md">catalog</a> records the installed names, evidence and when the cards load.</p>
-      <p>To start without installing the collection, <a href="https://github.com/MrBinnacle/skills#try-one-skill-before-installing-the-collection">try one card on a real check in your own project</a>. Read the instructions before giving them to your agent.</p>
+      <p>Choose a task below. Each link opens the skill or its setup instructions. The <a href="https://github.com/MrBinnacle/skills/blob/main/CATALOG.md">catalog</a> records the installed names, evidence and when the skills load.</p>
+      <p>To start without installing the collection, <a href="https://github.com/MrBinnacle/skills#try-one-skill-before-installing-the-collection">try one skill on a real check in your own project</a>. Read the instructions before giving them to your agent.</p>
       <ul class="parts">
         <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/vacuous-check/SKILL.md">Detect false success checks</a> — a check accepts failure output.</li>
         <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/stale-deploy/SKILL.md">Verify deployment freshness</a> — check that the new build is live (by hand).</li>
@@ -302,13 +332,13 @@ python ./advantage.py delta pi --since 1.9.1 --against './mine'</pre></noscript>
         <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/pull-rebase/SKILL.md">Git pull and rebase safety</a> — check the configured pull strategy before rewriting local commits.</li>
         <li><a href="https://github.com/MrBinnacle/skills/blob/main/skills/orchestration/decision-rights/SKILL.md">Set decision rights for agent handoffs</a> (by hand) and <a href="https://github.com/MrBinnacle/skills/blob/main/skills/meta/dead-predicate/SKILL.md">debug skill routing triggers</a>.</li>
       </ul>
-      <p>Pi also loads the verify-gate, eol-guard, reviewer and session-packet extensions and Binnacle HUD. For the reviewer, type <code>/review</code> and what the change should do. Claude Code offers the card bundles, Binnacle HUD and <a href="https://github.com/MrBinnacle/skills/blob/main/mods/tips-anywhere/README.md">tips-anywhere</a>, which brings Claude Code’s notes to the phone app.</p>
+      <p>Pi also loads the verify-gate, eol-guard, reviewer and session-packet extensions and Binnacle HUD. For the reviewer, type <code>/review</code> and what the change should do. Claude Code offers the skill bundles, Binnacle HUD and <a href="https://github.com/MrBinnacle/skills/blob/main/mods/tips-anywhere/README.md">tips-anywhere</a>, which brings Claude Code’s notes to the phone app.</p>
     </section>
 
     <section class="install" id="install">
       <h2>Before you install Binnacle HUD</h2>
-      <p><strong>HUD is not a confidentiality boundary.</strong> Claude Code’s heads-ups are off until you turn them on; once on, the HUD gives them to Claude automatically. Pi’s observer makes additional model calls by default, and saved session text can reach a model.</p>
-      <p>Claude Code ships with its heads-up notes off. If you <a href="hud.html#notes">turn them on</a>, the mod gives them to Claude automatically and has no setting to stop that. If you would rather read each note before Claude does, do not install this version. In Pi, the HUD does not automatically forward notes in its default <code>panel</code> mode. The HUD omits saved note headlines from observer input and still checks exact repeats locally. A reworded repeat can still be raised, including in <code>forward</code> mode after the first note was dismissed. Unless you turn it off, Pi’s observer makes extra calls to your session’s model, which can use your provider’s quota or credit. <code>/hud observer off</code> stops new reviews.</p>
+      <p><strong>HUD is not a confidentiality boundary.</strong> Claude Code’s heads-ups are off until you turn them on; once on, the Auto-route switch decides whether the HUD gives them to Claude or keeps them for you. Pi’s observer makes additional model calls by default, and saved session text can reach a model.</p>
+      <p>Claude Code ships with its heads-up notes off. If you <a href="hud.html#notes">turn them on</a>, the Auto-route switch in the panel decides where they go. OFF, the default for a new install, keeps each note until you hand it to Claude. ON gives them to Claude without asking you; an install updated from v4.4.0 or earlier starts there. In Pi, the HUD does not automatically forward notes in its default <code>panel</code> mode. The HUD omits saved note headlines from observer input and still checks exact repeats locally. A reworded repeat can still be raised, including in <code>forward</code> mode after the first note was dismissed. Unless you turn it off, Pi’s observer makes extra calls to your session’s model, which can use your provider’s quota or credit. <code>/hud observer off</code> stops new reviews.</p>
       <p>The Log and the Memory draft belong to one session, and a copy of a Pi session can keep both. In Pi, a Send lasts for one window, until its session starts again, and each window needs its own Send. While the HUD is loaded, it asks Pi to stop automatic cache refreshes. This does not change ordinary request caching or global settings. Another extension can override the decision, and a refresh already in flight cannot be recalled. This can increase the cost or latency of a later request. Pi saves the Log, Memory draft and notes in its session file. By default the agent’s shell tool has the path to that file. The agent can read saved text into its requests; the observer can then read the resulting tool output. Forget does not erase earlier records. If you used v4.3.5 or earlier, Pi can send old Memory lines again when the HUD is removed or downgraded, so start a new session first. In Claude Code, a resumed session can keep sending Memory you approved earlier, and the HUD cannot list or withdraw it. To stop using it, first copy out any Log thoughts and Memory draft lines you want to keep. Then start a new session or run <code>/clear</code>. Either one gives you an empty HUD.</p>
       <p>In released v4.4.0 on Claude Code 2.1.346 (Windows, scripted local gateway), kept Log thoughts were absent from inspected requests and files under the test config folder. Other versions, the phone and automatic compaction with a kept thought were not covered. This is not a privacy guarantee. Memory status describes prompt assembly, not delivery; replaced or withdrawn lines can remain in the transcript. In v4.4.0, text typed right after a Memory removal could go to Claude’s prompt; since v4.5.0 it stays in the HUD field. A stray key on the HUD’s actions, and text typed after a Send or Withdraw dialog, still go to Claude’s prompt. See <a href="hud.html#memory">the host-specific limits</a>.</p>
       <p><strong>If you used Pi with HUD v4.3.0 to v4.3.4,</strong> its saved notes can hold private <code>!!</code> output. That text can still reach a model through session history, a file read, or note forwarding. Earlier HUD versions also replayed saved headlines directly to the observer. Updating does not remove that text. Pi’s <code>context_edit</code> is not a verified privacy control either. Read <a href="hud.html#pi-observer">the limits</a> before you continue an old session or send its notes.</p>
@@ -317,7 +347,7 @@ python ./advantage.py delta pi --since 1.9.1 --against './mine'</pre></noscript>
 
     <section class="install" id="host-install">
       <div class="route">
-        <h2><svg class="icon" aria-hidden="true" focusable="false" width="20" height="20"><use href="#ph-terminal-window"/></svg>Install the cards in Claude Code</h2>
+        <h2><svg class="icon" aria-hidden="true" focusable="false" width="20" height="20"><use href="#ph-terminal-window"/></svg>Install the skills in Claude Code</h2>
         <p>For Binnacle HUD alone, use <a href="hud.html#install">its install steps</a>.</p>
         <p>Run these one at a time. Claude Code reads a paste of both as one malformed URL.</p>
         <div class="commands">
@@ -326,7 +356,7 @@ python ./advantage.py delta pi --since 1.9.1 --against './mine'</pre></noscript>
         </div>
         <p><strong>Already have it?</strong> Installing again keeps the old version. In a shell, run <code>claude plugin marketplace update mrbinnacle-skills</code>, then <code>claude plugin update mrbinnacle-engineering</code> for each plugin you installed. Then restart Claude Code.</p>
         <p>Install <code>binnacle-discovery</code>, <code>mrbinnacle-orchestration</code> and <code>mrbinnacle-meta</code> the same way if you want them. They appear after <code>/reload-plugins</code>. Binnacle Advantage, <code>im-up</code> and <code>im-down</code> run Python scripts, so they need Python 3.10 or newer on your computer.</p>
-        <p>The two mods need Claude Code 2.1.287 or later and have their own steps: <a href="hud.html#install">Binnacle HUD</a> and <a href="https://github.com/MrBinnacle/skills/blob/main/mods/tips-anywhere/README.md#install">Tips Anywhere</a>, which also needs your session open on your phone. If you install both <code>binnacle-hud</code> and <code>tips-anywhere</code>, do not choose <strong>Hand to Claude</strong> on the phone: Claude can get the note twice.</p>
+        <p>The two mods need Claude Code 2.1.287 or later and have their own steps: <a href="hud.html#install">Binnacle HUD</a> and <a href="https://github.com/MrBinnacle/skills/blob/main/mods/tips-anywhere/README.md#install">Tips Anywhere</a>, which also needs your session open on your phone. If you install both <code>binnacle-hud</code> and <code>tips-anywhere</code>, update both to v4.5.0 or later: they then share a record of each note, so one does not send a note the other already handed over. With an older copy of either, Claude can get the same note twice.</p>
       </div>
       <div class="route">
         <h2>Install in Pi</h2>
@@ -335,12 +365,12 @@ python ./advantage.py delta pi --since 1.9.1 --against './mine'</pre></noscript>
     </section>
 
     <section class="kept">
-      <h2>How it is kept</h2>
-      <p><a href="https://github.com/MrBinnacle/skills/blob/main/ADMISSION.md">ADMISSION.md</a> is the rule for which cards get in, and <a href="https://github.com/MrBinnacle/skills/blob/main/RETIRED.md">RETIRED.md</a> lists the ones that left. The <a href="https://github.com/MrBinnacle/skills/blob/main/docs/product/runtime-delivery-matrix.md">runtime delivery matrix</a> records which installs were checked, on what, and when. The <a href="https://github.com/MrBinnacle/skills/blob/main/CHANGELOG.md">changelog</a> says what each version changed.</p>
-      <p>A version promises the install path, a card's name and the card format. The set of cards is not part of the promise: cards are added and retired in minor releases, so what you can install is expected to change. Changing an installed card name is a major release if it breaks the installed command or path. Public-facing titles can change without changing the installed name. <a href="https://github.com/MrBinnacle/skills/blob/main/docs/adr/0002-a-release-is-a-delivery-event.md">The first decision record</a> says why, and <a href="https://github.com/MrBinnacle/skills/blob/main/docs/adr/0003-a-cards-name-is-part-of-the-declared-surface.md">a second one</a> says why the name is part of it.</p>
+      <h2>How we admit, test and retire skills</h2>
+      <p><a href="https://github.com/MrBinnacle/skills/blob/main/ADMISSION.md">ADMISSION.md</a> is the rule for which skills get in, and <a href="https://github.com/MrBinnacle/skills/blob/main/RETIRED.md">RETIRED.md</a> lists the ones that left. The <a href="https://github.com/MrBinnacle/skills/blob/main/docs/product/runtime-delivery-matrix.md">runtime delivery matrix</a> records which installs were checked, on what, and when. The <a href="https://github.com/MrBinnacle/skills/blob/main/CHANGELOG.md">changelog</a> says what each version changed.</p>
+      <p>A version promises the install path, a skill's name and the skill format. The set of skills is not part of the promise: skills are added and retired in minor releases, so what you can install is expected to change. Changing an installed skill name is a major release if it breaks the installed command or path. Public-facing titles can change without changing the installed name. <a href="https://github.com/MrBinnacle/skills/blob/main/docs/adr/0002-a-release-is-a-delivery-event.md">The first decision record</a> says why, and <a href="https://github.com/MrBinnacle/skills/blob/main/docs/adr/0003-a-cards-name-is-part-of-the-declared-surface.md">a second one</a> says why the name is part of it.</p>
       <ul class="isnt">
-        <li><a href="https://github.com/MrBinnacle/skills/blob/main/CATALOG.md#not-a-catalog"><svg class="icon" aria-hidden="true" focusable="false" width="20" height="20"><use href="#ph-prohibit"/></svg>Not a catalog</a></li>
-        <li><a href="https://github.com/MrBinnacle/skills/blob/main/CATALOG.md#not-proof-that-these-skills-work"><svg class="icon" aria-hidden="true" focusable="false" width="20" height="20"><use href="#ph-prohibit"/></svg>Not proof that these skills work</a></li>
+        <li><a href="https://github.com/MrBinnacle/skills/blob/main/CATALOG.md#not-a-catalog"><svg class="icon" aria-hidden="true" focusable="false" width="20" height="20"><use href="#ph-prohibit"/></svg>Why this collection stays small</a></li>
+        <li><a href="https://github.com/MrBinnacle/skills/blob/main/CATALOG.md#not-proof-that-these-skills-work"><svg class="icon" aria-hidden="true" focusable="false" width="20" height="20"><use href="#ph-prohibit"/></svg>Which skills have been tested, and what that showed</a></li>
       </ul>
       <p><a href="https://github.com/MrBinnacle/skills#readme">Read the README</a>.</p>
     </section>
@@ -355,9 +385,11 @@ python ./advantage.py delta pi --since 1.9.1 --against './mine'</pre></noscript>
   <footer class="foot">
     <ul class="wrap">
       <li><a href="https://github.com/MrBinnacle/skills"><svg class="icon icon-small" aria-hidden="true" focusable="false" width="16" height="16"><use href="#ph-github-logo"/></svg>Repository</a></li>
+      <li><a href="check-demo.html">Check demo</a></li>
+      <li><a href="skill-harness-demo.html">Skill Harness demo</a></li>
       <li><a href="hud.html">Binnacle HUD</a></li>
       <li><a href="https://github.com/MrBinnacle/skills/blob/main/LICENSE">MIT License</a></li>
     </ul>
   </footer>
-<script src="try.js"></script></body>
+<script src="try.js"></script><script src="ship-it.js"></script></body>
 </html>

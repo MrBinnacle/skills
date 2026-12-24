@@ -872,8 +872,8 @@ code {
 .wrap{max-width:1180px}
 .lead,.steps{display:grid;grid-template-columns:41fr 59fr;gap:5%;padding:48px 0 36px}
 .lead>* , .steps>*{min-width:0}
-.lead h1{font-size:clamp(2.125rem,4.3vw,3.625rem)}
 .lead h2,#try h2,#tools h2{font-size:clamp(1.6875rem,2.6vw,2.25rem);line-height:1.1;font-weight:700;margin-top:36px;letter-spacing:-.025em;text-wrap:balance}
+.lead h2{margin-top:0;margin-bottom:20px}
 .go,button{display:inline-block;background:var(--ink);color:var(--bg);padding:13px 18px;border:none;font:600 1rem var(--font-body);text-decoration:none;cursor:pointer}
 .all{display:inline-block;margin:10px 12px;font-size:1rem}
 .fine,.warning{font-size:0.9375rem;line-height:1.45;margin:14px 0;color:var(--muted)}
@@ -898,8 +898,8 @@ article pre,#try pre{white-space:pre-wrap;overflow-wrap:anywhere;font:0.875rem/1
 label{display:block;font-size:0.9375rem;font-weight:600;margin-bottom:8px}
 input,select{display:block;background:var(--bg);color:var(--ink);width:100%;padding:9px;border:1px solid var(--muted);font:1rem var(--font-mono)}
 #msg{font-size:0.9375rem}button:disabled{opacity:.55}
-@media(max-width:880px){.lead,.steps{display:block}.lead{padding:25px 0}.lead h2{margin-top:22px}article,.steps>div+div{margin-top:28px}.wrap{padding-inline:18px}.paper{padding:14px}.counts{font-size:0.875rem}.counts span{font-size:1.5rem}.go{padding:13px}.all{margin-inline:6px}.lead .eyebrow,#try .eyebrow{font-size:0.75rem}}
-@media(max-width:600px){.lead>div>p:not(.fine){font-size:1rem;line-height:1.45;margin-bottom:13px}.lead h1{margin-bottom:12px}.lead .fine{font-size:0.875rem}.lead>div>p:nth-of-type(2){display:none}.lead .eyebrow{letter-spacing:0}.lead h2{font-size:1.625rem}.counts{gap:3%}.lead article{margin-top:22px}#try pre{font-size:0.875rem}}
+@media(max-width:880px){.lead,.steps{display:block}.lead{padding:25px 0}.lead h2{margin-top:0}article,.steps>div+div{margin-top:28px}.wrap{padding-inline:18px}.paper{padding:14px}.counts{font-size:0.875rem}.counts span{font-size:1.5rem}.go{padding:13px}.all{margin-inline:6px}.lead .eyebrow,#try .eyebrow{font-size:0.75rem}}
+@media(max-width:600px){.lead>div>p:not(.fine){font-size:1rem;line-height:1.45;margin-bottom:13px}.lead .fine{font-size:0.875rem}.lead>div>p:nth-of-type(2){display:none}.lead .eyebrow{letter-spacing:0}.lead h2{font-size:1.625rem}.counts{gap:3%}.lead article{margin-top:22px}#try pre{font-size:0.875rem}}
 .jump{display:none}
 @media(max-width:880px){#try:has(#builder:not([hidden])) .jump{display:inline-block;padding:10px 0;margin-bottom:10px}.storage{font-size:0.9375rem}}
 #msg:not(:empty){display:block;margin-top:8px}

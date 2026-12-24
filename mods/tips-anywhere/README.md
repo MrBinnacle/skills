@@ -2,6 +2,8 @@
 
 See Claude Code's "You should know" heads-ups on your iPhone or iPad, and act on them with one tap.
 
+**Tested with a sample note on an iPhone. A real one has come through in a terminal session, but not yet on a phone.** Claude Code ships with these notes off, so [turn them on](#turn-on-the-notes-it-relays) first.
+
 Claude Code runs a side agent that sometimes spots something worth knowing and shows it above the prompt on your computer. The Claude app on a phone or tablet does not draw that band, so when you work from the phone you never see the note. This mod asks you about each heads-up in the chat instead, using Claude Code's own question prompt. The phone draws it with buttons:
 
 - **Hand to Claude** sends the note to Claude to check and act on.
@@ -79,7 +81,7 @@ A heads-up can quote text from files or web pages. When you hand one to Claude, 
 - The mod strips control characters, terminal escape sequences, and invisible characters that could hide text from you while Claude still reads it.
 - The mod accepts a heads-up only from the side agent built into Claude Code, and on disk only from that agent's own store file.
 
-**With Binnacle HUD also installed, a note can reach Claude before you choose anything.** The [Binnacle HUD](../binnacle-hud/README.md#heads-ups-reach-claude-with-no-key-press) mod gives the same notes to Claude by itself. The first note after your message can start a turn, and later ones go with your next message. This mod cannot stop that. If you also choose **Hand to Claude** or type `/tips do`, Claude can get the note twice. To stop Binnacle HUD from giving Claude these notes, do not install it with this mod.
+**With Binnacle HUD also installed, a note can reach Claude before you choose anything.** While that mod's [Auto-route](../binnacle-hud/README.md#choose-where-heads-ups-go) switch is ON, it gives the same notes to Claude by itself. Switch it OFF to decide on each note yourself. Since v4.5.0 the two mods check each other first, so a note one of them handed over is not sent again by the other. If either mod is older than that, Claude can get the note twice, so update both.
 
 Two limits also apply without Binnacle HUD. Another plugin you install could alter the side agent's note before this mod sees it. Any program running under your account could write a fake store file. In both cases, if you hand the note over, this mod still marks it as quoted data. The limits above on `/tips` replies and questions still apply.
 

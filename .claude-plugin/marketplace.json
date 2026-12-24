@@ -5,7 +5,7 @@
     "url": "https://github.com/MrBinnacle/skills"
   },
   "metadata": {
-    "description": "Skills, guards and Claude Code mods for thinking and working with coding agents."
+    "description": "Check your coding agent's work, see which new releases touch your code, and keep a thought without prompting."
   },
   "plugins": [
     {
@@ -16,12 +16,12 @@
     {
       "name": "mrbinnacle-orchestration",
       "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "skills/orchestration", "ref": "v4.4.0", "sha": "1f8203518ba9ef21034041bded918e6834030477"},
-      "description": "Set who decides what when agents share work, and combine their results without losing findings."
+      "description": "Set who decides what when agents share work, and combine and reconcile their results."
     },
     {
       "name": "mrbinnacle-meta",
       "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "skills/meta", "ref": "v4.4.0", "sha": "1f8203518ba9ef21034041bded918e6834030477"},
-      "description": "Binnacle Skill Diagnostics: find out why a skill or hook never runs."
+      "description": "Binnacle Skill Diagnostics: diagnose why a skill or hook did not run."
     },
     {
       "name": "binnacle-discovery",

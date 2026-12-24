@@ -1,4 +1,4 @@
-// Browser regression checks for site/index.html, site/hud.html and site/try.js.
+// Browser regression checks for the pages in site/ and site/try.js.
 // Run: node scripts/test_site_pages.js   (needs Node and Playwright with Chromium)
 // Exit 0 = all checks pass, 1 = a check failed, 2 = cannot run (no Playwright).
 // Kept outside site/ so it is never published. Added for PR #791 (review of 315655e).
@@ -132,6 +132,47 @@ const HUD_EYEBROW = ['15px', 'none', 'normal', '"IBM Plex Mono", ui-monospace, "
     }));
     ok(`Discovery code stays inside its card at ${w}px`, c);
   }
+
+  // The two no-install demos: what a visitor can do on a phone and on a desktop
+  const PROMPT = read('README.md').match(/```text\n(Pick a passing check[^]*?)\n```/)[1];
+  for (const [w, h] of [[390, 844], [1280, 900]]) {
+    const ctx = await b.newContext({ viewport: { width: w, height: h } });
+    const d = await ctx.newPage(); const errs = []; const reqs = [];
+    d.on('pageerror', e => errs.push(e.message)); d.on('request', r => { if (/^https?:/.test(r.url())) reqs.push(r.url()); });
+    await d.addInitScript(() => { window.copied = null; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async t => { window.copied = t; } } }); });
+    await d.goto(url('check-demo.html'));
+    ok(`check-demo ${w}px: opens on a check that passes when nothing was reported`,
+      (await d.$$eval('#rows tbody tr', r => r.map(x => x.textContent))).some(x => /nothing reported.*pass \(wrong\)$/.test(x)));
+    const seen = [];
+    for (const n of [0, 1, 2]) {
+      await d.click(`.tabs button[data-p="${n}"]`); const orig = await d.textContent('#verdict');
+      await d.focus('.ver button[data-v="fix"]'); await d.keyboard.press('Enter');
+      const rows = await d.$$eval('#rows tbody tr', r => r.map(x => [x.cells[1].textContent, x.cells[2].textContent]));
+      seen.push(/^Passed \d of \d inputs that should fail\.$/.test(orig) && rows.every(([a, c]) => a === c)
+        && rows.some(([a]) => a === 'pass') && rows.some(([a]) => a === 'fail'));
+    }
+    ok(`check-demo ${w}px: each original lets a failure through; each repair gets every row right`, seen.every(Boolean));
+    for (const id of ['#copy2', '#copy']) {
+      await d.evaluate(() => { window.copied = null; }); await d.click(id);
+      ok(`check-demo ${w}px: ${id} copies the README prompt exactly`, await d.evaluate(() => window.copied) === PROMPT);
+    }
+    await d.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('refused')); document.execCommand = () => false; });
+    await d.click('#copy');
+    ok(`check-demo ${w}px: a refused copy says so and leaves the prompt readable`,
+      /^Copy failed/.test(await d.textContent('#copied')) && await d.isVisible('#promptShow'));
+    ok(`check-demo ${w}px: no sideways scroll`, await d.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await d.goto(url('skill-harness-demo.html'));
+    ok(`skill-harness-demo ${w}px: the question comes before the answer`,
+      await d.isVisible('#ask') && !/never came up|Neither arm ran/.test(await d.innerText('main')));
+    await d.focus('#ask'); await d.keyboard.press('Enter');
+    ok(`skill-harness-demo ${w}px: Enter opens the recorded verdict`, await d.isVisible('#answer') && /CANT_TELL_YET[^]*never came up[^]*cannot show that it protected/.test(await d.textContent('#answer')));
+    ok(`skill-harness-demo ${w}px: no sideways scroll`, await d.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    ok(`demos ${w}px: no script error and no request to another host`, !errs.length && !reqs.length);
+    await ctx.close();
+  }
+  const plain = await b.newContext({ javaScriptEnabled: false }); const n = await plain.newPage();
+  await n.goto(url('check-demo.html')); ok('check-demo without JavaScript: the prompt can still be read', await n.isVisible('#prompt'));
+  await n.goto(url('skill-harness-demo.html')); ok('skill-harness-demo without JavaScript: the result and its limit can still be read', /CANT_TELL_YET[^]*Neither arm ran/.test(await n.innerText('main')));
 
   await b.close();
   console.log(out.join('\n'));

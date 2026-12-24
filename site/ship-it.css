@@ -1,0 +1,49 @@
+/* Opening exercise. Everything is scoped to #ship-it and uses style.css's variables.
+   Result words carry the meaning, so nothing depends on colour. */
+#ship-it{padding:48px 0 32px;border-bottom:1px solid var(--line)}
+#ship-it .step{display:grid;grid-template-columns:41fr 59fr;grid-template-rows:auto 1fr;column-gap:5%}
+#ship-it .step[hidden],#ship-it button[hidden]{display:none}
+#ship-it .step+.step{margin-top:56px}
+#ship-it.on .step+.step{margin-top:0}
+#ship-it .step>*{min-width:0}
+#ship-it h1,#ship-it h2{font-size:clamp(2.5rem,5.6vw,4.75rem);line-height:1.02;font-weight:700;letter-spacing:-.03em;margin:0 0 24px;text-wrap:balance;overflow-wrap:break-word}
+#ship-it .long h2{font-size:clamp(2.125rem,4.3vw,3.625rem);line-height:1.06}
+#ship-it h1:focus,#ship-it h2:focus{outline:0}
+#ship-it .slip{grid-column:2;grid-row:1/span 2;margin:0;align-self:start;border-top:2px solid var(--ink);background:var(--surface)}
+#ship-it dl.slip,#ship-it .ask{padding:20px 24px 24px}
+#ship-it dt{font:500 .9375rem/1.5 var(--font-mono);color:var(--muted)}
+#ship-it dd{margin:0 0 16px;font-size:1.125rem}
+#ship-it dd:last-child{margin:0}
+#ship-it .res{font-size:clamp(1.75rem,4vw,3rem);line-height:1.1;font-weight:700}
+#ship-it img{display:block;width:100%;height:auto}
+#ship-it .pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(7rem,1fr));gap:24px}
+#ship-it .duo{display:grid;grid-template-columns:1.35fr 1fr}
+#ship-it figure{margin:0}
+#ship-it figcaption,#ship-it .cap{margin:0;padding:12px 16px 16px;font-size:1rem;color:var(--muted)}
+#ship-it .ask .cap{padding:0 0 14px}
+#ship-it .slip b{display:block;font-size:1.375rem;line-height:1.25;color:var(--ink)}
+#ship-it .ran{margin:0;padding:16px;font:500 1rem/1.5 var(--font-mono);background:var(--ink);color:var(--bg)}
+#ship-it-request{margin:0 0 16px;max-width:none;font:400 .9375rem/1.55 var(--font-mono);overflow-wrap:anywhere;-webkit-user-select:all;user-select:all}
+#ship-it button{margin:0 12px 12px 0;min-height:48px}
+#ship-it .alt{background:none;color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+#ship-it .small{font-size:.9375rem;line-height:1.45;color:var(--muted);margin:8px 0 0}
+#ship-it .small:empty{display:none}
+#ship-it .act img{max-width:340px;border:1px solid var(--line)}
+#ship-it>.small{margin-top:32px}
+#ship-it ul{list-style:none;margin:16px 0 0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
+#ship-it li{border-top:1px solid var(--line);padding-top:14px}
+#ship-it li a{font-weight:600}
+#ship-it li span{display:block;color:var(--muted);font-size:1rem}
+@media(max-width:880px){
+#ship-it{padding:25px 0 24px}
+#ship-it .step{display:block}
+#ship-it .slip{margin:0 0 20px}
+#ship-it ul{grid-template-columns:minmax(0,1fr);gap:14px}
+}
+@media(max-width:480px){
+#ship-it .duo{grid-template-columns:minmax(0,1fr)}
+#ship-it dl.slip,#ship-it .ask{padding:16px 18px 18px}
+#ship-it dd{margin-bottom:10px;font-size:1rem}
+#ship-it .pair{gap:14px}
+}
+@media print{#ship-it button{display:none}}
