@@ -1,0 +1,111 @@
+# Regression gate for the Claude Code mods (mods/binnacle-hud, mods/tips-anywhere).
+#
+# The mods carry several hundred tests that run through Claude Code's own plugin
+# test host, and until this file nothing ran them unless a session remembered to
+# (owner, 2026-12-24: no manually started recurring tests where automation can do
+# it). Every pull request and push that touches a mod runs them on Linux and on
+# Windows, where the mods are used. A weekly run on the newest Claude Code catches
+# an upstream release that breaks a mod before a user meets it.
+#
+# Needs no login, no secret and no model call: `claude plugin test` runs the
+# mod's tests in-process, and journey.py talks to a stand-in API.
+name: hud
+
+on:
+  pull_request:
+    paths: [mods/**, scripts/hud-terminal/**, .github/workflows/hud.yml]
+  push:
+    branches: [main]
+    paths: [mods/**, scripts/hud-terminal/**, .github/workflows/hud.yml]
+  schedule:
+    - cron: "17 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hud-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plugin-tests:
+    name: ${{ matrix.mod }} on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        mod: [binnacle-hud, tips-anywhere]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 15
+    env:
+      # The newest version the mods are qualified on. The weekly run uses the newest published.
+      CLAUDE_CODE_VERSION: ${{ github.event_name == 'schedule' && 'latest' || '2.1.357' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          package-manager-cache: false # package.json names npm but the repo keeps no lock file
+
+      - name: Install Claude Code
+        run: |
+          set -euo pipefail
+          npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+          claude --version
+
+      - name: Validate the plugin
+        run: claude plugin validate "mods/${{ matrix.mod }}"
+
+      # A run that collects nothing prints no failures. Refuse it as well as any failure.
+      - name: Run the plugin tests
+        working-directory: mods/${{ matrix.mod }}
+        run: |
+          set -uo pipefail
+          claude plugin test . 2>&1 | tee "$RUNNER_TEMP/test.log"
+          status=${PIPESTATUS[0]}
+          ran=$(grep -oE 'Ran [0-9]+ tests' "$RUNNER_TEMP/test.log" | grep -oE '[0-9]+' | tail -1)
+          fails=$(grep -oE '^ *[0-9]+ fail' "$RUNNER_TEMP/test.log" | grep -oE '[0-9]+' | tail -1)
+          echo "ran=${ran:-0} fail=${fails:-unknown} exit=$status"
+          [ "$status" -eq 0 ] && [ "${ran:-0}" -gt 0 ] && [ "${fails:-1}" -eq 0 ]
+
+  # The oldest supported Claude Code can refuse a whole hooks file, or draw a blank
+  # pane, for things newer versions accept. journey.py works the panel in a real
+  # terminal (tmux) on that version. It arrives with the v4.5.0 HUD; until then the
+  # job says it skipped rather than passing quietly.
+  oldest-version-journey:
+    name: binnacle-hud journey on 2.1.287
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          package-manager-cache: false # package.json names npm but the repo keeps no lock file
+
+      - name: Run journey.py on Claude Code 2.1.287
+        run: |
+          set -euo pipefail
+          if [ ! -f scripts/hud-terminal/journey.py ]; then
+            echo "::notice::scripts/hud-terminal/journey.py is not in this tree; oldest-version journey skipped"
+            exit 0
+          fi
+          sudo apt-get install -y tmux >/dev/null
+          npm install --prefix "$RUNNER_TEMP/cc" "@anthropic-ai/claude-code@2.1.287" >/dev/null
+          python3 scripts/hud-terminal/journey.py --out "$RUNNER_TEMP/journey" \
+            --claude "$RUNNER_TEMP/cc/node_modules/.bin/claude" | tee "$RUNNER_TEMP/journey.log"
+          tail -1 "$RUNNER_TEMP/journey.log" | grep -qE '^[0-9]+ passed, 0 failed'
+
+      - name: Keep the journey's screens
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: journey-2.1.287
+          path: ${{ runner.temp }}/journey
+          if-no-files-found: ignore
