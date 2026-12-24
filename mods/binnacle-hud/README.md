@@ -6,7 +6,7 @@ For Pi, use [`mechanisms/binnacle-hud/`](../../mechanisms/binnacle-hud/README.md
 
 Keep a Log of thoughts beside a Claude Code session, and add to it from your phone. The mod keeps each thought in session state. It does not send a thought to Claude or add it to the conversation. That a thought stays out of every later model request has not been verified.
 
-Keep the decisions you and Claude agreed in Memory. The mod adds Memory to Claude's instructions only when you press Send and confirm it. From your next message, the mod adds the approved lines each time Claude Code builds the memory section of its instructions in this session. That section is not part of the chat that gets compacted. It is not proof that a request arrived or that the model used the lines.
+Not every instruction belongs in CLAUDE.md. Memory holds what matters for this session: a principle, a decision or a finding. The mod adds Memory to Claude's instructions only when you press Send and confirm it. From your next message, the mod adds the approved lines each time Claude Code builds the memory section of its instructions in this session. That section is not part of the chat that gets compacted. It is not proof that a request arrived or that the model used the lines.
 
 The mod also lists the heads-ups that Claude Code's built-in side agent offers above the prompt. You decide where they go: **Auto-route OFF** keeps them in the panel until you hand one to Claude, and **Auto-route ON** gives them to Claude for you.
 

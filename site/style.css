@@ -731,6 +731,60 @@ code {
   padding-block: var(--s6);
 }
 
+.this-session {
+  border-top: 1px solid var(--line);
+  padding-block: var(--s6);
+}
+
+.this-session h3 {
+  font-size: 1.125rem;
+  margin: 0 0 var(--s2);
+}
+
+.moments {
+  margin: var(--s4) 0 var(--s5);
+}
+
+.moments > div {
+  padding-block: var(--s3);
+  border-top: 1px solid var(--line);
+}
+
+.moments > div:last-child {
+  border-bottom: 1px solid var(--line);
+}
+
+.moments dt {
+  color: var(--muted);
+}
+
+.moments dd {
+  margin: var(--s1) 0 0;
+  max-width: var(--measure);
+  font-size: 1.125rem;
+}
+
+.states {
+  max-width: var(--measure);
+  margin: 0 0 var(--s4);
+  padding-left: 1.5em;
+}
+
+.states li + li {
+  margin-top: var(--s2);
+}
+
+@media (min-width: 768px) {
+  .moments > div {
+    display: grid;
+    grid-template-columns: 16rem minmax(0, 1fr);
+    gap: var(--s4);
+  }
+  .moments dd {
+    margin-top: 0;
+  }
+}
+
 .path + .path {
   margin-top: var(--s5);
 }

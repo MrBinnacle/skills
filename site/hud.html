@@ -142,6 +142,25 @@
       <p class="key">Boxes are places a thought, a line or a note can be. A solid arrow is a step that can happen. A dashed arrow depends on a rule. The double box is a confirmation you answer. The horizontal line is where the agent’s context begins. The arrows show what the HUD does. They do not show whether Claude can read Claude Code’s Memory question. These are diagrams, not screenshots.</p>
     </section>
 
+    <section class="this-session" aria-labelledby="this-session-h">
+      <h2 id="this-session-h">Tell Claude what matters for this session.</h2>
+      <p>Not every instruction belongs in <code>CLAUDE.md</code>. Some principles are specific to the work in front of you. Memory gives those principles a place to live for the duration of a session.</p>
+      <dl class="moments">
+        <div><dt>You’re trying to ship, not redesign it again.</dt><dd>“Fix what would make this release fail a real user. Record everything else for later.”</dd></div>
+        <div><dt>You’ve become the project coordinator.</dt><dd>“Treat my attention as the scarce resource. Resolve ordinary decisions yourself. Bring me only consequential choices, with a recommendation.”</dd></div>
+        <div><dt>You finally reproduced the bug.</dt><dd>“The failure only occurs before the service restarts. Preserve that state.”</dd></div>
+      </dl>
+      <h3>What you see in Claude Code</h3>
+      <ol class="states">
+        <li>Type the line and choose <strong>Draft for Claude</strong>. The panel says <strong>Draft, not sent</strong>. Claude does not have it yet.</li>
+        <li>Choose <strong>Send</strong>. Claude Code shows the exact line and asks. Confirm it, and the panel says <strong>Approved · applies on your next message</strong>.</li>
+        <li>Send your next message. When the HUD has added the line to Claude’s instructions, the panel says <strong>Active in Claude</strong>, with the time.</li>
+        <li>Choose <strong>Withdraw Memory</strong> when the line no longer applies, and confirm. It leaves Claude’s instructions with your next message. What was already said in the conversation stays.</li>
+      </ol>
+      <p>The HUD does not edit your <code>CLAUDE.md</code>. Memory lines are instructions, not controls: they don’t block anything, and Claude can still get it wrong. A subagent that is already running does not get them. In Pi, a Send lasts for one window, until its session starts again. <a href="#memory">Read how Memory works on each host</a>.</p>
+      <p>How you use it is up to you. At least now you have the option.</p>
+    </section>
+
     <section class="install" id="install">
       <h2>Before you install</h2>
       <p><strong>Not a confidentiality boundary.</strong> Do not use Log or Memory to keep secrets from the host or model. Read the full <a href="#paths-h">host-specific rules</a>.</p>
