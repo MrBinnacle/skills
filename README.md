@@ -38,7 +38,7 @@ If the check still passes, it was not protecting you from that fault. The [`vacu
 - **Does your check pass when there was nothing to check?** [Try it in the browser](https://mrbinnacle.github.io/skills/check-demo.html).
 - **Did a skill help, or would the agent have managed anyway?** [Look at one recorded comparison](https://mrbinnacle.github.io/skills/skill-harness-demo.html) from [Skill Harness](https://github.com/MrBinnacle/skill-harness), a separate tool that runs the same task with a skill and without it.
 - **You had a thought while the agent was working.** [See how Binnacle HUD keeps it](https://mrbinnacle.github.io/skills/hud.html) without sending it.
-- **Claude Code shipped an update. Does it touch your code?** [Run one Python file](#raw-report-no-install) for a raw report: the changes that mention names in your project, with file and line.
+- **Claude Code shipped an update. Does it touch your code?** [Run one Python file](#raw-report-no-install) for a raw report, no install: the changes that mention names in your project, with file and line. We recommend [the skill's `just look`](#binnacle-advantage), which needs an install.
 - **Your agent said "Done." Did it run the tests?** [Watch a guard send it back](#see-a-guard-fire) to run them, in Pi.
 
 ## What do you want to do?
