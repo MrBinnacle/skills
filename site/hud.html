@@ -84,9 +84,17 @@
       <p>Your coding agent is working, and you have a thought. A concern about the design. Something to revisit. A decision you have not made yet. It does not need to become the next prompt.</p>
       <p>Binnacle HUD gives those thoughts a place beside the session. Keep them in the Log. Send the Memory you want the agent to keep. See observations from the session as they surface.</p>
 
+      <figure class="screen">
+        <picture>
+          <source media="(max-width: 767.98px)" srcset="hud-panel-narrow.webp" width="560" height="434">
+          <img src="hud-panel.webp" width="1778" height="1235" alt="Claude Code in Windows Terminal with the Binnacle panel on the right. Under Memory, a green dot and “Active in Claude since 00:03”, with the line “end each reply with CRANE”. Under Heads-ups, Auto-route is OFF and one note is not sent. The Log holds three thoughts. On the left, the last message is “Say hello” and Claude’s reply is “Hello! CRANE”.">
+        </picture>
+        <figcaption>A real session in Windows Terminal on Claude Code 2.1.358, taken from one of our tests, so the words are test words. Three thoughts are in the Log. One Memory line, “end each reply with CRANE”, is active, and Claude answered “Hello! CRANE”. One heads-up waits because Auto-route is OFF. This was a test build just before v4.5.0; the field’s outline is easier to see in the release.</figcaption>
+      </figure>
+
       <p>Too early to send. Too good to forget.</p>
       <ul class="parts">
-        <li><strong>Keep a thought.</strong> “Does this also cover imports?” Press Enter in the Claude Code HUD field, or use <code>/log &lt;text&gt;</code> in Pi. Keeping it starts no agent turn.</li>
+        <li><strong>Keep a thought.</strong> “Does this also cover imports?” In Claude Code, type it in the HUD field and press Enter; in the Desktop app, click <strong>Keep in Log</strong>. In Pi, use <code>/log &lt;text&gt;</code>. Keeping it starts no agent turn.</li>
         <li><strong>Decide later.</strong> The thought can stay in the Log. In Claude Code, you can copy it into your next prompt, and nothing is sent until you send it. If you want to give the agent instructions, edit a copy into Memory, review the frozen lines and confirm Send. Send is not delivery.</li>
         <li><strong>Separately, see notes.</strong> Claude Code’s heads-ups are off until you turn them on; then the Auto-route switch decides. OFF, the default for a new install, keeps them in the panel until you hand one over. ON gives them to Claude for you, as v4.4.0 did. Pi defaults to <code>panel</code>, which does not auto-forward.</li>
       </ul>
@@ -139,7 +147,7 @@
           </svg>
         </figure>
       </div>
-      <p class="key">Boxes are places a thought, a line or a note can be. A solid arrow is a step that can happen. A dashed arrow depends on a rule. The double box is a confirmation you answer. The horizontal line is where the agent’s context begins. The arrows show what the HUD does. They do not show whether Claude can read Claude Code’s Memory question. These are diagrams, not screenshots.</p>
+      <p class="key">Boxes are places a thought, a line or a note can be. A solid arrow is a step that can happen. A dashed arrow depends on a rule. The double box is a confirmation you answer. The horizontal line is where the agent’s context begins. The arrows show what the HUD does. They do not show whether Claude can read Claude Code’s Memory question. These are diagrams; the picture above them is a screenshot.</p>
     </section>
 
     <section class="this-session" aria-labelledby="this-session-h">
@@ -176,7 +184,7 @@
         <p>Then run <code>/reload-plugins</code> or start a new session. If Claude Code does not know <code>/hud</code> right after an update, restart it once more.</p>
         <p><strong>Already have it?</strong> Installing again keeps the old version. In a shell, run <code>claude plugin marketplace update mrbinnacle-skills</code>, then <code>claude plugin update binnacle-hud</code>. Then restart Claude Code.</p>
         <p>Have the marketplace but not the HUD? Run the first of those commands, then install.</p>
-        <p>First use: start a fresh scratch session. In the terminal, turn on <code>/tui fullscreen</code> in a window at least 110 columns wide. Then run <code>/hud</code>. Type a harmless thought and press Enter: it is in the Log, and no turn starts. You do not need to send anything to Claude. If you later choose to try Memory, type a line, press Tab, then <kbd>a</kbd> to draft it for Claude, and <kbd>s</kbd> to review the Send. In the Claude Desktop app, click <strong>Draft for Claude</strong>, then <strong>Send</strong> instead. Claude Code shows the lines and asks before they go.</p>
+        <p>First use: start a fresh scratch session. In the terminal, turn on <code>/tui fullscreen</code> in a window at least 110 columns wide. Then run <code>/hud</code>. Type a harmless thought and press Enter (in the Desktop app, click <strong>Keep in Log</strong>): it is in the Log, and no turn starts. You do not need to send anything to Claude. If you later choose to try Memory, type a line, press Tab, then <kbd>a</kbd> to draft it for Claude, and <kbd>s</kbd> to review the Send. In the Claude Desktop app, click <strong>Draft for Claude</strong>, then <strong>Send</strong> instead. Claude Code shows the lines and asks before they go.</p>
         <p>If the window has no room for the side panel, <code>/hud narrow strip</code> shows the HUD above the prompt. To remove the mod, run <code>claude plugin uninstall binnacle-hud</code> in a shell. For a project or local install, add <code>--scope project</code> or <code>--scope local</code>.</p>
       </div>
       <div class="route">
@@ -198,7 +206,7 @@
           <dt>Both</dt>
           <dd>The Log keeps the newest 100 thoughts. It is not a place for notes you need in a later session.</dd>
           <dt>Claude Code</dt>
-          <dd>Type in the HUD’s field and press Enter. On your phone, open the session in the Claude app over <a href="https://code.claude.com/docs/en/remote-control">Remote Control</a> (run <code>/remote-control</code> in the terminal first; it needs a paid Claude plan, not an API key), send <code>/log</code> alone, and type the thought in the dialog under Other. Do not put private text after the command. In one v4.4.0 run on Claude Code 2.1.346, inline arguments were absent from the stored command arguments and inspected requests; other versions and the phone were not checked for this behavior. On that Windows setup with scripted replies, kept Log thoughts were absent from inspected later turns, retries, a subagent, manual compaction, clear, resume and a background fork, and from files under the test config folder. Automatic compaction with a kept thought was not tested. Other plugins can read the Log. It ends with the session.</dd>
+          <dd>Type in the HUD’s field and press Enter. In the Desktop app, click <strong>Keep in Log</strong> instead: Enter leaves the text in the field there. On your phone, open the session in the Claude app over <a href="https://code.claude.com/docs/en/remote-control">Remote Control</a> (run <code>/remote-control</code> in the terminal first; it needs a paid Claude plan, not an API key), send <code>/log</code> alone, and type the thought in the dialog under Other. Do not put private text after the command. In one v4.4.0 run on Claude Code 2.1.346, inline arguments were absent from the stored command arguments and inspected requests; other versions and the phone were not checked for this behavior. On that Windows setup with scripted replies, kept Log thoughts were absent from inspected later turns, retries, a subagent, manual compaction, clear, resume and a background fork, and from files under the test config folder. Automatic compaction with a kept thought was not tested. Other plugins can read the Log. It ends with the session.</dd>
           <dt>Pi</dt>
           <dd><code>/log &lt;text&gt;</code> or the HUD menu. In a scripted Pi agent-loop test, the HUD did not insert Log thoughts into the captured requests. Once the conversation starts, Pi saves the Log in the session file, unless you started Pi with <code>--no-session</code>. By default the agent’s shell tool has the path to that file. The agent can read saved text into its requests, and the observer can then read the resulting tool output. If you copy the session, the copy can keep the Log. A copy made from a point after you kept a thought but before you used Forget has that thought in its Log again. Forget removes a thought from the Log, but its earlier record stays in that file, and local exports of the session can hold it too.</dd>
         </dl>

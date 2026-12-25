@@ -493,8 +493,13 @@ code {
 
 /* The demo picture: the rendered run at the column's width, its limits below it */
 
-.demo figure {
+.demo figure,
+.screen {
   margin: var(--s4) 0 0;
+}
+
+.screen {
+  margin-bottom: var(--s4);
 }
 
 /* Below 768px the <picture> swaps in the one-column variant. The link below the picture
@@ -509,7 +514,8 @@ code {
   margin-bottom: var(--s2);
 }
 
-.demo img {
+.demo img,
+.screen img {
   display: block;
   width: 100%;
   height: auto;
@@ -517,7 +523,8 @@ code {
   border-radius: var(--radius-none);
 }
 
-.demo figcaption {
+.demo figcaption,
+.screen figcaption {
   margin-top: var(--s2);
   max-width: var(--measure);
   font-size: 1rem;

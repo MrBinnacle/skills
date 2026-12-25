@@ -14,7 +14,7 @@ The mod draws a side panel, the Binnacle HUD, next to the chat. The panel has th
 
 - **Memory** holds the lines you want Claude to keep. Send gives Claude those lines, after you confirm.
 - **Heads-ups** lists the notes the side agent offered in this session, one line each, with the Auto-route switch beside the heading. Open one to read its details, hand it to Claude or dismiss it.
-- **Log** keeps thoughts for you. Type a thought in the field at the bottom and press Enter, or send `/log` from the phone. When you want to use one, copy it into your next prompt, then mark it handled.
+- **Log** keeps thoughts for you. Type a thought in the field at the bottom and press Enter (in the Desktop app, click **Keep in Log**), or send `/log` from the phone. When you want to use one, copy it into your next prompt, then mark it handled.
 
 [See when Memory and heads-ups reach Claude](../../mechanisms/binnacle-hud/transitions/README.md).
 
@@ -22,7 +22,7 @@ In the terminal you work the panel with keys. In the Claude Desktop app you clic
 
 ## Keep a thought and use it later
 
-1. Run `/hud`, or click the field. Type a thought and press Enter, or click **Keep in Log**. This works while Claude is replying. Nothing is sent and no turn starts.
+1. Run `/hud`, or click the field. Type a thought and press Enter. In the Desktop app, click **Keep in Log** instead, because Enter leaves the text in the field there. This works while Claude is replying. Nothing is sent and no turn starts.
 2. Choose **Review** (`l`) to see the whole Log. In the terminal, press Tab first to reach the keys, then `k` and `j` move to an older or newer thought. In the Desktop app, scroll the panel and click **Select** on a thought.
 3. Choose **Copy to prompt** (`c`). The thought goes into Claude's prompt box, where you can edit it. It is not sent until you press Enter there. If you already have a draft in the prompt, the thought goes after it and the panel says so. If the app does not let the HUD write in the prompt, the panel offers **Copy text** (`y`) instead.
 4. Choose **Mark handled** (`x`) when you are done with it. The short list leaves it out, Review still shows it, and **Undo handled** (`x`) brings it back.
@@ -156,7 +156,7 @@ The mod's `tsconfig.json` extends `.claude-plugin/types/tsconfig.json`, which is
 | `/hud narrow strip` | When the window has no room for the side panel, shows the full HUD above the prompt. |
 | `/log` | Asks for a thought in Claude Code's question dialog. |
 
-In Claude Code's terminal, the side panel needs fullscreen (`/tui fullscreen`) and a window at least 110 columns wide. The panel also shows in the Claude Desktop app, in the Code tab of a session that runs on your own computer. It was tested there on Windows with HUD v4.5.0, and its buttons and dialogs worked, down to a 1000 by 600 window. Click the buttons: in v4.4.0 the two shortcut keys tried, `a` and `2`, did not work, and they were not tried again. Claude Code offered no heads-ups in the Desktop test sessions, so expect that section to stay empty there. In a Claude project thread that runs on your computer, the panel appeared in one thread and not in another. In the terminal, a click on the panel also puts the cursor in the field.
+In Claude Code's terminal, the side panel needs fullscreen (`/tui fullscreen`) and a window at least 110 columns wide. The panel also shows in the Claude Desktop app, in the Code tab of a session that runs on your own computer. It was tested there on Windows with the v4.5.0 panel. Keep in Log, Send and Withdraw Memory worked. At 1000 by 600, the field and its buttons can be reached by scrolling. Copy to prompt, Mark handled and Undo were not tried there on the final panel. Click the buttons: in v4.4.0 the two shortcut keys tried, `a` and `2`, did not work, and they were not tried again. Claude Code offered no heads-ups in the Desktop test sessions, so expect that section to stay empty there. In a Claude project thread that runs on your computer, the panel appeared in one thread and not in another. In the terminal, a click on the panel also puts the cursor in the field.
 
 **While Claude is replying:** in v4.3.5, Claude Code holds `/hud` until the reply ends. What you type before then goes to the prompt, and Enter sends it to Claude. Since v4.4.0, `/hud` opens at once. In either version, type a thought only when the panel says "typing to your Log".
 
