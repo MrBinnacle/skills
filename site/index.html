@@ -118,6 +118,7 @@
     <!-- ship-it:start -->
 <!-- Opening exercise. The incident is PR #655: the picture and the program that drew it shared one missing space, so the check comparing them passed. The request is README.md's, word for word (test_ship_it.js compares them). Buttons are hidden until ship-it.js runs; without it the four steps read top to bottom. -->
 <section id="ship-it" aria-label="Would you ship it?">
+  <p class="who">Open-source tools for Claude Code and Pi</p>
   <div class="step">
     <h1>The check passed. Ship it?</h1>
     <dl class="slip"><dt>Claude made</dt><dd>A picture for my README</dd><dt>The check asked</dt><dd>Does it match the program that drew it?</dd><dt>Result</dt><dd class="res">Passed</dd></dl>
@@ -135,10 +136,10 @@
   </div>
   <div class="step long">
     <h2>Now “passed” means something.</h2>
-    <div class="slip ask"><p class="cap"><b>Now yours</b> Paste this to your coding agent, in your project. There is nothing to install.</p><p id="ship-it-request">Pick a passing check in this project. Work only in a scratch copy or isolated test fixture; do not edit the live project, tracked files, or production data. Introduce one fault the check ought to reject, run the check against that scratch copy, and show me the exact fault, command and result. Leave the original files unchanged. If you cannot isolate the test safely, stop and explain why.</p><button type="button" id="ship-it-copy" hidden>Copy the request</button><p class="small" id="ship-it-msg" role="status"></p></div>
-    <div class="act"><p>Pick a check that passes. Give it one thing it ought to reject. Does it?</p><img src="ship-fixed.webp" width="1280" height="938" alt="The repaired picture: a dark board comparing two runs of a coding agent."><p class="small">The picture with the space back. <a href="https://github.com/MrBinnacle/skills/pull/655">See the original fix</a></p></div>
+    <div class="slip ask"><p class="cap"><b>Now yours</b> Paste this to your coding agent, in your project. There is nothing to install.</p><p id="ship-it-request">Find the passing check in this project that you trust least, and say why. Work only in a scratch copy or isolated test fixture; do not edit the live project, tracked files, or production data. Introduce one fault the check ought to reject, run the check against that scratch copy, and show me the exact fault, command and result. Leave the original files unchanged. If you cannot isolate the test safely, stop and explain why.</p><button type="button" id="ship-it-copy" hidden>Copy the request</button><p class="small" id="ship-it-msg" role="status"></p></div>
+    <div class="act"><p>Take the check you trust least. Give it one thing it ought to reject. Does it?</p><img src="ship-fixed.webp" width="1280" height="938" alt="The repaired picture: a dark board comparing two runs of a coding agent."><p class="small">The picture with the space back. <a href="https://github.com/MrBinnacle/skills/pull/655">See the original fix</a></p></div>
   </div>
-  <p class="small">Open-source tools for Claude Code and Pi. You can look at these three without installing anything:</p>
+  <p class="small">You can look at these three without installing anything:</p>
   <nav aria-label="Three things to try next"><ul>
     <li><a href="check-demo.html">Does your check pass on nothing?</a><span>Try one in your browser.</span></li>
     <li><a href="skill-harness-demo.html">Did the skill help?</a><span>See a recorded run.</span></li>
@@ -152,7 +153,14 @@
 <h2>Which release changes touch your code?</h2>
 <p>Binnacle Advantage compares Claude Code or Pi release notes with names in your code and points you to the matching files and lines. For Claude Code it also reads the documentation and the maker’s recent announcements, because the release notes leave things out.</p>
 <p>A new release might give you something you can use or make something you maintain unnecessary. Find out where to look first.</p>
-<a class="go" href="#try">Try it on your code ↓</a>
+<p><strong>Start here:</strong> Install the skill and ask it to “just look”. It looks for changes in Claude Code that matter to your project and shows you where they might apply. If it finds none, it says so.</p>
+<p>In Claude Code, run the first line, then <code>/reload-plugins</code>, then the second:</p>
+<div class="commands">
+<kbd>/plugin install mrbinnacle-engineering --marketplace https://github.com/<wbr>MrBinnacle/<wbr>skills.git</kbd>
+<kbd>/mrbinnacle-engineering:<wbr>binnacle-advantage just look, since 2.1.332</kbd>
+</div>
+<p class="fine"><code>2.1.332</code> works as written; change it if you know the version you last looked at. The skill needs Python 3.10 or newer. For Pi or an older Claude Code, see <a href="#binnacle-advantage">more about Advantage</a>.</p>
+<p><strong>Raw report, no install:</strong> lists the changes and any names that match your files. It doesn’t judge whether they matter to you. <a href="#try">Get the raw report ↓</a></p>
 <p class="fine">One Python file · Python 3.10+ · Internet required<br>No Binnacle installation, account or AI model required.</p>
 </div>
 <article aria-label="Recorded result">
@@ -210,7 +218,7 @@ TOUCHES YOUR CODE
 </section>
 <section id="try" tabindex="-1">
 <div class="eyebrow">Binnacle Advantage &nbsp; / &nbsp; v4.5.0</div>
-<h2>Check your own project</h2>
+<h2>Get the raw report</h2>
 <div class="steps"><div>
 <h3>1. Save the script</h3>
 <p>Open a terminal in the folder where you want it and save it there. Use Python 3.10 or newer. <a href="https://github.com/MrBinnacle/skills/blob/v4.5.0/skills/engineering/binnacle-advantage/advantage.py">Read source</a></p>
@@ -273,7 +281,7 @@ python ./advantage.py delta pi --since 1.9.1 --against './mine'</pre></noscript>
         <kbd>/plugin install mrbinnacle-engineering --marketplace https://github.com/<wbr>MrBinnacle/<wbr>skills.git</kbd>
         <kbd>/mrbinnacle-engineering:<wbr>binnacle-advantage just look, since 2.1.332</kbd>
       </div>
-      <p>To try it without installing anything, <a href="#try">download the one Python file</a>.</p>
+      <p>For a list your agent hasn’t judged, with nothing to install, <a href="#try">get the raw report</a>.</p>
       <p><code>just look</code> leaves your project files alone. To put a change to work, name a goal instead, such as <code>reduce my agent operating costs, since 2.1.332</code>. In Pi, the package includes the skill: <code>/skill:binnacle-advantage just look, since 1.9.1</code>, with a Pi version. For an older Claude Code, see <a href="#host-install">the install steps</a>.</p>
       <p><strong>An almost empty first list usually means no earlier version was given.</strong> A first run without one starts from the version you have installed, so there is little left to show. Add an earlier version and run it again: you get the full list. If it says 0 touch your code, no change names anything in the files you chose; the list of changes and dates is still there to read. After you close a round, the next run starts where that one stopped.</p>
       <p>Advantage lists the changes that mention names in your code, with the file and line. For Claude Code it also reads the documentation and the maker’s announcements, and lists what changes or ends on a date. When we ran it on Claude Code 2.1.352 to 2.1.356, the release notes did not say that the advisor tool turns off on January 5, 2027. The documentation did, and Advantage listed it. Each run also says what it could not check.</p>

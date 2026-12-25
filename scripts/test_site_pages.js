@@ -96,6 +96,74 @@ const HUD_EYEBROW = ['15px', 'none', 'normal', '"IBM Plex Mono", ui-monospace, "
     if (page === 'index.html') ok('index.html: small labels grow with the text size', r.grew > 1.9);
   }
 
+  // The same at phone and tablet width. body hides sideways overflow, so text can be cut off with
+  // no scrollbar: measure where each line of text and each picture ends, with every step and detail open.
+  const cutOff = pg => pg.evaluate(() => {
+    document.querySelectorAll('details').forEach(d => { d.open = true; });
+    document.querySelectorAll('#ship-it .step').forEach(s => { s.hidden = false; });
+    const W = document.documentElement.clientWidth, out = [];
+    const scrolls = e => { for (; e && e !== document.body; e = e.parentElement) if (/auto|scroll/.test(getComputedStyle(e).overflowX)) return true; return false; };
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let t; (t = walk.nextNode());) {
+      const e = t.parentElement;
+      if (!t.data.trim() || e.closest('.skip,script,style,noscript,svg') || scrolls(e)) continue;
+      // A word at a time, because the space a line ends on may hang past the edge unseen
+      for (const m of t.data.matchAll(/\S+/g)) {
+        const g = document.createRange(); g.setStart(t, m.index); g.setEnd(t, m.index + m[0].length);
+        if ([...g.getClientRects()].some(q => q.right > W + 0.5)) { out.push(m[0]); break; }
+      }
+    }
+    document.querySelectorAll('svg:not(.sprite),img,input,select,button').forEach(e => {
+      if (!scrolls(e) && e.getBoundingClientRect().right > W + 0.5) out.push(e.tagName);
+    });
+    return out;
+  });
+  for (const page of ['index.html', 'hud.html']) for (const w of [320, 360, 390, 768, 1024, 1280]) {
+    await p.setViewportSize({ width: w, height: 844 }); await p.goto(url(page));
+    await p.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+    const cut = await cutOff(p);
+    ok(`${page} ${w}px: nothing is cut off at 200% text size${cut.length ? ' ' + JSON.stringify(cut.slice(0, 5)) : ''}`, !cut.length);
+  }
+
+  await p.setViewportSize({ width: 768, height: 844 }); await p.goto(url('hud.html'));
+  const split = await p.evaluate(() => [...document.querySelectorAll('.plate td code')]
+    .filter(c => !/\s/.test(c.textContent) && c.getClientRects().length && c.offsetHeight > 1.9 * parseFloat(getComputedStyle(c).fontSize) * 1.6).map(c => c.textContent));
+  ok(`hud.html 768px: no code name is split across lines in a table${split.length ? ' ' + JSON.stringify(split) : ''}`, !split.length);
+  await p.setViewportSize({ width: 320, height: 844 }); await p.goto(url('index.html'));
+  ok('index.html 320px at 200% text: the recorded counts stay inside their box', await p.evaluate(() => {
+    document.documentElement.style.fontSize = '200%';
+    const c = document.querySelector('.counts'), b = c.getBoundingClientRect().bottom;
+    return [...c.children].every(x => x.getBoundingClientRect().bottom <= b + 0.5);
+  }));
+
+  // A visitor who lands on either page learns what this is and gets back to it without an install
+  const HOSTS = 'Open-source tools for Claude Code and Pi';
+  for (const page of ['index.html', 'check-demo.html']) {
+    await p.setViewportSize({ width: 390, height: 844 }); await p.goto(url(page));
+    const seen = await p.evaluate(h => {
+      const e = [...document.querySelectorAll('p,p span')].find(x => x.textContent === h);
+      const name = document.querySelector('.lockup-horizontal[aria-label="MRBINNACLE / skills"], .back a');
+      return [e, name].every(x => x && x.getBoundingClientRect().height > 0 && x.getBoundingClientRect().bottom < innerHeight / 3);
+    }, HOSTS);
+    ok(`${page} 390px: the name and the supported hosts are at the top of the first screen`, seen);
+  }
+  for (const text of ['MRBINNACLE / skills', 'See what else MRBINNACLE / skills does']) {
+    await p.goto(url('check-demo.html')); const link = p.getByRole('link', { name: text });
+    if (await link.count()) await link.first().click();
+    ok(`check-demo: "${text}" leads to the landing page`, p.url() === url('index.html'));
+  }
+
+  // Advantage: the skill first, then the raw report, in the same words in both places
+  const words = t => t.replace(/<[^>]+>|\*\*/g, '').replace(/[\u201C\u201D]/g, '"').replace(/\u2019/g, "'").replace(/\s+/g, ' ');
+  const START = 'Start here: Install the skill and ask it to "just look". It looks for changes in Claude Code that matter to your project and shows you where they might apply. If it finds none, it says so.';
+  const RAW = "Raw report, no install: lists the changes and any names that match your files. It doesn't judge whether they matter to you.";
+  const INSTALL = '/plugin install mrbinnacle-engineering --marketplace https://github.com/MrBinnacle/skills.git';
+  const ASK = '/mrbinnacle-engineering:binnacle-advantage just look, since 2.1.332';
+  for (const f of ['README.md', 'site/index.html']) {
+    const t = words(read(f)), at = [START, INSTALL, ASK, RAW, 'curl -fLO'].map(x => t.indexOf(x));
+    ok(`${f}: Advantage starts with the skill and its commands, then the raw report`, at.every((x, i) => x >= 0 && (!i || x > at[i - 1])));
+  }
+
   // Layout at phone to desktop widths
   for (const w of [360, 390, 880, 1280]) {
     await p.setViewportSize({ width: w, height: 900 });
@@ -120,9 +188,9 @@ const HUD_EYEBROW = ['15px', 'none', 'normal', '"IBM Plex Mono", ui-monospace, "
   }
 
   await p.setViewportSize({ width: 1280, height: 900 }); await p.goto(url('index.html'));
-  const m = await p.evaluate(() => [...document.querySelectorAll('a.go,a.jump')]
+  const m = await p.evaluate(() => [...document.querySelectorAll('a.jump')]
     .map(a => getComputedStyle(a).marginTop + '/' + getComputedStyle(a).marginBottom));
-  ok('.go and .jump have no negative margin', m.length > 0 && m.every(x => !x.includes('-')));
+  ok('.jump has no negative margin', m.length > 0 && m.every(x => !x.includes('-')));
 
   for (const w of [320, 390, 768, 1024, 1280, 1440]) {
     await p.setViewportSize({ width: w, height: 900 });
@@ -134,7 +202,7 @@ const HUD_EYEBROW = ['15px', 'none', 'normal', '"IBM Plex Mono", ui-monospace, "
   }
 
   // The two no-install demos: what a visitor can do on a phone and on a desktop
-  const PROMPT = read('README.md').match(/```text\n(Pick a passing check[^]*?)\n```/)[1];
+  const PROMPT = read('README.md').match(/```text\n(Find the passing check[^]*?)\n```/)[1];
   for (const [w, h] of [[390, 844], [1280, 900]]) {
     const ctx = await b.newContext({ viewport: { width: w, height: h } });
     const d = await ctx.newPage(); const errs = []; const reqs = [];

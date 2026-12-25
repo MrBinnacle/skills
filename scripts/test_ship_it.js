@@ -10,7 +10,7 @@ if(!html.includes('id="ship-it"')){
   .replace(/(<main[^>]*>)/,(m)=>m+fs.readFileSync(path.join(here,'ship-it.html'),'utf8')).replace('</body>','<script src="ship-it.js"></script></body>')
  fs.writeFileSync(path.join(dir,'index.html'),html)
 }
-const want=fs.readFileSync(readme,'utf8').match(/```text\r?\n(Pick a passing check[^]*?)\r?\n```/)[1].split(/\s+/).join(' ')
+const want=fs.readFileSync(readme,'utf8').match(/```text\r?\n(Find the passing check[^]*?)\r?\n```/)[1].split(/\s+/).join(' ')
 const type={'.html':'text/html','.css':'text/css','.js':'text/javascript','.png':'image/png','.webp':'image/webp','.svg':'image/svg+xml','.woff2':'font/woff2'}
 const srv=http.createServer((q,r)=>{const f=path.join(dir,decodeURIComponent(q.url.split('?')[0]));fs.existsSync(f)&&fs.statSync(f).isFile()?(r.setHeader('content-type',type[path.extname(f)]||'text/plain'),r.end(fs.readFileSync(f))):(r.statusCode=404,r.end())})
 let bad=0,n=0;const ok=(t,c)=>{n++;if(!c)bad++;console.log((c?'PASS ':'FAIL ')+t)}

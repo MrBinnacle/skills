@@ -27,7 +27,7 @@
 body{margin:0;background:var(--bg);color:var(--bone);font:17px/1.55 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
 main{max-width:760px;margin:0 auto;padding:24px 18px 60px}
 :focus-visible{outline:2px solid var(--lamp);outline-offset:2px}
-.back{margin:0 0 14px;font-size:14px}.back a,footer a{color:var(--olive)}
+.back{margin:0 0 14px;font-size:14px}.back a,footer a{color:var(--olive)}.back a{display:inline-block;padding:10px 0;margin-right:10px;font-weight:600}.back span{display:inline-block;color:var(--dim)}
 h1{font-family:var(--cond);font-size:clamp(30px,6vw,44px);font-weight:700;letter-spacing:-.02em;line-height:1.1;margin:0 0 10px}
 .lede{color:var(--dim);margin:0 0 18px}
 .tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
@@ -60,7 +60,7 @@ footer{margin-top:36px;color:var(--dim);font-size:14px;border-top:1px solid var(
 </head>
 <body>
 <main>
-<p class="back"><a href="index.html">&larr; MRBINNACLE / skills</a></p>
+<p class="back"><a href="index.html">&larr; MRBINNACLE / skills</a> <span>Open-source tools for Claude Code and Pi</span></p>
 <h1>Does the check pass on nothing?</h1>
 <p class="lede">Three checks from real sessions each reported success when the work had failed. Pick one, see which example inputs fooled it, then switch to the repaired check. Runs in your browser; nothing to install.</p>
 
@@ -90,9 +90,10 @@ footer{margin-top:36px;color:var(--dim);font-size:14px;border-top:1px solid var(
 <div class="try" id="try">
   <h2>Now try it on one of your own passing checks</h2>
   <p class="note" style="margin:0 0 8px">Paste this to your coding agent, in your project:</p>
-<pre id="prompt">Pick a passing check in this project. Work only in a
-scratch copy or isolated test fixture; do not edit the
-live project, tracked files, or production data.
+<pre id="prompt">Find the passing check in this project that you trust
+least, and say why. Work only in a scratch copy or
+isolated test fixture; do not edit the live project,
+tracked files, or production data.
 Introduce one fault the check ought to reject, run the
 check against that scratch copy, and show me the exact
 fault, command and result.
@@ -104,6 +105,7 @@ the test safely, stop and explain why.</pre>
   <p class="note">If the check still passes, it was not protecting you from that fault.</p>
 </div>
 
+<p class="next"><a href="index.html">See what else MRBINNACLE / skills does</a> for Claude Code and Pi. You can look around without installing anything.</p>
 <p class="next"><a href="skill-harness-demo.html">Next: both runs passed. Did the skill help?</a></p>
 
 <footer>

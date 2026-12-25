@@ -1,6 +1,7 @@
 /* Opening exercise. Everything is scoped to #ship-it and uses style.css's variables.
    Result words carry the meaning, so nothing depends on colour. */
 #ship-it{padding:48px 0 32px;border-bottom:1px solid var(--line)}
+#ship-it .who{margin:0 0 20px;max-width:none;font-weight:600}
 #ship-it .step{display:grid;grid-template-columns:41fr 59fr;grid-template-rows:auto 1fr;column-gap:5%}
 #ship-it .step[hidden],#ship-it button[hidden]{display:none}
 #ship-it .step+.step{margin-top:56px}

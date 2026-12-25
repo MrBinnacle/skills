@@ -20,9 +20,10 @@ This happened to a picture made for this README. One space was missing, so no br
 **Try this on one of your own passing checks. There is nothing to install.** Paste it to your coding agent, in your project:
 
 ```text
-Pick a passing check in this project. Work only in a
-scratch copy or isolated test fixture; do not edit the
-live project, tracked files, or production data.
+Find the passing check in this project that you trust
+least, and say why. Work only in a scratch copy or
+isolated test fixture; do not edit the live project,
+tracked files, or production data.
 Introduce one fault the check ought to reject, run the
 check against that scratch copy, and show me the exact
 fault, command and result.
@@ -37,7 +38,7 @@ If the check still passes, it was not protecting you from that fault. The [`vacu
 - **Does your check pass when there was nothing to check?** [Try it in the browser](https://mrbinnacle.github.io/skills/check-demo.html).
 - **Did a skill help, or would the agent have managed anyway?** [Look at one recorded comparison](https://mrbinnacle.github.io/skills/skill-harness-demo.html) from [Skill Harness](https://github.com/MrBinnacle/skill-harness), a separate tool that runs the same task with a skill and without it.
 - **You had a thought while the agent was working.** [See how Binnacle HUD keeps it](https://mrbinnacle.github.io/skills/hud.html) without sending it.
-- **Claude Code shipped an update. Does it touch your code?** [Run one Python file](#binnacle-advantage) and get the changes that mention names in your project, with file and line.
+- **Claude Code shipped an update. Does it touch your code?** [Run one Python file](#raw-report-no-install) for a raw report: the changes that mention names in your project, with file and line.
 - **Your agent said "Done." Did it run the tests?** [Watch a guard send it back](#see-a-guard-fire) to run them, in Pi.
 
 ## What do you want to do?
@@ -80,20 +81,9 @@ In one session, sub-agents took 46.9% of the cost, and the plan was to flag that
 
 Claude Code, Pi or a library you use ships an update, and the notes run to pages. Advantage shows which changes mention names in your own code. For a library, give it the address of the changelog. Then your agent helps you put the best one to work and check it.
 
-**Start with the version you last looked at.** Advantage lists what changed after it. `2.1.332` in these examples works as written; change it if you know the version you last looked at.
+**Start here:** Install the skill and ask it to "just look". It looks for changes in Claude Code that matter to your project and shows you where they might apply. If it finds none, it says so.
 
-With nothing installed, Advantage is one Python file. It needs Python 3.10 or newer and an internet connection, and no account or AI model:
-
-```sh
-curl -fLO https://raw.githubusercontent.com/MrBinnacle/skills/v4.5.0/skills/engineering/binnacle-advantage/advantage.py
-python3 advantage.py delta claude-code --since 2.1.332 --against path/to/your/project
-```
-
-In Windows PowerShell, type `curl.exe` for `curl` and `python` for `python3`.
-
-The script downloads public release notes, documentation and announcements, and compares them with your files on your computer. It has no upload step. With the skill, your agent works with your files as it does in any session.
-
-With the skill, your agent runs that file, picks what matters to your project and helps you put it to work. Install it with the engineering skills, run `/reload-plugins`, then ask:
+The skill comes with the engineering skills and needs Python 3.10 or newer. Install them, run `/reload-plugins`, then ask:
 
 ```text
 /plugin install mrbinnacle-engineering --marketplace https://github.com/MrBinnacle/skills.git
@@ -103,7 +93,26 @@ With the skill, your agent runs that file, picks what matters to your project an
 /mrbinnacle-engineering:binnacle-advantage just look, since 2.1.332
 ```
 
-`just look` leaves your project files alone. To put a change to work, name a goal instead, such as `reduce my agent operating costs, since 2.1.332`. In Pi, the [package](#pi) includes the skill: `/skill:binnacle-advantage just look, since 1.9.1`, with a Pi version. For an older Claude Code, see [the install steps](#claude-code).
+**Start with the version you last looked at.** Advantage lists what changed after it. `2.1.332` in these examples works as written; change it if you know the version you last looked at.
+
+`just look` leaves your project files alone. With the skill, your agent works with your files as it does in any session. To put a change to work, name a goal instead, such as `reduce my agent operating costs, since 2.1.332`. In Pi, the [package](#pi) includes the skill: `/skill:binnacle-advantage just look, since 1.9.1`, with a Pi version. For an older Claude Code, see [the install steps](#claude-code).
+
+### Raw report, no install
+
+**Raw report, no install:** lists the changes and any names that match your files. It doesn't judge whether they matter to you.
+
+It is one Python file. It needs Python 3.10 or newer and an internet connection, and no account or AI model:
+
+```sh
+curl -fLO https://raw.githubusercontent.com/MrBinnacle/skills/v4.5.0/skills/engineering/binnacle-advantage/advantage.py
+python3 advantage.py delta claude-code --since 2.1.332 --against path/to/your/project
+```
+
+In Windows PowerShell, type `curl.exe` for `curl` and `python` for `python3`.
+
+The script downloads public release notes, documentation and announcements, and compares them with your files on your computer. It has no upload step.
+
+### What to expect from either one
 
 **An almost empty first list usually means no earlier version was given.** A first run without one starts from the version you have installed, so there is little left to show. Add an earlier version and run it again: you get the full list. If it says 0 touch your code, no change names anything in the files you chose; the list of changes and dates is still there to read. After you close a round, the next run starts where that one stopped.
 
