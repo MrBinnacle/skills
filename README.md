@@ -83,7 +83,7 @@ Claude Code, Pi or a library you use ships an update, and the notes run to pages
 
 **Start here:** Install the skill and ask it to "just look". It looks for changes in Claude Code that matter to your project and shows you where they might apply. If it finds none, it says so.
 
-The skill comes with the engineering skills and needs Python 3.10 or newer. Install them, run `/reload-plugins`, then ask:
+The skill comes with the engineering skills and needs Python 3.10 or newer. In Claude Code 2.1.275 or later, install them, run `/reload-plugins`, then ask:
 
 ```text
 /plugin install mrbinnacle-engineering --marketplace https://github.com/MrBinnacle/skills.git
@@ -107,6 +107,8 @@ It is one Python file. It needs Python 3.10 or newer and an internet connection,
 curl -fLO https://raw.githubusercontent.com/MrBinnacle/skills/v4.5.0/skills/engineering/binnacle-advantage/advantage.py
 python3 advantage.py delta claude-code --since 2.1.332 --against path/to/your/project
 ```
+
+Your record and a compressed copy of the documentation, a few megabytes, stay in `~/.agents/state/binnacle-advantage`. Deleting that folder removes those saved files from this computer, not from any backup. The record lists your file paths and line numbers.
 
 In Windows PowerShell, type `curl.exe` for `curl` and `python` for `python3`.
 
@@ -182,7 +184,7 @@ How you use it is up to you. At least now you have the option.
 
 A solid arrow is a step that can happen. A dashed arrow depends on a rule. The double box is a confirmation you answer. The horizontal line is where the agent's context begins. The arrows show what the HUD does. They do not show whether Claude can read Claude Code's Memory question. These are diagrams, not screenshots.
 
-**Before you install it,** read [what the HUD sends and keeps](#what-binnacle-hud-sends-and-keeps). In Claude Code's terminal, the side panel needs fullscreen and a window at least 110 columns wide. The panel also works in the Claude Desktop app's Code tab, tested on Windows with v4.4.0. Click its buttons there: the two shortcut keys tried did not work. In Claude Code, the heads-ups are off until you turn them on. Once they are on, a new install keeps them in the panel until you hand one to Claude; an install updated from v4.4.0 or earlier gives them to Claude without asking, until you switch Auto-route OFF. In Pi, the observer makes extra calls to your model until you turn it off. If you used Pi with HUD v4.3.0 to v4.3.4, its saved notes can hold private `!!` output.
+**Before you install it,** read [what the HUD sends and keeps](#what-binnacle-hud-sends-and-keeps). In Claude Code's terminal, the side panel needs fullscreen and a window at least 110 columns wide. The panel also works in the Claude Desktop app's Code tab, tested on Windows with v4.5.0. Click its buttons there: shortcut keys did not work when we tried two in v4.4.0. Claude Code offered no heads-ups in our tests there. In Claude Code, the heads-ups are off until you turn them on. Once they are on, a new install keeps them in the panel until you hand one to Claude; an install updated from v4.4.0 or earlier gives them to Claude without asking, until you switch Auto-route OFF. In Pi, the observer makes extra calls to your model until you turn it off. If you used Pi with HUD v4.3.0 to v4.3.4, its saved notes can hold private `!!` output.
 
 ## See a guard fire
 

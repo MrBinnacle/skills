@@ -156,7 +156,7 @@ The mod's `tsconfig.json` extends `.claude-plugin/types/tsconfig.json`, which is
 | `/hud narrow strip` | When the window has no room for the side panel, shows the full HUD above the prompt. |
 | `/log` | Asks for a thought in Claude Code's question dialog. |
 
-In Claude Code's terminal, the side panel needs fullscreen (`/tui fullscreen`) and a window at least 110 columns wide. The panel also shows in the Claude Desktop app, in the Code tab of a session that runs on your own computer. It was tested there on Windows with HUD v4.4.0, and its buttons and dialogs worked. Click the buttons: the two shortcut keys tried, `a` and `2`, did not work. In a Claude project thread that runs on your computer, the panel appeared in one thread and not in another. In the terminal, a click on the panel also puts the cursor in the field.
+In Claude Code's terminal, the side panel needs fullscreen (`/tui fullscreen`) and a window at least 110 columns wide. The panel also shows in the Claude Desktop app, in the Code tab of a session that runs on your own computer. It was tested there on Windows with HUD v4.5.0, and its buttons and dialogs worked, down to a 1000 by 600 window. Click the buttons: in v4.4.0 the two shortcut keys tried, `a` and `2`, did not work, and they were not tried again. Claude Code offered no heads-ups in the Desktop test sessions, so expect that section to stay empty there. In a Claude project thread that runs on your computer, the panel appeared in one thread and not in another. In the terminal, a click on the panel also puts the cursor in the field.
 
 **While Claude is replying:** in v4.3.5, Claude Code holds `/hud` until the reply ends. What you type before then goes to the prompt, and Enter sends it to Claude. Since v4.4.0, `/hud` opens at once. In either version, type a thought only when the panel says "typing to your Log".
 
@@ -230,18 +230,22 @@ On 2026-12-23, HUD v4.4.0 and the v4.5.0 code went through the same steps on Cla
 
 - **Real terminal, on Linux, with a real model:** both versions kept a thought with Enter, left Memory unsent after **Not now**, and showed "In Claude's instructions" after **Send** and the next message. Esc returned the cursor to the prompt. After a resume, the Log was empty and the HUD said "Can't confirm Memory." One thing differed: after a Memory line was removed, the next words typed went to Claude's prompt in v4.4.0 and to the HUD field in v4.5.0.
 - **Simulated Desktop drawing:** the mod's own tests pass with the panel drawn for Claude Desktop. This does not run the app.
-- **Real Claude Desktop, on Windows, with a real model:** an automated test worked the v4.4.0 panel once, in a new session in the Code tab. **keep**, **to memory**, **Not now**, **Send**, **withdraw** and **remove** all worked as buttons. A test mod inside Claude Code recorded the memory section of the instructions, and the messages for each of the three model turns, as Claude Code put them together. The approved line was in that section for the next message and gone after the withdrawal. The Log line was in none of those records. The requests sent over the network were not captured. With a panel button focused, `a` did nothing on two tries and `2` on one. After a line was removed, the next words typed went to the HUD field. v4.5.0 has not been run there.
+- **Real Claude Desktop, on Windows, with a real model:** an automated test worked the v4.4.0 panel once, in a new session in the Code tab. **keep**, **to memory**, **Not now**, **Send**, **withdraw** and **remove** all worked as buttons. A test mod inside Claude Code recorded the memory section of the instructions, and the messages for each of the three model turns, as Claude Code put them together. The approved line was in that section for the next message and gone after the withdrawal. The Log line was in none of those records. The requests sent over the network were not captured. With a panel button focused, `a` did nothing on two tries and `2` on one. After a line was removed, the next words typed went to the HUD field.
 
 The v4.5.0 panel was then changed again, and worked in a real terminal on Linux with Claude Code 2.1.357, on the same day:
 
 - **With a local test server that recorded every request:** a thought kept during a 14-second reply caused no extra request and was in none. Copy to prompt kept an existing draft and sent nothing. An approved Memory line was in the next request's instructions once, and in none after Withdraw. Resuming showed "Previous Memory unverified". The field and its keys stayed on screen with 14 thoughts in windows from 40 down to 12 rows.
 - **With a real model, a real heads-up and Claude Code's own request log:** a new install started with Auto-route OFF, and the note was in no request. Turning it ON sent nothing, and the next message did not carry the note. **Hand to Claude** then put it in one request, once, and its button was gone. With Auto-route ON, a note went to Claude in one request, once, with the HUD alone and with Tips Anywhere beside it, and its row left the band above the prompt. With Claude Code's own auto-send on, Claude Code put the note in the next message and the HUD sent none. A dismissed note was in no request.
 
+On 2026-12-25 the final v4.5.0 panel ran on Windows, with Claude Code 2.1.358 and a real model:
+
+- **Windows Terminal:** one continuous session went through the Log, Memory, a real heads-up with Auto-route OFF and then ON, a long Log, a narrow window and a resume. All 60 of its checks passed.
+- **Claude Desktop 20.3155.1:** an automated test clicked through the Log and Memory in a new session. The field emptied after every kept thought. An approved Memory line was in the instructions of the next request, once, and gone after the withdrawal. The thoughts it only kept were in no request. With 16 thoughts in the Log, the whole field and both its buttons could be reached in windows of 1500 by 700 and 1000 by 600.
+
 These are not verified:
 
-- In the Claude Desktop app: v4.5.0, including Auto-route and Copy to prompt, resumed sessions, heads-ups, and the shortcut keys other than `a` and `2`.
+- In the Claude Desktop app: Copy to prompt on the final v4.5.0 panel, a session resumed after the app stops, heads-ups, and v4.5.0's shortcut keys.
 - A second real note that waits for your next message while Auto-route is ON. The mod's own tests cover it.
-- The new v4.5.0 panel on Windows.
 - How often Claude follows an instruction planted in a heads-up.
 - Whether the side agent offers fewer notes over time. It counts each message sent while its note is open and unanswered, and after a run of them it holds back later notes. With the row hidden, no note is ever answered, so every open note counts. A mod cannot answer for you, because it cannot write another plugin's store.
 - Whether the row's headline is always the note's line word for word. If it is not, the row stays above the prompt, and the note is still listed and sent.
@@ -255,7 +259,7 @@ These are not verified:
 - That a thought kept in v4.3.5, or sent from the phone, is absent from what Claude reads on a later turn. The export suggests so, but no turn was sent to check it.
 - Pasting, dictation, and long text in the phone's dialog.
 
-Choosing **Chat about this** in the `/log` dialog keeps nothing, and the reply is "Nothing kept." Claude Code's documentation says the dialog call fails on that choice, as it does when the dialog is dismissed ([events](https://code.claude.com/docs/en/plugins/mods/events.md), read 2026-11-17). The mod treats both failures the same way, and a test covers the dismissed dialog. The choice itself was not tried on a phone.
+Where the `/log` dialog offers **Chat about this**, choosing it keeps nothing, and the reply is "Nothing kept." Claude Code's documentation says the dialog call fails on that choice, as it does when the dialog is dismissed ([events](https://code.claude.com/docs/en/plugins/mods/events.md), read 2026-11-17). The mod treats both failures the same way, and a test covers the dismissed dialog. The choice itself was not tried on a phone.
 
 ## License
 

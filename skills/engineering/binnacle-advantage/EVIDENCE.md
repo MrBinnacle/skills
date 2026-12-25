@@ -17,6 +17,10 @@ Provenance record per the collection's evidence convention (see CATALOG.md →
 | **Standing cost** | Zero standing context cost. Ships `disable-model-invocation: true`, so it is human-invoked and its description never sits in the model's always-on context. |
 | **Re-screen trigger** | An agent ships a native command that compares its own update with the user's code and remembers where it stopped. Or 90 days pass without anyone calling this card. |
 
+## "Just look" runs
+
+On 2026-12-25, six runs of the skill's `just look` on two unusually well-documented repositories each led with a change that applied, five different ones in all. None came back empty, so what the skill says when nothing applies is untested. Six runs are not a success rate.
+
 ## Recorded runs shown on the site
 
 The two runs on `site/index.html` reproduce from public inputs. Recorded 2026-12-23 on Linux, Python 3.13, with `advantage.py` from commit be8b17abe19ccbbcbf46396329e4e733415a706e (sha256 `fe9947b6d8feffe3c202897c436346e74a42a17a2888459e1008cefc195fd534`) and an empty state folder.
@@ -37,4 +41,4 @@ Result: 15 changes, 0 already settled, 1 touches your code (c5120ec: `before_age
 
 The cut matters: an uncut changelog fetched later holds newer releases, so its counts are larger. Cut at the same heading and the counts match.
 
-The page's builder, layout and overflow fixes are checked by `scripts/test_site_pages.js` (47 checks; needs Node and Playwright).
+The page's builder, layout and overflow fixes are checked by `scripts/test_site_pages.js` (104 checks; needs Node and Playwright).
