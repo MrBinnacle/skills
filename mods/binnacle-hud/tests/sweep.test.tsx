@@ -125,7 +125,7 @@ const ACTIONS: Action[] = [
   { name: 'a (to memory)', text: LINE, seed: { typed: LINE },
     holds: ['state.get memory #1', 'state.set memory #1', 'state.get typed #1', 'state.set typed #1'],
     newer: ['Memory line of the same text'], setup: drawn, run: press('a') },
-  { name: 'Enter keep', text: THOUGHT, holds: ['state.get log #1', 'state.set log #1', 'state.get typed #1', 'state.set typed #1'],
+  { name: 'Enter keep', text: THOUGHT, holds: ['state.get log #1', 'state.set log #1', 'state.get failed #1', 'state.get typed #1', 'state.set typed #1'],
     newer: ['Log thought of the same text'], setup: drawn, run: c => c.ui.input({ key: 'thought', text: c.text }) },
   { name: 'failed keep', text: THOUGHT, holds: ['state.get log #1', 'state.set log #1', 'state.get failed #1', 'state.set failed #1'],
     newer: ['failed keep of the same text'], setup: async c => { c.s.deny(); await drawn(c) }, run: c => c.ui.input({ key: 'thought', text: c.text }) },

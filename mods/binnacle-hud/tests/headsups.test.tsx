@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { clean, headline, offerOf, quoted } from '../hooks/register'
+import { bandLine, clean, headline, isUpdatedInstall, offerOf, quoted, readable, stateOf } from '../hooks/register'
 
 // Heads-ups: each note the built-in side agent writes into its store is listed in the pane under the turn id it
 // was written with, its row leaves the band above the prompt, and it reaches Claude with no key press: one note as
@@ -44,11 +44,11 @@ const pane = (placement: 'dock' | 'inline' = 'dock') => ({
   props: { title: 'Binnacle', isFocused: true, bodyColumns: placement === 'dock' ? 46 : 90, placement, scroll: { offset: 0, bodyRows: 32 }, view: {} },
 }) as const
 
-type World = { store: Record<string, any>; sent: string[]; carried: string[][]; left: string[][]; writes: string[] }
+type World = { store: Record<string, any>; sent: string[]; carried: string[][]; left: string[][]; writes: string[]; during: unknown[] }
 
-type Opts = { submitGate?: Promise<void>; arrive?: boolean; deny?: boolean; throws?: boolean; dropMessages?: boolean; written?: string[] }
+type Opts = { route?: any; routeFails?: 'read' | 'save'; offWhile?: boolean; env?: Record<string, string>; installs?: unknown; toasts?: string[]; saved?: Record<string, unknown>;  submitGate?: Promise<void>; arrive?: boolean; deny?: boolean; throws?: boolean; dropMessages?: boolean; written?: string[] }
 const start = async ($: any, on: any, store: Record<string, any> = {}, opts: Opts = {}): Promise<World> => {
-  const w: World = { store, sent: [], carried: [], left: [], writes: [] }
+  const w: World = { store, sent: [], carried: [], left: [], writes: [], during: [] }
   const versions: Record<string, number> = {}
   on('command.register', () => ({ value: undefined }))
   on('command.run', () => ({ text: '' }))
@@ -56,8 +56,28 @@ const start = async ($: any, on: any, store: Record<string, any> = {}, opts: Opt
   on('ui.focus', () => ({ value: {} }))
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: SESSION }))
-  on('store.set', (_: unknown, e: { key: string }) => { opts.written?.push(e.key); return { value: undefined } })
-  on('store.get', () => ({ value: undefined }))
+  // Auto-route is on here unless a test says otherwise; `route: undefined` is a new install.
+  const saved: Record<string, unknown> = opts.saved ?? {}
+  if (!opts.saved) saved.route = 'route' in opts ? opts.route : { on: true, since: 0 }
+  let reads = 0
+  on('store.set', (_: unknown, e: { key: string; value: unknown }) => {
+    opts.written?.push(e.key)
+    if (e.key === 'route' && opts.routeFails === 'save') throw new Error('disk full')
+    saved[e.key] = e.value
+    return { value: undefined }
+  })
+  on('store.get', (_: unknown, e: { key: string }) => {
+    if (opts.routeFails === 'read') throw new Error('unreadable')
+    // The switch goes off between the note's arrival and the last look before it is sent.
+    if (opts.offWhile && ++reads === 2) saved.route = { on: false, since: NOW }
+    return { value: saved[e.key] }
+  })
+  on('env.get', (_: unknown, e: { name: string }) => ({ value: (opts.env ?? { HOME: '/home/me' })[e.name] }))
+  on('fs.read', (_: unknown, e: { path: string }) => {
+    if (opts.installs === undefined || !/[\\/]home[\\/]me[\\/]\.claude[\\/]plugins[\\/]installed_plugins\.json$/.test(e.path)) throw new Error('no such file')
+    return { value: JSON.stringify(opts.installs) }
+  })
+  on('ui.toast', (_: unknown, e: { text: string }) => { opts.toasts?.push(e.text); return { value: undefined } })
   on('state.get', (_: unknown, e: { key: string }) => ({ value: { value: store[e.key], version: versions[e.key] ?? 0 } }))
   // Honours ifVersion as the engine does, so a write that lost a race is retried.
   on('state.set', (_: unknown, e: { key: string; value: unknown; ifVersion?: number }) => {
@@ -74,6 +94,7 @@ const start = async ($: any, on: any, store: Record<string, any> = {}, opts: Opt
       if (opts.throws) throw new Error('the engine failed')
       return opts.deny ? { drop: 'refused here' } : { text: e.text }
     }
+    w.during.push(notes(w))
     w.carried.push([...(e.context ?? [])])
     // A note the side agent writes while the message is still being passed on.
     if (opts.arrive) { opts.arrive = false; store.notes = { ...store.notes, list: [...store.notes.list, listed(2, 'Second note.', 'waiting')] }; versions.notes = (versions.notes ?? 0) + 1 }
@@ -227,7 +248,7 @@ test('the pane says so when no note has come', async ($, on) => {
   const ui = await $.ui.mount(pane())
   const drawn = await shown(ui)
   expect(drawn).toContain('Heads-ups')
-  expect(drawn).toContain('none yet')
+  expect(drawn).toContain('"none"')
   expect(drawn).not.toContain('"k-h"')
 })
 
@@ -251,7 +272,7 @@ test('the pane lists each note on one line; h opens them with their details and 
 test('the strip counts the notes and opens them with h', { options: { narrow: 'strip' } }, async ($, on) => {
   await start($, on, { notes: { list: [listed(1, 'First note.', 'own turn')], free: false } })
   let ui = await $.ui.mount(pane('inline'))
-  expect(await shown(ui)).toContain('heads-ups 1')
+  expect(await shown(ui)).toContain('Heads-ups: 1')
   await ui.press({ key: 'k-h' })
   await ui.unmount()
   ui = await $.ui.mount(pane('inline'))
@@ -278,6 +299,12 @@ test("only a side-agent row whose headline is exactly a listed line leaves the b
   await ui.drawn()
   await ui.unmount()
   expect(w.left).toEqual([[SIDE, 'other-mod']])
+})
+
+test("the headline is found under the lines the side agent's debug setting adds", () => {
+  const { tree } = row(SIDE, 'First note.')
+  const debug = { type: 'Text', props: { dimColor: true }, children: ['debug · check 1 · step 6 · shown · 7.1s · 01:40:41'] }
+  expect(headline({ type: 'Box', props: {}, children: [{ type: 'Box', props: {}, children: [debug, debug] }, tree] })).toBe('First note.')
 })
 
 test("the headline is the row's words after its tag, not its buttons", () => {
@@ -337,11 +364,16 @@ test('an opened row, its details showing, still leaves the band', async ($, on) 
   expect(w.left).toEqual([[]])
 })
 
-test('a turn that fails to start leaves the note waiting for the next message', AGENT, async ($, on) => {
-  const w = await start($, on, {}, { throws: true })
+test('a turn whose start threw may have landed, so the note stays unconfirmed and is never sent again', AGENT, async ($, on) => {
+  const w = await start($, on, { view: { ring: 2, expand: 4, failed: '' } }, { throws: true })
   await raise($, 1, 'First note.')
   await settle($)
-  expect(notes(w)).toEqual([['First note.', 'waiting']])
+  expect(notes(w)).toEqual([['First note.', 'unconfirmed']])
+  await say($, 'carry on')
+  expect(w.carried.at(-1)).toEqual([])
+  const ui = await $.ui.mount(pane())
+  expect(await ui.find({ key: 'k-g' })).toBeUndefined()
+  expect(await shown(ui)).toContain('handed over, delivery unconfirmed')
 })
 
 test('details are cut at 2,000 characters', () => {
@@ -389,4 +421,224 @@ test('a pending own turn has no delivery receipt until submit returns', AGENT, a
   }
   await settle($)
   expect(notes(w)).toEqual([['Check the migration.', 'own turn']])
+})
+
+// --- Auto-route -----------------------------------------------------------
+// ON gives each new note to Claude. OFF keeps it here until the person hands it over, and turning ON again sends no backlog.
+
+const OFF = { on: false, since: 0 }
+
+test('a waiting note waits only while the switch is known to be ON and was ON before the note came', () => {
+  const waiting = { key: 'k', line: 'L.', explanation: '', at: 5, how: 'waiting' as const }
+  expect(stateOf(waiting, { on: true, since: 0 })).toBe('waiting')
+  expect(stateOf(waiting, OFF)).toBe('held')
+  expect(stateOf(waiting, null)).toBe('held')
+  expect(stateOf(waiting, { on: true, since: 9 })).toBe('held')
+  expect(stateOf(waiting, { on: true, since: 0 }, { 'L.': 'dismissed' })).toBe('held')
+})
+const OPEN = { ring: 2, expand: 4, failed: '' }
+const installs = (installedAt: string, lastUpdated: string, id = 'binnacle-hud@mrbinnacle-skills') => ({ version: 2, plugins: { [id]: [{ scope: 'user', installedAt, lastUpdated }] } })
+const DAY1 = '2026-10-01T09:00:00.000Z', DAY2 = '2026-12-24T09:00:00.000Z'
+const pressIn = async ($: any, key: string, surface = 'terminal') => { const ui = await $.ui.mount({ ...pane(), surface }); await ui.press({ key }); await ui.unmount(); await settle($) }
+const label = async ($: any, key: string, surface = 'terminal') => { const ui = await $.ui.mount({ ...pane(), surface }); const b = await ui.find({ key }); await ui.unmount(); return b?.text }
+
+for (const [what, record, on_] of [
+  ['a new install', installs(DAY1, DAY1), false],
+  ['an install updated to this version', installs(DAY1, DAY2), true],
+  ['an update of another plugin', { version: 2, plugins: { ...installs(DAY1, DAY1).plugins, ...installs(DAY1, DAY2, 'other@x').plugins } }, false],
+  ['no install record', undefined, false],
+] as const) {
+  test(`Auto-route starts ${on_ ? 'ON' : 'OFF'} for ${what}, and the answer is saved`, AGENT, async ($, on) => {
+    const saved: Record<string, unknown> = {}
+    const w = await start($, on, {}, { saved, installs: record })
+    await raise($, 1, 'First note.')
+    await settle($)
+    expect(saved.route).toEqual({ on: on_, since: 0 })
+    expect(w.sent.length).toBe(on_ ? 1 : 0)
+    expect(notes(w)).toEqual([['First note.', on_ ? 'own turn' : 'held']])
+    expect(await label($, 'k-r')).toBe(`Auto-route ${on_ ? 'ON' : 'OFF'}`)
+  })
+}
+
+test('an install record of the wrong shape counts as new', () => {
+  for (const bad of [null, [], { plugins: [] }, { plugins: { 'binnacle-hud@x': 'y' } }, { plugins: { 'binnacle-hud@x': [{ installedAt: DAY1 }] } }, { plugins: { 'binnacle-hud-2@x': [{ installedAt: DAY1, lastUpdated: DAY2 }] } }]) {
+    expect(isUpdatedInstall(bad)).toBe(false)
+  }
+})
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`with Auto-route off on ${surface}, a note stays, keeps its row above the prompt, and goes nowhere with a message`, AGENT, async ($, on) => {
+    const w = await start($, on, { view: OPEN }, { route: OFF })
+    await raise($, 1, 'First note.')
+    await settle($)
+    await say($, 'carry on')
+    expect([w.sent, w.carried]).toEqual([[], [[]]])
+    const ui = await $.ui.mount({ ...pane(), surface } as never)
+    const drawn = await shown(ui)
+    expect(drawn).toContain('1 of 1 not sent')
+    expect(drawn).toContain('not sent to Claude')
+    await ui.unmount()
+    const above = await $.ui.mount(band([row(SIDE, 'First note.')]))
+    await above.drawn()
+    expect(w.left.at(-1)).toEqual([SIDE])
+  })
+
+  test(`Hand to Claude on ${surface} sends the note once, and offers no second send`, AGENT, async ($, on) => {
+    const w = await start($, on, { view: OPEN, notes: { list: [listed(1, 'First note.', 'held', 'Why.')], free: true } }, { route: OFF })
+    const at = surface === 'terminal' ? 'k-g' : `note-g-${keyOf(1)}`
+    const ui = await $.ui.mount({ ...pane(), surface } as never)
+    await Promise.all([ui.press({ key: at }), ui.press({ key: at })])
+    await ui.unmount()
+    await settle($)
+    expect(w.sent).toEqual([quoted({ line: 'First note.', explanation: 'Why.' })])
+    expect(notes(w)).toEqual([['First note.', 'own turn']])
+    expect(await label($, at, surface)).toBeUndefined()
+    await say($, 'carry on')
+    expect(w.carried.at(-1)).toEqual([])
+  })
+
+  test(`Dismiss on ${surface} takes the note off the list and off the row above the prompt, and sends nothing`, AGENT, async ($, on) => {
+    const w = await start($, on, { view: OPEN, notes: { list: [listed(1, 'First note.', 'waiting')], free: false } })
+    await pressIn($, surface === 'terminal' ? 'k-x' : `note-x-${keyOf(1)}`, surface)
+    await say($, 'carry on')
+    expect([w.sent, w.carried]).toEqual([[], [[]]])
+    const ui = await $.ui.mount({ ...pane(), surface } as never)
+    expect(await shown(ui)).not.toContain('First note.')
+    expect(await shown(ui)).toContain('none left')
+    const above = await $.ui.mount(band([row(SIDE, 'First note.')]))
+    await above.drawn()
+    expect(w.left.at(-1)).toEqual([])
+  })
+}
+
+test('turning Auto-route off holds a note that still waits, and turning it on again sends no backlog', AGENT, async ($, on) => {
+  const saved: Record<string, unknown> = { route: { on: true, since: 0 } }
+  const w = await start($, on, { view: OPEN, notes: { list: [listed(1, 'Old note.', 'waiting')], free: false } }, { saved })
+  await pressIn($, 'k-r')
+  expect((saved.route as any).on).toBe(false)
+  expect(await label($, 'k-g')).toBe('Hand to Claude')
+  await say($, 'one')
+  await pressIn($, 'k-r')
+  expect((saved.route as any).on).toBe(true)
+  await say($, 'two')
+  expect([w.sent, w.carried]).toEqual([[], [[], []]])
+  expect(await label($, 'k-g')).toBe('Hand to Claude')
+  await raise($, 2, 'New note.')
+  await settle($)
+  expect(w.sent).toEqual([quoted({ line: 'New note.', explanation: '' })])
+})
+
+test('a switch turned off between a note arriving and its send stops the send', AGENT, async ($, on) => {
+  const w = await start($, on, {}, { offWhile: true })
+  await raise($, 1, 'First note.')
+  await settle($)
+  expect(w.sent).toEqual([])
+  expect(notes(w)).toEqual([['First note.', 'held']])
+})
+
+test('a switch that was not saved keeps showing the saved value and says so', AGENT, async ($, on) => {
+  const toasts: string[] = []
+  const w = await start($, on, { view: OPEN }, { routeFails: 'save', toasts })
+  await pressIn($, 'k-r')
+  expect(toasts).toEqual(['Auto-route is still ON. The change was not saved.'])
+  expect(await label($, 'k-r')).toBe('Auto-route ON')
+  await raise($, 1, 'First note.')
+  await settle($)
+  expect(w.sent.length).toBe(1)
+})
+
+test('a switch that cannot be read sends nothing on its own and says so', AGENT, async ($, on) => {
+  const w = await start($, on, { view: OPEN }, { routeFails: 'read' })
+  await raise($, 1, 'First note.')
+  await settle($)
+  await say($, 'carry on')
+  expect([w.sent, w.carried]).toEqual([[], [[]]])
+  const ui = await $.ui.mount(pane())
+  expect(await shown(ui)).toContain("The switch can't be read, so the HUD sends nothing on its own.")
+})
+
+test('a refused Hand to Claude says so and can be tried again', AGENT, async ($, on) => {
+  const toasts: string[] = []
+  const w = await start($, on, { view: OPEN, notes: { list: [listed(1, 'First note.', 'held')], free: true } }, { route: OFF, deny: true, toasts })
+  await pressIn($, 'k-g')
+  expect(toasts).toEqual(['Claude Code did not take the note. It is still in Heads-ups, not sent.'])
+  expect(notes(w)).toEqual([['First note.', 'held']])
+  expect(await label($, 'k-g')).toBe('Hand to Claude')
+})
+
+test("a held note is not offered while Claude Code's own auto-send is on", AGENT, async ($, on) => {
+  const held = { view: OPEN, notes: { list: [listed(1, 'First note.', 'held')], free: true } }
+  await start($, on, held, { route: OFF, env: { HOME: '/home/me', CLAUDE_CODE_YOU_SHOULD_KNOW_AUTO_SEND: '1' } })
+  expect(await label($, 'k-x')).toBe('Dismiss')
+  expect(await label($, 'k-g')).toBeUndefined()
+})
+
+test('a Hand to Claude that got no answer is not offered again', AGENT, async ($, on) => {
+  const w = await start($, on, { view: OPEN, notes: { list: [listed(1, 'First note.', 'held')], free: true } }, { route: OFF, throws: true })
+  await pressIn($, 'k-g')
+  expect(notes(w)).toEqual([['First note.', 'unconfirmed']])
+  expect(await label($, 'k-g')).toBeUndefined()
+})
+
+// --- one note, one delivery --------------------------------------------------
+
+for (const how of ['waiting', 'held'] as const) {
+  test(`a ${how} note handed over in Tips Anywhere is not sent or offered here`, AGENT, async ($, on) => {
+    const w = await start($, on, { view: OPEN, outcomes: { 'First note.': 'handed' }, notes: { list: [listed(1, 'First note.', how)], free: true } })
+    await say($, 'carry on')
+    expect(w.carried).toEqual([[]])
+    expect(await label($, 'k-g')).toBeUndefined()
+    const ui = await $.ui.mount(pane())
+    expect(await shown(ui)).toContain('handed over in Tips Anywhere')
+  })
+}
+
+test('a note already settled in Tips Anywhere when it arrives here starts no turn', AGENT, async ($, on) => {
+  const w = await start($, on, { outcomes: { 'First note.': 'handed', 'Second note.': 'dismissed' } })
+  await raise($, 1, 'First note.')
+  await raise($, 2, 'Second note.')
+  await settle($)
+  expect(w.sent).toEqual([])
+  expect(notes(w)).toEqual([['First note.', 'tips'], ['Second note.', 'held']])
+})
+
+for (const [value, isOn] of [['1', true], ['true', true], ['0', false], ['false', false], ['', false]] as const) {
+  test(`with Claude Code's own auto-send set to "${value}" the HUD ${isOn ? 'sends no note and offers no send' : 'sends the note'}`, AGENT, async ($, on) => {
+    const w = await start($, on, { view: OPEN }, { env: { HOME: '/home/me', CLAUDE_CODE_YOU_SHOULD_KNOW_AUTO_SEND: value } })
+    await raise($, 1, 'First note.')
+    await settle($)
+    await say($, 'carry on')
+    expect(w.sent.length).toBe(isOn ? 0 : 1)
+    expect(w.carried).toEqual([[]])
+    if (!isOn) return
+    expect(await label($, 'k-g')).toBeUndefined()
+    const ui = await $.ui.mount(pane())
+    expect(await shown(ui)).toContain("left to Claude Code's own auto-send")
+  })
+}
+
+test("a note sent from Claude Code's own row is marked sent, and is not sent or offered again", AGENT, async ($, on) => {
+  const text = 'Here is a note offered by a side agent:\n> Heads up · First note.\n> Why.'
+  expect(bandLine(text)).toBe('First note.')
+  const w = await start($, on, { view: OPEN, notes: { list: [listed(1, 'First note.', 'waiting'), listed(2, 'Second note.', 'waiting')], free: false } })
+  await say($, text)
+  expect(w.carried).toEqual([[quoted({ line: 'Second note.', explanation: '' })]])
+  expect(notes(w)).toEqual([['First note.', 'you'], ['Second note.', 'with your message']])
+})
+
+test('a note is claimed before the message goes on, so Hand to Claude cannot send it too', AGENT, async ($, on) => {
+  const w = await start($, on, { view: OPEN, notes: { list: [listed(1, 'First note.', 'waiting')], free: false } })
+  await say($, 'carry on')
+  expect(w.during).toEqual([[['First note.', 'unconfirmed']]])
+  expect(notes(w)).toEqual([['First note.', 'with your message']])
+})
+
+test('a write-up is drawn as lines without its Markdown marks', () => {
+  expect(readable('**Members get 0.15%, not 15%**  * `a.py` sends **0.15**.  * Last.')).toBe('Members get 0.15%, not 15%\n• `a.py` sends 0.15.\n• Last.')
+  expect(readable('plain ** words')).toBe('plain ** words')
+  // Windows Terminal, 2026-12-24: the panel broke this sum into bullets.
+  expect(readable('Old orders pass  * It compares days to `30 * 24 * 60 * 60`. * Compare to 30 instead.'))
+    .toBe('Old orders pass\n• It compares days to `30 * 24 * 60 * 60`.\n• Compare to 30 instead.')
+  expect(readable('Almost no discount  - It takes off 0.15%, not 15%. - The test is skipped with "later." - Not checked - who calls it.'))
+    .toBe('Almost no discount\n• It takes off 0.15%, not 15%.\n• The test is skipped with "later."\n• Not checked - who calls it.')
 })

@@ -38,32 +38,32 @@ const shown = async (ui: any) => JSON.stringify(await ui.drawn())
 test('strip, ring on an engine stop: m and l are drawn, not just named', { options: { narrow: 'strip' } }, async ($, on) => {
   await start($, on, { view: view(0) })
   const ui = await $.ui.mount(pane('inline', true))
-  expect(await keys(ui)).toEqual(['k-l', 'k-m'])
+  expect(await keys(ui)).toEqual(['k-l', 'k-m', 'k-r'])
 })
 
 test('dock, empty memory: no send key is drawn or named', async ($, on) => {
   await start($, on, { view: view(2) })
   const ui = await $.ui.mount(pane('dock', true))
-  expect(await keys(ui)).toEqual([])
-  expect(await shown(ui)).not.toMatch(/\bs send\b/)
+  expect(await keys(ui)).toEqual(['k-i', 'k-r'])
+  expect(await shown(ui)).not.toContain('"Send"')
 })
 
 test('dock, unsent memory: send and one remove key per line are drawn', async ($, on) => {
   await start($, on, { view: view(2), memory: ['ship slice 1', 'probe step 2 decides'] })
   const ui = await $.ui.mount(pane('dock', true))
-  expect(await keys(ui)).toEqual(['k-1', 'k-2', 'k-s'])
+  expect(await keys(ui)).toEqual(['k-1', 'k-2', 'k-i', 'k-r', 'k-s'])
 })
 
 test('dock, memory already in Claude\'s context: no send key', async ($, on) => {
   await start($, on, { view: view(2), memory: ['ship slice 1'], approved: { lines: ['ship slice 1'], at: 0 } })
   const ui = await $.ui.mount(pane('dock', true))
-  expect(await keys(ui)).toEqual(['k-1', 'k-w'])
+  expect(await keys(ui)).toEqual(['k-1', 'k-i', 'k-r', 'k-w'])
 })
 
 test('dock, text in the field: a adds it to memory, and no remove key competes', async ($, on) => {
   await start($, on, { view: view(2), memory: ['ship slice 1'], typed: 'model slice 2' })
   const ui = await $.ui.mount(pane('dock', true))
-  expect(await keys(ui)).toEqual(['k-a', 'k-s'])
+  expect(await keys(ui)).toEqual(['k-a', 'k-i', 'k-r', 'k-s'])
 })
 
 test('unfocused: no buttons, so no hotkeys to fall through', async ($, on) => {
@@ -75,7 +75,7 @@ test('unfocused: no buttons, so no hotkeys to fall through', async ($, on) => {
 test('the field says Enter keeps the thought while it holds the keys', async ($, on) => {
   await start($, on, { view: view(1) })
   const ui = await $.ui.mount(pane('dock', true))
-  expect(await shown(ui)).toContain('enter keeps it')
+  expect(await shown(ui)).toContain('enter keeps')
 })
 
 test('Enter in the field keeps the thought in the log and clears the field', async ($, on) => {
@@ -118,12 +118,12 @@ test('the key line follows the ring: the field shows the Enter hint, a button do
   await $.ui.focus(focusOn('thought'))
   expect(store.view.ring).toBe(1)
   let ui = await $.ui.mount(pane('dock', true))
-  expect(await shown(ui)).toContain('enter keeps it')
+  expect(await shown(ui)).toContain('enter keeps')
   await ui.unmount()
   await $.ui.focus(focusOn('k-s'))
   expect(store.view.ring).toBe(2)
   ui = await $.ui.mount(pane('dock', true))
-  expect(await shown(ui)).not.toContain('enter keeps it')
+  expect(await shown(ui)).not.toContain('enter keeps')
 })
 
 // On a button, the host gives a key no hotkey takes to Claude's prompt (native,
@@ -145,7 +145,7 @@ for (const [name, memory, button] of [
     await ui.unmount()
     ui = await $.ui.mount(pane('dock', true))
     expect(await shown(ui)).not.toContain('any other key')
-    expect(await shown(ui)).toContain('enter keeps it')
+    expect(await shown(ui)).toContain('enter keeps')
   })
 }
 

@@ -54,10 +54,11 @@ const shown = async ($: any, placement: 'dock' | 'inline' = 'dock') => {
   await ui.unmount()
   return tree
 }
-const statusProps = async ($: any, words: string) => {
-  const find = (n: any): any => n?.type === 'Text' && typeof n.children?.[0] === 'string' && n.children[0].startsWith(words) ? n
+// A status line is a coloured dot, then its bold words.
+const dot = async ($: any, words: string) => {
+  const find = (n: any): any => n?.children?.[0]?.children?.[0] === '● ' && n.children[1]?.children?.[0]?.startsWith(words) ? n.children[0]
     : (Array.isArray(n?.children) ? n.children : []).map(find).find(Boolean)
-  return find(await shown($))?.props
+  return find(await shown($))?.props.color
 }
 
 test('before any Send, the memory section is the engine\'s own and keeps the cache', async ($, on) => {
@@ -72,7 +73,7 @@ test('a confirmed Send adds the lines after the engine\'s text and asks the next
   expect(await section($)).toEqual({ text: `${CORE}\n\n${MEMORY}`, breakPromptCache: true })
   expect(await section($, null)).toEqual({ text: MEMORY, breakPromptCache: true })
   expect(s.invalidated).toEqual(['prompt.section'])
-  expect(JSON.stringify(await shown($))).toContain(`In Claude's instructions since ${hhmm(NOW)}.`)
+  expect(JSON.stringify(await shown($))).toContain(`Active in Claude since ${hhmm(NOW)}`)
 })
 
 test('a Send leaves every other section of the prompt as the engine wrote it', async ($, on) => {
@@ -94,7 +95,7 @@ test('an edit after Send keeps the sent version until the next Send', async ($, 
   await send($)
   store.memory = [...LINES, 'added later']
   expect((await section($)).text).toBe(`${CORE}\n\n${MEMORY}`)
-  expect(JSON.stringify(await shown($))).toContain(`Changed since Send. Claude has the ${hhmm(NOW)} version.`)
+  expect(JSON.stringify(await shown($))).toMatch(/"Active in Claude".*Your unsent draft/)
   await send($)
   expect((await section($)).text).toBe(`${CORE}\n\n${MEMORY}\nadded later`)
   expect(s.invalidated).toEqual(['prompt.section', 'prompt.section'])
@@ -106,14 +107,14 @@ test('a Send whose snapshot write is refused gives Claude nothing and says why',
   expect(await section($)).toEqual({ text: CORE })
   expect(s.invalidated).toEqual([])
   const text = JSON.stringify(await shown($))
-  expect(text).toContain('Not sent.')
+  expect(text).toContain('"Not sent"')
   expect(text).toContain('policy says no')
 })
 
 test('the collapsed strip says a refused Send was not sent, with the reason', { options: { narrow: 'strip' } }, async ($, on) => {
   await start($, on, { memory: LINES }, { deny: 'approved' })
   await send($)
-  expect(JSON.stringify(await shown($, 'inline'))).toMatch(/memory Not sent\. [^"]*policy says no/)
+  expect(JSON.stringify(await shown($, 'inline'))).toMatch(/Memory: Not sent\. [^"]*policy says no/)
 })
 
 // 4.1.1 stored `view.unrecorded`; main's unreleased compaction code stored
@@ -130,42 +131,40 @@ test('state an earlier version stored draws, and its Send still reaches Claude',
   expect(strip).toContain('"Log"')
   expect(strip).not.toContain('could not record')
   expect((await section($)).text).toBe(`${CORE}\n\n${MEMORY}`)
-  expect(JSON.stringify(await shown($))).toContain(`In Claude's instructions since ${hhmm(NOW)}.`)
+  expect(JSON.stringify(await shown($))).toContain(`Active in Claude since ${hhmm(NOW)}`)
 })
 
 test('an old expand of 3, the Log under Watch, draws the strip collapsed', { options: { narrow: 'strip' } }, async ($, on) => {
   await start($, on, { memory: LINES, view: { ring: 0, expand: 3, failed: '' } })
   const strip = JSON.stringify(await shown($, 'inline'))
   expect(strip).not.toContain('"Log"')
-  expect(strip).not.toContain('"Memory"')
+  expect(strip).not.toMatch(/"bold":true\},"children":\["Memory"/)
 })
 
 // The status says Claude has a Send only once the memory section carried it.
-const PENDING = `Sent at ${hhmm(NOW)}. Not yet in Claude's instructions.`
+const PENDING = 'Approved · applies on your next message'
 const EARLIER = NOW - 3_600_000
 
-test('after a Send and before the memory section is asked for, the status is pending and quiet', async ($, on) => {
+test('after a Send and before the memory section is asked for, the status is pending, in its own colour', async ($, on) => {
   await start($, on, { memory: LINES })
   await send($)
   const text = JSON.stringify(await shown($))
   expect(text).toContain(PENDING)
-  expect(text).not.toContain("In Claude's instructions since")
-  const props = await statusProps($, 'Sent at')
-  expect(props.color).toBeUndefined()
-  expect(props.dimColor).toBe(true)
+  expect(text).not.toContain('Active in Claude')
+  expect(await dot($, PENDING)).toBe('suggestion')
 })
 
 test('the status says In Claude\'s instructions from the time the section first carried the Send', async ($, on) => {
   const store: Store = { memory: LINES, approved: { lines: LINES, at: EARLIER } }
   const s = await start($, on, store)
   await section($)
-  expect(store.delivered).toEqual({ at: EARLIER, since: NOW })
+  expect(store.delivered).toEqual({ at: EARLIER, since: NOW, count: LINES.length })
   await s.clock.advance(60_000)
   await section($)
-  expect(store.delivered).toEqual({ at: EARLIER, since: NOW })
+  expect(store.delivered).toEqual({ at: EARLIER, since: NOW, count: LINES.length })
   const text = JSON.stringify(await shown($))
-  expect(text).toContain(`In Claude's instructions since ${hhmm(NOW)}.`)
-  expect(text).not.toContain('Not yet')
+  expect(text).toContain(`Active in Claude since ${hhmm(NOW)}`)
+  expect(text).not.toContain('applies on')
 })
 
 test('a section that is never asked for, as when it is renamed or dropped, leaves the status pending', async ($, on) => {
@@ -179,14 +178,14 @@ test('a section that is never asked for, as when it is renamed or dropped, leave
 test('a new Send is pending although an earlier Send reached Claude', async ($, on) => {
   const store: Store = { memory: [...LINES, 'added later'], approved: { lines: LINES, at: EARLIER }, delivered: { at: EARLIER, since: EARLIER } }
   await start($, on, store)
-  expect(JSON.stringify(await shown($))).toContain(`Changed since Send. Claude has the ${hhmm(EARLIER)} version.`)
+  expect(JSON.stringify(await shown($))).toMatch(/"Active in Claude".*Your unsent draft/)
   await send($)
-  expect(JSON.stringify(await shown($))).toContain(`Sent at ${hhmm(NOW)}. Not yet in Claude's instructions.`)
+  expect(JSON.stringify(await shown($))).toMatch(/Approved · applies on your next message.*Until then Claude uses the version before it\./)
 })
 
 test('lines changed after a Send that has not reached Claude say so', async ($, on) => {
   await start($, on, { memory: [...LINES, 'added later'], approved: { lines: LINES, at: EARLIER } })
-  expect(JSON.stringify(await shown($))).toContain(`Changed since Send. The ${hhmm(EARLIER)} version is not yet in Claude's instructions.`)
+  expect(JSON.stringify(await shown($))).toMatch(/Approved · applies on your next message.*Your unsent draft/)
 })
 
 test('a refused delivery record still gives Claude the lines and leaves the status pending', async ($, on) => {
@@ -206,19 +205,24 @@ test('a late section ask for an older Send does not replace the record of a newe
 
 test('lines changed after a Send Claude has are drawn in the board\'s light', async ($, on) => {
   await start($, on, { approved: { lines: LINES, at: NOW }, delivered: { at: NOW, since: NOW }, memory: [...LINES, 'added later'] })
-  expect((await statusProps($, 'Changed since Send.')).color).toBe('#e2e0ae')
+  expect(await dot($, 'Your unsent draft')).toBe('text')
 })
 
-test('Not sent is drawn quietly', async ($, on) => {
+test('the field you type in has a heavier line than one that is not focused, whatever the colours', async ($, on) => {
+  await start($, on, { view: { ring: 1, expand: 0, failed: '' } })
+  const border = (isFocused: boolean) => $.ui.mount({ ...pane(), props: { ...pane().props, isFocused } }).then(async (ui: any) => { const text = JSON.stringify(await ui.drawn()); await ui.unmount(); return /"borderStyle":"(\w+)"/.exec(text)?.[1] })
+  expect(await border(true)).toBe('bold')
+  expect(await border(false)).toBe('round')
+})
+
+test('an unsent draft is drawn in the board\'s light', async ($, on) => {
   await start($, on, { memory: ['never sent'] })
-  const props = await statusProps($, 'Not sent.')
-  expect(props.color).toBeUndefined()
-  expect(props.dimColor).toBe(true)
+  expect(await dot($, 'Draft, not sent')).toBe('text')
 })
 
 test('a Send Claude has is drawn in the success colour', async ($, on) => {
   await start($, on, { approved: { lines: LINES, at: NOW }, delivered: { at: NOW, since: NOW }, memory: LINES, view: { ring: 2, expand: 0, failed: '' } })
-  expect((await statusProps($, "In Claude's instructions")).color).toBe('success')
+  expect(await dot($, 'Active in Claude since')).toBe('success')
   const text = JSON.stringify(await shown($))
   expect(text).toContain('"k-1"')
   expect(text).not.toContain('"k-s"')
@@ -226,25 +230,25 @@ test('a Send Claude has is drawn in the success colour', async ($, on) => {
 
 test('lines changed since Send are drawn in the board\'s light, not the success colour', async ($, on) => {
   await start($, on, { approved: { lines: LINES, at: NOW }, memory: [...LINES, 'added later'] })
-  expect((await statusProps($, 'Changed since Send.')).color).toBe('#e2e0ae')
+  expect(await dot($, 'Your unsent draft')).toBe('text')
 })
 
-for (const answer of ['Withdraw', 'Not now']) {
+for (const answer of ['Withdraw Memory', 'Not now']) {
   test(`withdraw answered ${answer} preserves the host section and draft`, async ($, on) => {
     const store: Store = { memory: ['new draft'], approved: { lines: LINES, at: NOW } }
     const run = await start($, on, store, { answer })
     const ui = await $.ui.mount(pane())
     await ui.press({ key: 'k-w' })
     const result = await section($)
-    expect(result).toEqual({ text: answer === 'Withdraw' ? CORE : CORE + '\n\n' + MEMORY, breakPromptCache: true })
-    expect(run.invalidated).toEqual(answer === 'Withdraw' ? ['prompt.section'] : [])
+    expect(result).toEqual({ text: answer === 'Withdraw Memory' ? CORE : CORE + '\n\n' + MEMORY, breakPromptCache: true })
+    expect(run.invalidated).toEqual(answer === 'Withdraw Memory' ? ['prompt.section'] : [])
   })
 }
 
 // A resumed session can keep sending the Memory it recorded, whatever this mod answers, and its mod state starts
 // empty (live, 2.1.332, 2026-11-29: a new process and /resume in one process).
-const UNSEEN = "Can't confirm Memory."
-const CLAIMS = ['Not sent.', "In Claude's instructions since", 'Not yet in', 'Withdrawn from', 'Claude has the']
+const UNSEEN = 'Previous Memory unverified'
+const CLAIMS = ['Nothing sent', 'Active in Claude', 'applies on', 'No longer in', 'still active', '"success"']
 const claimsNothing = (text: string) => {
   expect(text).toContain(UNSEEN)
   for (const claim of CLAIMS) expect(text).not.toContain(claim)
@@ -265,16 +269,16 @@ test('a Send and a withdrawal in a resumed session are saved, and neither is cal
   expect(await section($)).toEqual({ text: `${CORE}\n\n${MEMORY}`, breakPromptCache: true })
   const sent = JSON.stringify(await shown($))
   claimsNothing(sent)
-  expect(sent).toContain(`Send saved at ${hhmm(NOW)}. ${UNSEEN}`)
-  expect((await statusProps($, 'Send saved')).color).toBe('#d0493a')
-  opts.answer = 'Withdraw'
+  expect(sent).toContain(`Approved at ${hhmm(NOW)}. This session was resumed`)
+  expect(await dot($, UNSEEN)).toBe('warning')
+  opts.answer = 'Withdraw Memory'
   const ui = await $.ui.mount(pane())
   await ui.press({ key: 'k-w' })
   await ui.unmount()
   await section($)
   const withdrawn = JSON.stringify(await shown($))
   claimsNothing(withdrawn)
-  expect(withdrawn).toContain(`Withdrawal saved. ${UNSEEN}`)
+  expect(withdrawn).toContain('Withdrawal saved. This session was resumed')
 })
 
 test('the strip in a resumed session claims nothing about Memory', { options: { narrow: 'strip' } }, async ($, on) => {
@@ -297,7 +301,7 @@ test('a session seen from its start keeps its status after prompts', async ($, o
   await section($)
   opts.turns = 3
   const text = JSON.stringify(await shown($))
-  expect(text).toContain(`In Claude's instructions since ${hhmm(NOW)}.`)
+  expect(text).toContain(`Active in Claude since ${hhmm(NOW)}`)
   expect(text).not.toContain(UNSEEN)
 })
 

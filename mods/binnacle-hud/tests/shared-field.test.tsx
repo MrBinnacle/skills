@@ -132,7 +132,7 @@ test('REVIEW pending Send freezes candidate through actual remove action; approv
   expect(events.asked[0]).toContain('- candidate A\n- candidate B')
   expect(store.approved.lines).toEqual(['candidate A', 'candidate B'])
   expect(store.memory.map((e: any) => e.text)).toEqual(['candidate A'])
-  expect(JSON.stringify(await (await redraw($, ui)).drawn())).toContain('Changed since Send.')
+  expect(JSON.stringify(await (await redraw($, ui)).drawn())).toContain('Your unsent draft')
 })
 
 test('REVIEW dismissed ask and refused write keep previous approval and allow a later retry', async ($, on) => {

@@ -199,6 +199,31 @@ async function scanStore($: EngineInterface, delivery: Delivery): Promise<void> 
   }
 }
 
+// Binnacle HUD, when it is installed, may have given Claude this note already, or tried to and got no answer. Either way
+// it is not sent again from here. The HUD drops a few more invisible characters from a line, so both are compared its way.
+const HUD_NOTES = { plugin: 'binnacle-hud', key: 'notes' } as const
+const HUD_SENT = ['own turn', 'with your message', 'unconfirmed', 'you']
+const plain = (line: string): string => line.normalize('NFKC').replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '').replace(/\s+/g, ' ').trim()
+async function inHud($: EngineInterface, line: string): Promise<Outcome | null> {
+  const { value } = await $.state.get(HUD_NOTES).catch(() => ({ value: undefined }))
+  const theirs = value?.list?.findLast(note => plain(note.line) === plain(line))
+  if (!theirs) {
+    return null
+  }
+
+  return HUD_SENT.includes(theirs.how) ? 'handed' : theirs.gone ? 'dismissed' : null
+}
+
+// Settles the note here the way the HUD settled it, and says whether it had.
+async function settledInHud($: EngineInterface, line: string): Promise<Outcome | null> {
+  const outcome = await inHud($, line)
+  if (outcome) {
+    await settle($, line, outcome)
+  }
+
+  return outcome
+}
+
 async function settle($: EngineInterface, line: string, outcome: Outcome): Promise<void> {
   await update($, outcomes, all =>
     Object.fromEntries([...Object.entries(all).filter(([key]) => key !== line), [line, outcome]].slice(-100)),
@@ -210,6 +235,12 @@ async function settle($: EngineInterface, line: string, outcome: Outcome): Promi
 // details the person was shown go to Claude.
 async function handOver($: EngineInterface, current: Tip): Promise<boolean> {
   if ((await read($, tip))?.line !== current.line || Object.hasOwn(await read($, outcomes), current.line)) {
+    return false
+  }
+
+  if (await settledInHud($, current.line) === 'handed') {
+    $.ui.toast('Binnacle HUD already gave Claude this heads-up. It was not sent again.')
+
     return false
   }
 
@@ -259,6 +290,10 @@ async function requestAsk($: EngineInterface, current: Tip, isAgain = false): Pr
   if (isTurnRunning || isAsking) {
     pending = current
 
+    return
+  }
+
+  if (await settledInHud($, current.line)) {
     return
   }
 

@@ -12,5 +12,7 @@ declare module 'claude-code' {
       asked: string[]
       shown: string[]
     }
+    // What Binnacle HUD keeps for the same notes, read only.
+    'binnacle-hud': { notes: { list: { line: string; how: string; gone?: boolean }[] } }
   }
 }

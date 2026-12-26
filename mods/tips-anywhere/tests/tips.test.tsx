@@ -512,3 +512,72 @@ test('a band send of another heads-up leaves the waiting one waiting', async ($,
   for (let i = 0; i < 50; i++) await Promise.resolve()
   expect({ after: (await tips($)).text }).toEqual({ after: cardText(TIP) })
 })
+
+// --- Binnacle HUD beside this mod: one note reaches Claude once ---------------
+
+// The HUD's record of the note, and every question this mod asks. No question is answered.
+const inHud = (on: On, how: string, more: object = {}, line = TIP.line) => {
+  const mine: Record<string, unknown> = {}
+  const theirs = { line, how, ...more }
+  const asks: unknown[] = []
+  on('state.get', (_$, e) => ({ value: { value: (e.plugin as string) === 'binnacle-hud' ? { list: [theirs] } : mine[e.key], version: 0 } }) as never)
+  on('state.set', (_$, e) => { mine[e.key] = e.value; return { value: { isSet: true, version: 0 } } })
+  on('tool.call', (_$, e) => { asks.push(e.tool); return { result: 'sent' } })
+
+  return { theirs, asks }
+}
+const land = async () => { for (let i = 0; i < 2000; i++) await Promise.resolve() }
+
+for (const how of ['own turn', 'with your message', 'unconfirmed', 'you']) {
+  test(`a heads-up the HUD already gave Claude ("${how}") is not sent again or asked about`, async ($, on) => {
+    const { asks } = inHud(on, how)
+    const { prompts } = await engineBeneath($, on, TIP)
+    await land()
+    await tips($, 'do')
+    await land()
+    expect(asks).toEqual([])
+    expect(prompts).toEqual([])
+    expect((await tips($)).text).toBe('Nothing from the side agent is waiting.')
+  })
+}
+
+test('the card sends nothing once the HUD has given Claude the note, and says why', async ($, on) => {
+  const { theirs, asks } = inHud(on, 'waiting')
+  const { prompts, toasts } = await engineBeneath($, on, TIP)
+  await land()
+  expect(asks.length).toBe(1)
+  theirs.how = 'with your message'
+  const ui = await $.ui.mount({ ...row(cardText(TIP)), surface: 'terminal' })
+  await ui.press({ key: 'act' })
+  await land()
+  expect(prompts).toEqual([])
+  expect(toasts.at(-1)).toBe('Binnacle HUD already gave Claude this heads-up. It was not sent again.')
+  await ui.unmount()
+  const again = await $.ui.mount({ ...row(cardText(TIP)), surface: 'terminal' })
+  expect(await again.find({ key: 'act' })).toBeUndefined()
+})
+
+for (const how of ['held', 'waiting', 'host']) {
+  test(`a heads-up the HUD still holds ("${how}") can be handed over here`, async ($, on) => {
+    inHud(on, how)
+    const { prompts } = await engineBeneath($, on, TIP)
+    expect((await tips($, 'do')).text).toContain('Handed to Claude.')
+    await land()
+    expect(prompts.length).toBe(1)
+  })
+}
+
+test('a heads-up dismissed in the HUD is dismissed here', async ($, on) => {
+  const { asks } = inHud(on, 'held', { gone: true })
+  await engineBeneath($, on, TIP)
+  await land()
+  expect(asks).toEqual([])
+  expect((await tips($)).text).toBe('Nothing from the side agent is waiting.')
+})
+
+test('a line the HUD kept without an invisible character is still the same heads-up', async ($, on) => {
+  const { asks } = inHud(on, 'own turn', {}, 'Check \u2714 this.')
+  await engineBeneath($, on, { line: 'Check \u2714\uFE0F this.', explanation: '' })
+  await land()
+  expect(asks).toEqual([])
+})

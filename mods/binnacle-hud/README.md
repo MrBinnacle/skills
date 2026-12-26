@@ -65,8 +65,6 @@ Claude Code can keep sending the Memory lines that a session already had when yo
 - **In v4.3.5, the status can be wrong after you resume.** It can say "Not sent." while Claude still has the old lines. If you send Memory before your first prompt, it can say "In Claude's instructions" when the lines are not there. Do not rely on it in a resumed session.
 - **Since v4.4.0,** the HUD says "Can't confirm Memory." in a resumed session. It says the same when it first loads partway through a session, or cannot read how many prompts the session has had.
 
-**`/clear` empties the HUD. Before you run it, copy out every thought and Memory line you want to keep.** Claude Code resets each mod's session state on `/clear`, so the Log, the Memory draft, the record of your last Send, the heads-up list and any failed keeps are gone. The HUD gives no warning first, and it writes no file, so nothing brings them back. Recorded on 2026-11-28 in [#742](https://github.com/MrBinnacle/skills/pull/742), on Claude Code 2.1.332: with mod 4.3.4, the Log read "empty" after `/clear`, and a probe showed that `/clear` resets every session-state value a mod keeps. This was not run again on later versions of the mod.
-
 To stop using the old lines, start a new session or run `/clear`. In the tests below, neither carried the old lines over (`/clear` was tested only on unreleased code after v4.3.5). Earlier requests are not recalled, and the old session still has the lines if you resume it.
 
 ## Heads-ups reach Claude with no key press
