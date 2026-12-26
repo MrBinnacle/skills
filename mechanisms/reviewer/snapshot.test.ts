@@ -100,7 +100,11 @@ describe("takeSnapshot", () => {
     const hook = join(r, ".git", "hooks", "post-index-change");
     writeFileSync(hook, "#!/bin/sh\ntouch hook-ran\n");
     chmodSync(hook, 0o755);
-    git(r, "add", "a.txt"); // positive control: git runs this hook on an ordinary index write
+    // Positive control: git runs this hook on an ordinary index write. Change the file first:
+    // adding an unchanged file rewrites the index only while git sees it as racily clean, which a
+    // slow repo() setup ends, so under load the hook did not run and the control failed.
+    writeFileSync(join(r, "a.txt"), "two\n");
+    git(r, "add", "a.txt");
     expect(existsSync(join(r, "hook-ran"))).toBe(true);
     rmSync(join(r, "hook-ran"));
     writeFileSync(join(r, "big-new.txt"), "a new blob\n");

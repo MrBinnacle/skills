@@ -1,6 +1,6 @@
 # Orchestration skills
 
-Disciplines for multi-agent work: dispatch, joinability, and synthesis across parallel agents. This bucket installs as the `mrbinnacle-orchestration` plugin, and its [`plugin.json`](.claude-plugin/plugin.json) is the authoritative list of what it installs. Each card's `EVIDENCE.md` records where the card came from and what has and has not been measured; an installed card is not thereby shown to work.
+Give agents clear decision rights, check the research they return, and combine parallel reviews without dropping findings. This bucket installs as the `mrbinnacle-orchestration` plugin, and its [`plugin.json`](.claude-plugin/plugin.json) is the authoritative list of what it installs. Each card's `EVIDENCE.md` records where the card came from and what has and has not been measured; an installed card is not thereby shown to work.
 
 A card marked *(by hand)* sets `disable-model-invocation: true`, so it runs only when you invoke it by name, as `/mrbinnacle-orchestration:<card>`. It is below the always-on bar in [ADR 0008](../../docs/adr/0008-always-on-needs-two-occasions-or-a-controlled-result.md). The other cards load in every session.
 

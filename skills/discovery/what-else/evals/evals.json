@@ -1,0 +1,33 @@
+{
+  "skill_name": "what-else",
+  "note": "Structural contract only. No run, score or verdict; preserve evidence limits.",
+  "cases": [
+    {
+      "id": 1,
+      "prompt": "Why does the same check keep passing when different components fail?",
+      "expected_output": "Find a discriminating test or shared dependency; distinguish observed from inferred causes.",
+      "assertions": [
+        "Uses actual artifacts to compare explanations.",
+        "Identifies a test whose possible outcomes distinguish them."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "We only support macOS today. What environments could we support with what we already have?",
+      "expected_output": "Identify current primitives, support floor and a feasible change to a limiting condition.",
+      "assertions": [
+        "Does not infer support from a feature name.",
+        "Separates current capability from a proposed one."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Surprise me—what else could we do with these components?",
+      "expected_output": "Identify a materially different use and who benefits, with necessary conditions.",
+      "assertions": [
+        "Does not simply rephrase existing features.",
+        "Shows concrete support or remaining gap."
+      ]
+    }
+  ]
+}

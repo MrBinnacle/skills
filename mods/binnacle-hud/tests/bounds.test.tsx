@@ -189,11 +189,11 @@ test('a full Memory offers no key that adds a line, and says how to make room', 
   const store: Store = { memory: lines(20), log: thoughts(1), typed: '' }
   await start($, on, store)
   const idle = await drawn($)
-  expect(idle).not.toContain('last thought to memory')
+  expect(idle).not.toContain('Draft last thought')
   expect(idle).toContain('Memory holds 20 lines and keeps at most 20. Remove one to add another.')
   store.typed = 'one more decision'
   const writing = await drawn($)
-  expect(writing).not.toContain('to memory')
+  expect(writing).not.toContain('Draft for Claude')
 })
 
 test('Memory left over 20 lines by old state is drawn whole, gives its real count and offers no add key', async ($, on) => {
@@ -202,7 +202,7 @@ test('Memory left over 20 lines by old state is drawn whole, gives its real coun
   const idle = await drawn($)
   expect(idle).toContain('Memory holds 25 lines and keeps at most 20. Remove one to add another.')
   expect(idle).toContain('line 24')
-  expect(idle).not.toContain('last thought to memory')
+  expect(idle).not.toContain('Draft last thought')
   expect(store.memory).toHaveLength(25)
 })
 
@@ -210,13 +210,13 @@ test('Memory below the cap still offers both add keys', async ($, on) => {
   const store: Store = { memory: lines(19), log: thoughts(1), typed: '' }
   await start($, on, store)
   const idle = await drawn($)
-  expect(idle).toContain('last thought to memory')
+  expect(idle).toContain('Draft last thought')
   expect(idle).not.toContain('keeps at most')
 })
 
 test('a docked Log thought, Memory line and approved line stop at three lines; the strip truncates to one', { options: { narrow: 'strip' } }, async ($, on) => {
   const at = '2026-11-17T09:00:00.000Z'
-  const store: Store = { log: [{ text: 'logword '.repeat(400), at, from: 'terminal' }], memory: [{ id: 'm', text: 'memword '.repeat(400) }], approved: { lines: ['okword '.repeat(400)], at: NOW }, typed: '', view: { ring: 0, expand: 2, failed: '' } }
+  const store: Store = { log: [{ text: 'logword '.repeat(400), at, from: 'terminal' }], memory: [{ id: 'm', text: 'memword '.repeat(400) }], approved: { lines: ['okword '.repeat(400)], at: NOW }, typed: '', view: { ring: 0, expand: 0, failed: '' } }
   await start($, on, store, { version: '2.1.326' })
   const rows = [[1, /memword memword/], [1, /okword okword/], [2, /logword logword/]] as const
   const dock = await $.ui.mount(pane())
@@ -261,13 +261,14 @@ test('the release base, not the spelled version, decides maxLines', async ($, on
   expect(await drawn($)).not.toContain('maxLines')
 })
 
-test('opened docked heads-up details stop at three lines; the strip, which hides the field, shows them whole', { options: { narrow: 'strip' } }, async ($, on) => {
+test('opened docked heads-up details stop at three lines, the selected note is whole, and the strip, which hides the field, shows all whole', { options: { narrow: 'strip' } }, async ($, on) => {
   const long = 'detail '.repeat(280)
   const note = { key: '00000000-0000-4000-8000-000000000001', line: 'A note.', explanation: long, at: NOW, how: 'own turn' }
-  await start($, on, { notes: { list: [note], free: false }, typed: '', view: { ring: 0, expand: 4, failed: '' } }, { version: '2.1.326' })
+  await start($, on, { notes: { list: [note, { ...note, key: '00000000-0000-4000-8000-000000000002', line: 'B note.', explanation: 'chosen '.repeat(280) }], free: false }, typed: '', view: { ring: 0, expand: 4, failed: '' } }, { version: '2.1.326' })
   const dock = await $.ui.mount(pane())
   const docked = await dock.find({ type: 'Text', text: /detail detail/ })
   expect(docked?.props.maxLines).toBe(3)
+  expect((await dock.find({ type: 'Text', text: /chosen chosen/ }))?.props.maxLines).toBeUndefined()
   await dock.unmount()
   const strip = await $.ui.mount({ ...pane('inline'), props: { ...pane('inline').props, bodyColumns: 90 } })
   const whole = await strip.find({ type: 'Text', text: /detail detail/ })
@@ -336,6 +337,6 @@ test('an edit copy that cannot be saved says so', async ($, on) => {
   const store: Store = { log: thoughts(1), view: { ring: 2, expand: 2, failed: '' } }
   const seen = await start($, on, store, { deny: ['typed'] })
   const ui = await $.ui.mount(pane())
-  await ui.press({ key: 'edit-log-0' })
-  expect(seen.toasts).toEqual(['Could not copy the thought to the field. It is still in the Log.'])
+  await ui.press({ key: 'k-e' })
+  expect(seen.toasts).toEqual(['Could not copy the thought to the field. It is still in the panel.'])
 })

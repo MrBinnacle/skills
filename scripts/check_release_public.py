@@ -30,7 +30,8 @@ Run = Callable[[list[str]], str]
 Fetch = Callable[[str], bytes]
 PREVIEW = ROOT / "assets" / "social-preview.png"
 
-# The paths .github/workflows/pages.yml deploys on. Keep in step with its on.push.paths.
+# The files .github/workflows/pages.yml publishes. Keep in step with its cp lines. The workflow runs
+# only by hand, so a change here is undeployed until the owner starts it after the release.
 PAGES_PATHS = ["site", "assets/favicon.svg", "assets/social-preview.png", "mechanisms/verify-gate/demo-*.svg",
                ".github/workflows/pages.yml"]
 

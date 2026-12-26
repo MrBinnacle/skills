@@ -1,7 +1,8 @@
 {
   "name": "binnacle-hud",
+  "displayName": "Binnacle HUD",
   "version": "4.4.0",
-  "description": "A side panel with Memory lines that join Claude's system instructions on every request after you confirm a Send, and a Log the mod does not send to Claude. Absence of the Log from later model requests is unverified.",
+  "description": "Keep a thought beside the session without prompting, and choose which lines become part of Claude's instructions. Read what it sends and keeps before you install it.",
   "types": "./types/index.d.ts",
   "userConfig": {
     "narrow": {
@@ -19,6 +20,14 @@
     "name": "MrBinnacle"
   },
   "license": "MIT",
+  "keywords": [
+    "mod",
+    "notes",
+    "side-panel",
+    "memory"
+  ],
   "repository": "https://github.com/MrBinnacle/skills",
-  "homepage": "https://github.com/MrBinnacle/skills/tree/main/mods/binnacle-hud"
+  "homepage": "https://github.com/MrBinnacle/skills/tree/main/mods/binnacle-hud",
+  "documentationUrl": "https://mrbinnacle.github.io/skills/hud.html",
+  "supportUrl": "https://github.com/MrBinnacle/skills/issues"
 }

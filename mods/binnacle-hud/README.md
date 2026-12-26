@@ -23,6 +23,7 @@ The mod draws a side panel, the Binnacle HUD, next to the chat. The panel has th
 1. Type a line in the field. Press Tab to reach the actions, then press `a` to add the line to Memory.
    If you pressed Enter by habit, the line is in the Log. Press Tab, then `p`, to copy the newest Log thought into Memory. The Log keeps it.
 2. To remove a line, press its number. With more than nine lines, `0` removes the last one.
+   Since v4.5.0, the cursor then goes to the HUD field, so you can type the new wording at once. To remove another line, press Tab first. In v4.4.0 and earlier, press Tab to return to the field before you type. Otherwise your text goes to Claude's prompt, and Enter sends it. In every version, a stray key on the HUD's actions goes to Claude's prompt, and so does text typed after a Send or Withdraw dialog.
    Memory holds at most 20 lines. When it is full, the `a` and `p` keys are gone and the HUD says so. Remove a line to add another.
 3. Press `s` to send. Claude Code shows the lines and asks, for example, "Give Claude these 2 lines now?". Choose **Send**.
 
@@ -125,7 +126,7 @@ The mod's `tsconfig.json` extends `.claude-plugin/types/tsconfig.json`, which is
 
 | Command | What it does |
 | --- | --- |
-| `/hud` | Opens the HUD and puts the cursor in the Log's field. Esc returns to the prompt. |
+| `/hud` | Opens the HUD and puts the cursor in the Log's field. Esc returns to the prompt. After Tab to the actions, Claude Code also gives the prompt any character that has no button in the HUD. After Send or Withdraw, the cursor is in the prompt. Run `/hud` to return. |
 | `/hud narrow hide` | When the window has no room for the side panel, shows one line that says how to get it. This is the default. |
 | `/hud narrow strip` | When the window has no room for the side panel, shows the full HUD above the prompt. |
 | `/log` | Asks for a thought in Claude Code's question dialog. |
@@ -156,7 +157,7 @@ If you type text after `/log`, the mod keeps nothing and asks you to use the dia
 
 - Keeping a thought starts no model turn, and the mod adds nothing to the conversation or the unfinished Claude prompt.
 - The command line and the mod's reply are part of the conversation, so neither one carries the thought.
-- The Log lasts until you leave the session. A new session starts with an empty Log. In a test on unreleased code after v4.3.5, so did a session resumed in a new Claude Code process. Copy out any thought you need before you exit.
+- The Log lasts until you leave the session or run `/clear`. A new session starts with an empty Log, and so does the conversation after `/clear`. In a test on unreleased code after v4.3.5, so did a session resumed in a new Claude Code process. Copy out any thought you need before you exit.
 - The Log keeps the newest 100 thoughts. When a new thought arrives, the oldest one is dropped. The list of thoughts that failed to save also keeps its newest 100.
 - The mod keeps the first 2000 characters of a thought or a Memory line and drops the rest. When the mod cuts a thought it kept, `/log` says so in its reply, and the HUD says so in a notice. A thought that failed to save is cut the same way, without a notice.
 - In the side panel, a long thought, a Memory line, or the details of an opened heads-up shows at most three lines, so the field stays in view. The strip shows an opened heads-up whole, because it hides the field while the heads-ups are open. This needs Claude Code 2.1.326 or later. An older Claude Code shows the whole text, because it refuses the setting that stops a row at three lines.

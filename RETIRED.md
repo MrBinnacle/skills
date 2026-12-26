@@ -78,7 +78,7 @@ The collection removed its own gate card because the gate card could not pass it
 
 `skill-necessity-gate` was the six-gate procedure for deciding whether a capability should
 become a skill, and `ADMISSION.md` named it the reference method for the collection's four
-admission questions. That policy's criterion 1 asks for an unaided failure that was **observed,
+admission questions. That policy's criterion 1, as it then stood, asked for an unaided failure that was **observed,
 not predicted**. The card's own evidence record answered, verbatim:
 
 > **Occasions counted** | 0 — no triggering occurrence; intake exercises and audits validate use

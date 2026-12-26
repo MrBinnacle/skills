@@ -82,7 +82,9 @@ test('round3: a stale dismissal cannot drop a later failure with the same text (
  const ui=await $.ui.mount(pane)
  await ui.press({key:'k-d'});await s.clock.settle()
  expect(s.cell('failed').value).toEqual([])
- await $.ui.input({plugin:'binnacle-hud',key:'thought',text:'same thought'});await s.clock.settle()
+ const retry=$.ui.input({plugin:'binnacle-hud',key:'thought',text:'same thought'})
+ // Typing goes on, so the text is not given back to the field, which would draw the pane again and make the button new.
+ await $.ui.input({plugin:'binnacle-hud',key:'thought',text:'n',kind:'change'});await retry;await s.clock.settle()
  await ui.press({key:'k-d'});await s.clock.settle();await ui.unmount()
  expect(texts(s.cell('failed').value)).toEqual(['same thought'])
 })

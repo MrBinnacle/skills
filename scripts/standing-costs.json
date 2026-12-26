@@ -1,7 +1,19 @@
 {
   "skill_harness_version": "0.4.0",
-  "calibrated_on": "2026-10-25",
+  "calibrated_on": "2026-12-23",
   "cards": {
+    "reconsider": {
+      "standing_cost_tokens": 0,
+      "skill_md_sha256": "b0d31d9ce87584b72b4b83a93e3766f0e862ded70a2f1a245e7ccd85765309c3"
+    },
+    "what-else": {
+      "standing_cost_tokens": 0,
+      "skill_md_sha256": "1daf8db8c7f02323a5345de43b12a16c98b35b385834b62c8b5293717a5561b6"
+    },
+    "binnacle-advantage": {
+      "standing_cost_tokens": 0,
+      "skill_md_sha256": "dd7b5eb8582d1cba7b2b92687db2d8554fbde870066fc4e12819dd1d9409bf8d"
+    },
     "clirunner-env": {
       "standing_cost_tokens": 0,
       "skill_md_sha256": "7dd001c3c5aa7183394004b53b70393ba4cc9e4c73eeb9c8a1d3dd3ee2761c09"
@@ -20,7 +32,7 @@
     },
     "im-up": {
       "standing_cost_tokens": 0,
-      "skill_md_sha256": "0a43ca03a978706a31835aaebe3c18b1ac7c63b6739055a42cefd33baefd5ad8"
+      "skill_md_sha256": "009bbd3913dc50c3f34d0d5235b39141f1444375a0bebe18f75c9e36859d0d9e"
     },
     "mocked-stub": {
       "standing_cost_tokens": 0,
@@ -32,7 +44,7 @@
     },
     "pull-rebase": {
       "standing_cost_tokens": 63,
-      "skill_md_sha256": "d6a33796d19651a6f85f197524fc0956436558d8c9de5168a93bb7197bc7194a"
+      "skill_md_sha256": "41dbafaae3dc9df8c69280a4ffa28b14c78af3c617d718de9a921a8eec121f00"
     },
     "stale-deploy": {
       "standing_cost_tokens": 0,
@@ -40,7 +52,7 @@
     },
     "vacuous-check": {
       "standing_cost_tokens": 53,
-      "skill_md_sha256": "2da05bf6a592f4fd73fac15dd41d67a5b767256d3f1f90b42732b222ac53b23d"
+      "skill_md_sha256": "21468ab051271e0480c10d004af5d57fb2d2f3ea49cda9e3d9dbd4265766103c"
     },
     "dead-predicate": {
       "standing_cost_tokens": 53,

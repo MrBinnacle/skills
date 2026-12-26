@@ -1,12 +1,26 @@
 {
   "name": "mrbinnacle-engineering",
+  "displayName": "Binnacle Engineering",
   "version": "4.4.0",
-  "description": "Workflow disciplines for shipping software: mistakes that report success, guards and gates that stop your work, and the rituals at phase and session boundaries.",
+  "description": "Workflow disciplines for shipping software: mistakes that report success, guards and gates that stop your work, the rituals at phase and session boundaries, and checking what a new release changes for your code.",
   "author": {
     "name": "MrBinnacle",
     "url": "https://github.com/MrBinnacle"
   },
+  "license": "MIT",
+  "keywords": [
+    "code-review",
+    "testing",
+    "verification",
+    "handoff",
+    "upgrades"
+  ],
+  "repository": "https://github.com/MrBinnacle/skills",
+  "homepage": "https://github.com/MrBinnacle/skills/tree/main/skills/engineering",
+  "documentationUrl": "https://github.com/MrBinnacle/skills/tree/main/skills/engineering#readme",
+  "supportUrl": "https://github.com/MrBinnacle/skills/issues",
   "skills": [
+    "./binnacle-advantage",
     "./clirunner-env",
     "./closure-mode",
     "./halt-as-deliverable",

@@ -24,9 +24,14 @@
       "description": "Skills about the skill system itself: whether a skill can be reached."
     },
     {
+      "name": "binnacle-discovery",
+      "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "skills/discovery", "ref": "v4.4.0", "sha": "1f8203518ba9ef21034041bded918e6834030477"},
+      "description": "Not installable yet. It arrives with v4.5.0."
+    },
+    {
       "name": "tips-anywhere",
       "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "mods/tips-anywhere", "ref": "v4.4.0", "sha": "1f8203518ba9ef21034041bded918e6834030477"},
-      "description": "A Claude Code mod, not a skill: brings the You should know side agent's heads-up notes to the phone and tablet apps as a question with buttons."
+      "description": "A Claude Code mod, not a skill: brings the You should know side agent's heads-up notes to the phone and tablet apps as a question with buttons (tried on an iPhone with a sample note; a real one is not yet verified on a phone)."
     },
     {
       "name": "binnacle-hud",

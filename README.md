@@ -15,8 +15,14 @@ The deploy went out. The page still serves the old build.
 
 Each of these happened in real work with a coding agent. This repository is what got built in response.
 
-- **Guards** are code that runs on the agent's action, so nothing depends on the agent remembering an instruction.
-- **Cards** are instructions an agent loads for one specific mistake.
+Choose the problem you want to solve:
+
+- [Keep a thought while your agent works](https://mrbinnacle.github.io/skills/hud.html). Binnacle HUD for Claude Code and Pi.
+- [See a check-before-done guard in action](#see-a-guard-fire). Run the scripted Pi demo without an API key.
+- [Find a skill for a specific failure](CATALOG.md#find-a-skill-by-task). Read a card before installing it.
+
+- **Guards** run on agent events in Pi. They do not depend on the agent remembering an instruction.
+- **Cards** are instructions an agent loads for one job: avoiding a known mistake or using a method.
 - **Mods** add to Claude Code's own interface.
 
 ## Binnacle HUD: a heads-up display for Claude Code and Pi
@@ -44,7 +50,7 @@ In Claude Code, the mod gives heads-ups to Claude automatically and has no setti
 
 The Log and the Memory draft belong to one session, and a copy of a Pi session can keep both. In Pi, a Send lasts for one window, until its session starts again, and each window needs its own Send. While the v4.4.0 HUD is loaded, it asks Pi to stop automatic cache refreshes. This does not change ordinary request caching or global settings. Another extension can override the decision, and a refresh already in flight cannot be recalled. This can increase the cost or latency of a later request. Pi saves the Log, Memory draft and notes in its session file. By default the agent's shell tool has the path to that file. The agent can read saved text into its requests; the observer can then read the resulting tool output. Forget does not erase earlier records. If you used v4.3.5 or earlier, Pi can send old Memory lines again when the HUD is removed or downgraded, so start a new session first. In Claude Code, a resumed session can keep sending Memory you approved earlier, and the HUD cannot list or withdraw it. To stop using it, start a new session or run `/clear`.
 
-In Claude Code, whether a Log thought stays out of every later model request has not been verified. Memory's Send question shows your draft lines. In a few local runs on Claude Code 2.1.332, the question's text was in no recorded request, and neither were the lines unless Send was chosen. That is not a privacy guarantee.
+In released v4.4.0 on Claude Code 2.1.346 (Windows, scripted local gateway), kept Log thoughts were absent from the inspected request bodies and files under the test config folder. That is not a privacy guarantee: other versions, the phone and automatic compaction with a kept thought were not covered. Memory status reports prompt assembly, not delivery; in one test all six request attempts were rejected. Replaced and withdrawn Memory can remain in the transcript. A resumed or background-forked session can still send old approved Memory. In a live v4.4.0 test on 2.1.348, text typed right after removing a Memory line could go to Claude's prompt. Since v4.5.0, the cursor goes to the HUD field after a removal, so that text stays in the HUD. A stray key on the HUD's actions, and text typed after a Send or Withdraw dialog, still go to Claude's prompt. See [the host-specific limits](https://mrbinnacle.github.io/skills/hud.html#memory).
 
 **If you used Pi with HUD v4.3.0 to v4.3.4,** its saved notes can hold private `!!` output. That text can still reach a model through session history, a file read, or note forwarding. Earlier HUD versions also replayed saved headlines directly to the observer. Updating does not remove that text. Pi's `context_edit` is not a verified privacy control either. Read [the limits](mechanisms/binnacle-hud/README.md#when-a-note-reaches-the-agent) before you continue an old session or send its notes.
 
@@ -69,6 +75,18 @@ The pictures are one run of that command, drawn by [`render-demo.mjs`](mechanism
 
 ## Install
 
+### Try one skill before installing the collection
+
+Start with [Detect false success checks (`vacuous-check`)](https://github.com/MrBinnacle/skills/blob/v4.4.0/skills/engineering/vacuous-check/SKILL.md). Read the card, then use its method on a check in your own project: can the check report success when the operation fails? Ask your coding agent to trace the check and identify one input that should fail. Keep the review read-only until you decide whether to change the check.
+
+If you use the [Skills CLI](https://github.com/vercel-labs/skills/blob/v1.11.0/docs/commands.md#skills-use), version 1.11.0 documents a way to prepare a prompt for just that card:
+
+```sh
+npx skills@1.11.0 use MrBinnacle/skills@v4.4.0 --skill vacuous-check
+```
+
+The command fetches the card into a temporary directory and prints a prompt. It does not start an agent or install the collection. Read the prompt before giving it to an agent. No Binnacle code or paid model call is needed to read the card directly. The exact CLI command is based on the documented source syntax and has not yet been run against this release.
+
 ### Claude Code
 
 These commands install the engineering cards. For Binnacle HUD alone, use [its install steps](mods/binnacle-hud/README.md#install-the-mod).
@@ -83,7 +101,7 @@ Run these one at a time. Claude Code reads a paste of both as one malformed URL.
 /plugin install mrbinnacle-engineering
 ```
 
-Install `mrbinnacle-orchestration`, `mrbinnacle-meta`, `binnacle-hud` and `tips-anywhere` the same way if you want them. They appear after `/reload-plugins`. If you install both `binnacle-hud` and `tips-anywhere`, do not choose **Hand to Claude** on the phone: Claude can get the note twice.
+Install `mrbinnacle-orchestration`, `binnacle-discovery`, `mrbinnacle-meta`, `binnacle-hud` and `tips-anywhere` the same way if you want them. They appear after `/reload-plugins`. If you install both `binnacle-hud` and `tips-anywhere`, do not choose **Hand to Claude** on the phone: Claude can get the note twice.
 
 `claude plugin details mrbinnacle-engineering` shows what a plugin adds to each session. `claude plugin uninstall mrbinnacle-engineering` removes it.
 
@@ -94,6 +112,28 @@ pi install git:github.com/MrBinnacle/skills@v4.4.0
 ```
 
 This installs the cards, the four guards and the Binnacle HUD. `pi list` confirms the install, and `pi remove` with the same source undoes it.
+
+#### Try just the verification guard
+
+If you only want Pi to request a check after an edit, you do not need the HUD, observer or other cards from this package. Pi 1.7.0 supports selecting individual resources from a package. In a scratch project, merge the following package entry into `.pi/settings.json` (do not replace existing settings):
+
+```json
+{
+  "packages": [
+    {
+      "source": "git:github.com/MrBinnacle/skills@v4.4.0",
+      "extensions": ["mechanisms/verify-gate/index.ts"],
+      "skills": [],
+      "prompts": [],
+      "themes": []
+    }
+  ]
+}
+```
+
+Start Pi in that project, inspect the package selection with `pi config`, and review the project trust prompt before allowing its settings. Remove the entry to undo the selection. Resources from your other installed packages are unchanged; use a scratch profile if you need isolation from those too.
+
+This recipe follows [Pi 1.7.0's documented package filters](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/packages.md) and this release's manifest. With this filter, Pi 1.7.0 (Windows), 1.8.0 and 1.10.0 (Linux) each resolved only the verification guard from v4.4.0 in a scratch profile. Removing the package entry cleared the selection. For an actual demonstration without model calls, use the [scripted guard demo](#see-a-guard-fire) above. The guard can request one continuation; it does not establish that the check is sufficient or that the work is correct.
 
 ## What is here
 
@@ -106,7 +146,7 @@ This installs the cards, the four guards and the Binnacle HUD. `pi list` confirm
 | [`binnacle-hud`](mechanisms/binnacle-hud/) | A panel for your thoughts, confirmed Memory and session observations. Send an open observer note yourself, or enable `forward` mode for eligible automatic delivery. | Pi |
 | [`binnacle-hud`](mods/binnacle-hud/README.md) | A side panel for your thoughts, confirmed Memory and Claude Code's built-in heads-ups, with automatic note routing. | Claude Code |
 | [`tips-anywhere`](mods/tips-anywhere/README.md) | Brings Claude Code's "You should know" notes to the phone app. | Claude Code |
-| [Cards](CATALOG.md) | A card for each mistake, grouped by subject. | Claude Code, Pi |
+| [Find a skill by task](CATALOG.md#find-a-skill-by-task) | False success checks, deployment verification, subagent research, session handoffs and more. | See each card's host and invocation requirements. |
 
 [mechanisms/](mechanisms/README.md) says what each guard fires on. Each mod's README says what it keeps and what it sends.
 

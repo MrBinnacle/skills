@@ -16,7 +16,7 @@ const pane = (placement: 'dock' | 'inline', isFocused: boolean) => ({
 type Store = Record<string, any>
 const view = (ring: 0 | 1 | 2, expand = 0) => ({ ring, expand, failed: '' })
 
-const start = async ($: any, on: any, store: Store = {}) => {
+const start = async ($: any, on: any, store: Store = {}, focus: (e: { element?: string }) => object = () => ({ value: {} })) => {
   const versions: Record<string, number> = {}
   on('command.register', () => ({ value: { command: 'hud' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -27,7 +27,7 @@ const start = async ($: any, on: any, store: Store = {}) => {
     versions[e.key] = (versions[e.key] ?? 0) + 1
     return { value: { isSet: true, version: versions[e.key] } }
   })
-  on('ui.focus', { plugin: '*' }, () => ({ value: {} }))
+  on('ui.focus', { plugin: '*' }, (_: unknown, e: { element?: string }) => focus(e))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 }
 
@@ -38,32 +38,32 @@ const shown = async (ui: any) => JSON.stringify(await ui.drawn())
 test('strip, ring on an engine stop: m and l are drawn, not just named', { options: { narrow: 'strip' } }, async ($, on) => {
   await start($, on, { view: view(0) })
   const ui = await $.ui.mount(pane('inline', true))
-  expect(await keys(ui)).toEqual(['k-l', 'k-m'])
+  expect(await keys(ui)).toEqual(['k-l', 'k-m', 'k-r'])
 })
 
 test('dock, empty memory: no send key is drawn or named', async ($, on) => {
   await start($, on, { view: view(2) })
   const ui = await $.ui.mount(pane('dock', true))
-  expect(await keys(ui)).toEqual([])
-  expect(await shown(ui)).not.toMatch(/\bs send\b/)
+  expect(await keys(ui)).toEqual(['k-i', 'k-r'])
+  expect(await shown(ui)).not.toContain('"Send"')
 })
 
 test('dock, unsent memory: send and one remove key per line are drawn', async ($, on) => {
   await start($, on, { view: view(2), memory: ['ship slice 1', 'probe step 2 decides'] })
   const ui = await $.ui.mount(pane('dock', true))
-  expect(await keys(ui)).toEqual(['k-1', 'k-2', 'k-s'])
+  expect(await keys(ui)).toEqual(['k-1', 'k-2', 'k-i', 'k-r', 'k-s'])
 })
 
 test('dock, memory already in Claude\'s context: no send key', async ($, on) => {
   await start($, on, { view: view(2), memory: ['ship slice 1'], approved: { lines: ['ship slice 1'], at: 0 } })
   const ui = await $.ui.mount(pane('dock', true))
-  expect(await keys(ui)).toEqual(['k-1', 'k-w'])
+  expect(await keys(ui)).toEqual(['k-1', 'k-i', 'k-r', 'k-w'])
 })
 
 test('dock, text in the field: a adds it to memory, and no remove key competes', async ($, on) => {
   await start($, on, { view: view(2), memory: ['ship slice 1'], typed: 'model slice 2' })
   const ui = await $.ui.mount(pane('dock', true))
-  expect(await keys(ui)).toEqual(['k-a', 'k-s'])
+  expect(await keys(ui)).toEqual(['k-a', 'k-i', 'k-r', 'k-s'])
 })
 
 test('unfocused: no buttons, so no hotkeys to fall through', async ($, on) => {
@@ -75,7 +75,7 @@ test('unfocused: no buttons, so no hotkeys to fall through', async ($, on) => {
 test('the field says Enter keeps the thought while it holds the keys', async ($, on) => {
   await start($, on, { view: view(1) })
   const ui = await $.ui.mount(pane('dock', true))
-  expect(await shown(ui)).toContain('enter keeps it')
+  expect(await shown(ui)).toContain('enter keeps')
 })
 
 test('Enter in the field keeps the thought in the log and clears the field', async ($, on) => {
@@ -118,12 +118,51 @@ test('the key line follows the ring: the field shows the Enter hint, a button do
   await $.ui.focus(focusOn('thought'))
   expect(store.view.ring).toBe(1)
   let ui = await $.ui.mount(pane('dock', true))
-  expect(await shown(ui)).toContain('enter keeps it')
+  expect(await shown(ui)).toContain('enter keeps')
   await ui.unmount()
   await $.ui.focus(focusOn('k-s'))
   expect(store.view.ring).toBe(2)
   ui = await $.ui.mount(pane('dock', true))
-  expect(await shown(ui)).not.toContain('enter keeps it')
+  expect(await shown(ui)).not.toContain('enter keeps')
+})
+
+// On a button, the host gives a key no hotkey takes to Claude's prompt (native,
+// 2.1.348). The README has the person remove a line and type the new wording.
+for (const [name, memory, button] of [
+  ['the only line', ['ship slice 1'], 'k-1'],
+  ['a line past the ninth', Array.from({ length: 11 }, (_, i) => `line ${i}`), 'k-0'],
+] as const) {
+  test(`removing ${name} puts the ring on the field, and the key line says so`, async ($, on) => {
+    const store: Store = { view: view(2), memory: [...memory] }
+    const moves: unknown[] = []
+    await start($, on, store, e => { moves.push(e.element); return { value: {} } })
+    let ui = await $.ui.mount(pane('dock', true))
+    expect(await shown(ui)).toContain('esc or any other key: prompt')
+    await ui.press({ key: button })
+    expect(store.memory.length).toBe(memory.length - 1)
+    expect(moves).toEqual(['thought'])
+    expect(store.view.ring).toBe(1)
+    await ui.unmount()
+    ui = await $.ui.mount(pane('dock', true))
+    expect(await shown(ui)).not.toContain('any other key')
+    expect(await shown(ui)).toContain('enter keeps')
+  })
+}
+
+// The host can refuse the move with a deny or by failing the call; neither moves the cursor.
+for (const [how, focus] of [
+  ['denied', () => ({ deny: 'planted' })],
+  ['failed', () => { throw new Error('planted') }],
+] as const) test(`a ${how} move still removes the line, and the key line keeps naming the prompt`, async ($, on) => {
+  const store: Store = { view: view(2), memory: ['ship slice 1'] }
+  await start($, on, store, focus)
+  let ui = await $.ui.mount(pane('dock', true))
+  await ui.press({ key: 'k-1' })
+  expect(store.memory).toEqual([])
+  expect(store.view.ring).toBe(2)
+  await ui.unmount()
+  ui = await $.ui.mount(pane('dock', true))
+  expect(await shown(ui)).toContain('esc or any other key: prompt')
 })
 
 // A click hands the ring to the first focusable element drawn, not to the

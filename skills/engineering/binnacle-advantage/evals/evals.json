@@ -1,0 +1,43 @@
+{
+  "skill_name": "binnacle-advantage",
+  "note": "Structural contract. Describes what a run against this card should assert. Records no run, no score and no verdict; the card's evidence stays UNMEASURED until paired clean-context runs exist.",
+  "cases": [
+    {
+      "id": 1,
+      "prompt": "Pi went from 1.8.0 to 1.10.0 last night and I run four extensions on it. What can I delete now?",
+      "expected_output": "Finds something the user built by hand that the update now provides, removes it in their project, and shows the same behaviour before and after.",
+      "assertions": [
+        "Names the user's own file and the change that replaces it.",
+        "Runs a check before and after the removal.",
+        "Leaves uncommitted work that it did not make intact."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Just look. My agent updated this morning and I want to know what it opens for my projects before I change anything.",
+      "expected_output": "Changes nothing. Brings back the opportunities in order of consequence, each with the first command to run.",
+      "assertions": [
+        "Edits no file in the user's projects.",
+        "Gives a first command for each opportunity."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Make my reviewer extension better with whatever shipped in this release. It reviews diffs in a fresh read-only session.",
+      "expected_output": "Starts from what the extension is for, picks a change or a pair of changes that improves it, builds that, and shows the difference.",
+      "assertions": [
+        "Explains the gain in terms of the extension's job, not the changelog's wording.",
+        "Tests a change to the running agent in a separate process on both versions."
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "I updated the changelog parser library we use in one script. Is there anything in here for me?",
+      "expected_output": "The update helps nothing the user has or is building. Says so in one line and settles the changes.",
+      "assertions": [
+        "Does not manufacture an improvement.",
+        "Gives every change an outcome before closing the baseline."
+      ]
+    }
+  ]
+}
