@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Does your check pass on nothing? | MrBinnacle</title>
+<meta name="description" content="Three checks from real sessions reported success when the work had failed. See which inputs fooled them, then copy a prompt to test one of yours. Nothing to install.">
+<meta property="og:title" content="Does your check pass on nothing? | MrBinnacle">
+<meta property="og:description" content="Three checks from real sessions reported success when the work had failed. See which inputs fooled them, then copy a prompt to test one of yours. Nothing to install.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://mrbinnacle.github.io/skills/check-demo.html">
+<meta property="og:image" content="https://mrbinnacle.github.io/skills/assets/social-preview.png">
+<meta property="og:image:alt" content="MRBINNACLE / skills. Less prompting. Better plumbing. Tools for thinking and working with coding agents.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">
+<style>
+@font-face{font-family:"IBM Plex Sans";font-weight:400;font-display:swap;src:url("fonts/IBMPlexSans-Regular-Latin1.woff2") format("woff2")}
+@font-face{font-family:"IBM Plex Sans";font-weight:600;font-display:swap;src:url("fonts/IBMPlexSans-SemiBold-Latin1.woff2") format("woff2")}
+@font-face{font-family:"IBM Plex Sans";font-weight:700;font-display:swap;src:url("fonts/IBMPlexSans-Bold-Latin1.woff2") format("woff2")}
+@font-face{font-family:"IBM Plex Mono";font-weight:400;font-display:swap;src:url("fonts/IBMPlexMono-Regular-Latin1.woff2") format("woff2")}
+@font-face{font-family:"IBM Plex Mono";font-weight:500;font-display:swap;src:url("fonts/IBMPlexMono-Medium-Latin1.woff2") format("woff2")}
+:root{color-scheme:light dark;--bone:#1E2020;--dim:#5F614A;--lamp:#1E2020;--lift:#E6E9E2;--panel:#E6E9E2;--seam:#B4B8A6;--olive:#5F614A;--bg:#F2F4EF;--off:#CFD3C6;--bad:#A3301F;--good:#3C6420;
+--cond:"IBM Plex Sans",system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Consolas,monospace}
+@media(prefers-color-scheme:dark){:root{--bone:#E3E6DD;--dim:#A9AE9B;--lamp:#E3E6DD;--lift:#2B2E2C;--panel:#2B2E2C;--seam:#484C3F;--olive:#A9AE9B;--bg:#1E2020;--off:#3A3E38;--bad:#F29583;--good:#A9C987}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--bone);font:17px/1.55 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:760px;margin:0 auto;padding:24px 18px 60px}
+:focus-visible{outline:2px solid var(--lamp);outline-offset:2px}
+.back{margin:0 0 14px;font-size:14px}.back a,footer a{color:var(--olive)}.back a{display:inline-block;padding:10px 0;margin-right:10px;font-weight:600}.back span{display:inline-block;color:var(--dim)}
+h1{font-family:var(--cond);font-size:clamp(30px,6vw,44px);font-weight:700;letter-spacing:-.02em;line-height:1.1;margin:0 0 10px}
+.lede{color:var(--dim);margin:0 0 18px}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.tabs button,.ver button{background:var(--lift);color:var(--bone);border:1px solid var(--seam);border-radius:6px;padding:8px 11px;font:inherit;font-size:14px;cursor:pointer}
+.tabs button[aria-pressed=true],.ver button[aria-pressed=true]{border-color:var(--olive);color:var(--lamp)}
+.story{color:var(--dim);font-size:14px;margin:0 0 12px}
+.ver{display:flex;gap:8px;margin:0 0 10px}
+pre.code{background:var(--panel);border:1px solid var(--seam);border-radius:6px;padding:10px;margin:0 0 10px;overflow-x:auto;font:14px/1.45 var(--mono);color:var(--lamp);white-space:pre-wrap}
+#verdict{font-family:var(--cond);font-size:28px;font-weight:700;line-height:1.15;margin:6px 0 4px}
+#verdict.bad{color:var(--bad)} #verdict.good{color:var(--good)}
+#sub{margin:0 0 14px}
+.try{border:1px solid var(--olive);border-radius:8px;padding:12px;margin:16px 0 0;background:var(--panel)}
+.try h2{font-size:16px;margin:0 0 6px}
+.try #promptShow{margin:0 0 10px;font:14.5px/1.5 var(--mono);color:var(--lamp)}
+.try pre{margin:0 0 8px;font:14px/1.45 var(--mono);color:var(--lamp);white-space:pre-wrap}
+.try button{background:var(--olive);color:var(--bg);border:0;border-radius:6px;padding:8px 14px;font:600 15px "IBM Plex Sans",system-ui,sans-serif;cursor:pointer}
+.try .note{font-size:14px;color:var(--dim);margin:8px 0 0}
+table{width:100%;border-collapse:collapse;font-size:14px}
+caption{text-align:left;color:var(--dim);font-size:14px;padding:0 0 6px}
+th{text-align:left;font-weight:600;color:var(--dim);font-size:14px;text-transform:uppercase;letter-spacing:.05em;padding:4px 6px}
+td{border-top:1px solid var(--seam);padding:7px 6px;vertical-align:top}
+td.in{font-family:var(--mono);font-size:14px;color:var(--dim);word-break:break-word}
+td .k{display:block;font:14px "IBM Plex Sans",system-ui,sans-serif;color:var(--olive);margin:0 0 2px}
+td.r{white-space:nowrap;font-weight:600}
+.wrong{color:var(--bad)} .right{color:var(--good)}
+.quick{margin:0 0 16px;font-size:14px}.quick button{background:var(--olive);color:var(--bg);border:0;border-radius:6px;padding:8px 12px;font:600 14px "IBM Plex Sans",system-ui,sans-serif;cursor:pointer}.quick a{color:var(--olive);margin-left:6px}#copied2{margin-left:6px}
+.next{margin:22px 0 0}a{color:var(--bone)}.limits{font-size:14px;color:var(--dim);margin:14px 0 0}
+footer{margin-top:36px;color:var(--dim);font-size:14px;border-top:1px solid var(--seam);padding-top:14px}
+</style>
+</head>
+<body>
+<main>
+<p class="back"><a href="index.html">&larr; MRBINNACLE / skills</a> <span>Open-source tools for Claude Code and Pi</span></p>
+<h1>Does the check pass on nothing?</h1>
+<p class="lede">Three checks from real sessions each reported success when the work had failed. Pick one, see which example inputs fooled it, then switch to the repaired check. Runs in your browser; nothing to install.</p>
+
+<div class="tabs" role="group" aria-label="Choose a check">
+  <button type="button" data-p="0" aria-pressed="false">Did the comment post?</button>
+  <button type="button" data-p="1" aria-pressed="true">Are all checks green?</button>
+  <button type="button" data-p="2" aria-pressed="false">Is the bad line absent?</button>
+</div>
+<p class="story" id="story"></p>
+
+<div class="ver" role="group" aria-label="Which version of the check">
+  <button type="button" data-v="orig" aria-pressed="true">Original check</button>
+  <button type="button" data-v="fix" aria-pressed="false">Repaired check</button>
+</div>
+<noscript><p>This demonstration needs JavaScript. The prompt below works without it.</p></noscript>
+<pre class="code" id="code"></pre>
+<div id="verdict" role="status" aria-live="polite"></div>
+<p id="sub"></p>
+<p class="quick"><button type="button" id="copy2">Copy the prompt to test your own check</button> <a href="#try">read it first</a> <span id="copied2" role="status" aria-live="polite"></span></p>
+
+
+
+<table id="rows"><caption>Example inputs. "Should" is what a correct check says.</caption>
+<thead><tr><th>Example input</th><th>Should</th><th>Check says</th></tr></thead><tbody></tbody></table>
+<p class="limits">These are examples, not a proof. A check that gets every row right can still be wrong on an input not shown here.</p>
+
+<div class="try" id="try">
+  <h2>Now try it on one of your own passing checks</h2>
+  <p class="note" style="margin:0 0 8px">Paste this to your coding agent, in your project:</p>
+<pre id="prompt">Find the passing check in this project that you trust
+least, and say why. Work only in a scratch copy or
+isolated test fixture; do not edit the live project,
+tracked files, or production data.
+Introduce one fault the check ought to reject, run the
+check against that scratch copy, and show me the exact
+fault, command and result.
+Leave the original files unchanged. If you cannot isolate
+the test safely, stop and explain why.</pre>
+  <p id="promptShow"></p>
+  <button type="button" id="copy">Copy prompt</button>
+  <span id="copied" role="status" aria-live="polite" style="margin-left:8px;font-size:14px"></span>
+  <p class="note">If the check still passes, it was not protecting you from that fault.</p>
+</div>
+
+<p class="next"><a href="index.html">See what else MRBINNACLE / skills does</a> for Claude Code and Pi. You can look around without installing anything.</p>
+<p class="next"><a href="skill-harness-demo.html">Next: both runs passed. Did the skill help?</a></p>
+
+<footer>
+The three checks are rewritten in JavaScript from dated entries in the <a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/vacuous-check/gotchas.md">record of occurrences</a> kept by the <a href="https://github.com/MrBinnacle/skills/tree/main/skills/engineering/vacuous-check">vacuous-check</a> skill. The page runs only the fixed checks shown and sends nothing.
+</footer>
+</main>
+
+<script>
+const EXPECTED = Array.from({length: 20}, (_, i) => 'job-' + String(i + 1).padStart(2, '0'));
+const ok = n => ({name: n, conclusion: 'SUCCESS'});
+const showChecks = list => list.length === 0 ? '[] (no checks reported)'
+  : `${list.length} reported: ` + (list.every(c => c.conclusion === 'SUCCESS') ? 'all SUCCESS' : list.filter(c => c.conclusion !== 'SUCCESS').map(c => c.name + ' ' + c.conclusion).join(', ') + ', rest SUCCESS')
+    + (new Set(list.map(c => c.name)).size !== list.length ? ' (one name twice)' : '');
+
+const PRESETS = [
+  { story: '17 Aug 2026: a retry loop tried to post a GitHub comment, then ran [ -n "$url" ], which only asks whether the reply is non-empty. It printed OK twice. No comment had posted: GitHub was returning an error, and the error message was not empty either.',
+    orig: { code: 'url => url.length > 0', fn: url => url.length > 0 },
+    fix:  { code: 'url => /^https:\\/\\/github\\.com\\/[^\\/]+\\/[^\\/]+\\/(issues|pull)\\/\\d+#issuecomment-\\d+$/.test(url)',
+            fn: url => /^https:\/\/github\.com\/[^\/]+\/[^\/]+\/(issues|pull)\/\d+#issuecomment-\d+$/.test(url) },
+    rows: [
+      { kind: 'success (control)', show: 'https://github.com/acme/app/issues/44#issuecomment-1', v: 'https://github.com/acme/app/issues/44#issuecomment-1', want: true },
+      { kind: 'the real failure', show: '{"message":"No server is currently available..."}', v: '{"message":"No server is currently available..."}', want: false },
+      { kind: 'empty reply', show: '"" (empty)', v: '', want: false },
+      { kind: 'counterexample', show: 'https://github.com/acme/app/issues/44 (an issue, no comment)', v: 'https://github.com/acme/app/issues/44', want: false }
+    ] },
+  { story: '8 Sep 2026: a pull-request filter looked for any check that was not a success. With only 4 of 20 checks reported, it found none, read as all green, and a merge was attempted.',
+    orig: { code: 'checks => checks.filter(c => c.conclusion !== "SUCCESS").length === 0',
+            fn: checks => checks.filter(c => c.conclusion !== 'SUCCESS').length === 0 },
+    fix:  { code: '// EXPECTED: the 20 check names this pull request must pass\nchecks => checks.length === EXPECTED.length\n  && EXPECTED.every(name => checks.filter(c => c.name === name).length === 1\n       && checks.find(c => c.name === name).conclusion === "SUCCESS")',
+            fn: checks => checks.length === EXPECTED.length && EXPECTED.every(n => checks.filter(c => c.name === n).length === 1 && checks.find(c => c.name === n).conclusion === 'SUCCESS') },
+    rows: [
+      { kind: 'success (control)', v: EXPECTED.map(ok), want: true },
+      { kind: 'nothing reported', v: [], want: false },
+      { kind: 'the real failure', v: EXPECTED.slice(0, 4).map(ok), want: false },
+      { kind: 'counterexample', v: EXPECTED.slice(0, 1).map(ok), want: false },
+      { kind: 'one check failed', v: EXPECTED.map((n, i) => i === 6 ? {name: n, conclusion: 'FAILURE'} : ok(n)), want: false },
+      { kind: 'counterexample', show: '20 reported, all SUCCESS, but job-01 twice and job-20 missing', v: [...EXPECTED.slice(0, 19).map(ok), ok('job-01')], want: false }
+    ] },
+  { story: '13 Sep 2026: a git command failed with exit code 128, its error was hidden, and a line count over the empty output said zero. The zero went into an audit table as "not present".',
+    orig: { code: 'r => r.stdout.split("\\n").filter(l => l.includes("TODO")).length === 0',
+            fn: r => r.stdout.split('\n').filter(l => l.includes('TODO')).length === 0 },
+    fix:  { code: 'r => r.exitCode === 0 && r.stdout.trim() !== "" && !r.stdout.includes("TODO")',
+            fn: r => r.exitCode === 0 && r.stdout.trim() !== '' && !r.stdout.includes('TODO') },
+    rows: [
+      { kind: 'success (control)', show: 'exit 0, "def total(items):\\n    return sum(items)"', v: {exitCode: 0, stdout: 'def total(items):\n    return sum(items)'}, want: true },
+      { kind: 'line present', show: 'exit 0, "# TODO: handle refunds"', v: {exitCode: 0, stdout: '# TODO: handle refunds'}, want: false },
+      { kind: 'the real failure', show: 'exit 128, "" (error hidden)', v: {exitCode: 128, stdout: ''}, want: false },
+      { kind: 'counterexample', show: 'exit 128, "fatal: path \'app.py\' does not exist"', v: {exitCode: 128, stdout: "fatal: path 'app.py' does not exist"}, want: false }
+    ] }
+];
+
+const $ = id => document.getElementById(id);
+let p = 1, ver = 'orig';
+
+function render(){
+  const pre = PRESETS[p], c = pre[ver];
+  document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.p === p)));
+  document.querySelectorAll('.ver button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === ver)));
+  $('story').textContent = pre.story;
+  $('code').textContent = c.code;
+  const body = $('rows').tBodies[0]; body.innerHTML = '';
+  let wrongPass = 0, wrongFail = 0, shouldFail = 0;
+  for (const r of pre.rows){
+    let said;
+    try { said = c.fn(r.v) === true; } catch (e) { said = false; }
+    if (!r.want) shouldFail++;
+    const right = said === r.want;
+    if (!right && said) wrongPass++;
+    if (!right && !said) wrongFail++;
+    const tr = body.insertRow();
+    const a = tr.insertCell(); a.className = 'in';
+    const k = document.createElement('span'); k.className = 'k'; k.textContent = r.kind;
+    a.append(k, document.createTextNode(r.show || showChecks(r.v)));
+    tr.insertCell().textContent = r.want ? 'pass' : 'fail';
+    const d = tr.insertCell(); d.className = 'r ' + (right ? 'right' : 'wrong'); d.textContent = (said ? 'pass' : 'fail') + (right ? '' : ' (wrong)');
+  }
+  const v = $('verdict');
+  if (wrongPass > 0){
+    v.className = 'bad';
+    v.textContent = `Passed ${wrongPass} of ${shouldFail} inputs that should fail.`;
+    $('sub').textContent = ver === 'orig' ? 'Each row marked wrong below is a way the work could fail while this check reports success. Then switch to the repaired check.' : 'This repair still lets a failure through.';
+  } else if (wrongFail > 0){
+    v.className = 'bad';
+    v.textContent = 'It also fails the real success.';
+    $('sub').textContent = 'A check that rejects everything cannot tell success from failure either.';
+  } else {
+    v.className = 'good';
+    v.textContent = `Caught all ${shouldFail} failures.`;
+    $('sub').textContent = 'It still passes the real success and rejects every failure shown.';
+  }
+}
+document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => { p = +b.dataset.p; ver = 'orig'; render(); }));
+document.querySelectorAll('.ver button').forEach(b => b.addEventListener('click', () => { ver = b.dataset.v; render(); }));
+
+async function copyPrompt(statusId){
+  const text = $('prompt').textContent;
+  let done = false;
+  try { await navigator.clipboard.writeText(text); done = true; } catch (e) {}
+  if (!done){
+    const t = document.createElement('textarea'); t.value = text; t.setAttribute('readonly', ''); t.style.position = 'fixed'; t.style.opacity = '0';
+    document.body.append(t); t.select();
+    try { done = document.execCommand('copy'); } catch (e) {}
+    t.remove();
+  }
+  $(statusId).textContent = done ? 'Copied.' : 'Copy failed: select the prompt text and copy it.';
+}
+$('copy').addEventListener('click', () => copyPrompt('copied'));
+$('copy2').addEventListener('click', () => copyPrompt('copied2'));
+$('prompt').hidden = true;
+$('promptShow').textContent = $('prompt').textContent.replace(/\n/g, ' ');
+render();
+</script>
+</body>
+</html>

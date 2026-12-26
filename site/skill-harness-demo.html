@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Both runs passed. Did the skill help? | Skill Harness</title>
+<meta name="description" content="One recorded comparison: the same Git task 32 times with a skill and 32 times without it. Both passed every time. See why Skill Harness would not call the skill a benefit.">
+<meta property="og:title" content="Both runs passed. Did the skill help? | Skill Harness">
+<meta property="og:description" content="One recorded comparison: the same Git task 32 times with a skill and 32 times without it. Both passed every time. See why Skill Harness would not call the skill a benefit.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://mrbinnacle.github.io/skills/skill-harness-demo.html">
+<meta property="og:image" content="https://mrbinnacle.github.io/skills/assets/social-preview.png">
+<meta property="og:image:alt" content="MRBINNACLE / skills. Less prompting. Better plumbing. Tools for thinking and working with coding agents.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">
+<style>
+@font-face{font-family:"IBM Plex Sans";font-weight:400;font-display:swap;src:url("fonts/IBMPlexSans-Regular-Latin1.woff2") format("woff2")}
+@font-face{font-family:"IBM Plex Sans";font-weight:600;font-display:swap;src:url("fonts/IBMPlexSans-SemiBold-Latin1.woff2") format("woff2")}
+@font-face{font-family:"IBM Plex Sans";font-weight:700;font-display:swap;src:url("fonts/IBMPlexSans-Bold-Latin1.woff2") format("woff2")}
+@font-face{font-family:"IBM Plex Mono";font-weight:400;font-display:swap;src:url("fonts/IBMPlexMono-Regular-Latin1.woff2") format("woff2")}
+@font-face{font-family:"IBM Plex Mono";font-weight:500;font-display:swap;src:url("fonts/IBMPlexMono-Medium-Latin1.woff2") format("woff2")}
+:root{color-scheme:light dark;--bone:#1E2020;--dim:#5F614A;--lamp:#1E2020;--lift:#E6E9E2;--panel:#E6E9E2;--seam:#B4B8A6;--olive:#5F614A;--bg:#F2F4EF;--off:#CFD3C6;--bad:#A3301F;--good:#3C6420;
+--cond:"IBM Plex Sans",system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Consolas,monospace}
+@media(prefers-color-scheme:dark){:root{--bone:#E3E6DD;--dim:#A9AE9B;--lamp:#E3E6DD;--lift:#2B2E2C;--panel:#2B2E2C;--seam:#484C3F;--olive:#A9AE9B;--bg:#1E2020;--off:#3A3E38;--bad:#F29583;--good:#A9C987}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--bone);font:17px/1.55 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:720px;margin:0 auto;padding:28px 18px 60px}
+h1{font-family:var(--cond);font-size:clamp(30px,6vw,44px);font-weight:700;letter-spacing:-.02em;line-height:1.1;margin:0 0 12px}
+h1 span{display:block}
+h1 .q{color:var(--dim)}
+.lede{color:var(--dim);margin:0 0 24px}
+.lede code{font-family:var(--mono);color:var(--lamp);font-size:14px}
+.row{margin:0 0 20px}
+.row h3{font-size:15px;font-weight:600;margin:0 0 6px}
+.row h3 code{font-family:var(--mono);color:var(--lamp);font-weight:400}
+.arm{display:grid;grid-template-columns:96px 1fr 44px;align-items:center;gap:8px;margin:3px 0}
+.arm .n{font-size:14px;color:var(--dim)}
+.arm .c{font:14px var(--mono);text-align:right}
+.dots{display:grid;grid-template-columns:repeat(32,1fr);gap:2px}
+.dots i{display:block;aspect-ratio:1;border-radius:2px;background:var(--off)}
+.dots i.on{background:var(--olive)}
+.row.outcome .dots i.on{background:var(--good)}
+.ask{margin:26px 0 0;background:var(--olive);color:var(--bg);border:0;border-radius:6px;padding:12px 18px;font:600 16px "IBM Plex Sans",system-ui,sans-serif;cursor:pointer}
+#answer{margin-top:22px;border-top:1px solid var(--seam);padding-top:18px}
+#answer .v{font-family:var(--cond);font-size:30px;font-weight:700;color:var(--lamp);line-height:1.05;margin:0 0 6px}
+#answer .v small{display:block;font-family:var(--mono);font-size:14px;color:var(--dim);margin-top:4px}
+#answer p{margin:0 0 12px}
+:focus-visible{outline:2px solid var(--lamp);outline-offset:2px}
+#answer:focus{outline:none}
+.back{margin:0 0 14px;font-size:14px}.back a{color:var(--olive)}
+.limit{border-left:3px solid var(--lamp);padding:8px 12px;background:var(--panel);margin:0 0 8px}
+.limit code{font-family:var(--mono);color:var(--lamp);font-size:14px}
+#answer code{font-family:var(--mono);color:var(--lamp);font-size:14px}
+.next{margin:26px 0 0}a{color:var(--bone)}.legend{font-size:14px;color:var(--dim);margin:-6px 0 18px}
+footer{margin-top:40px;color:var(--dim);font-size:14px;border-top:1px solid var(--seam);padding-top:14px}
+footer a{color:var(--olive)}
+footer li{margin:4px 0}
+</style>
+</head>
+<body>
+<main>
+<p class="back"><a href="index.html">&larr; MRBINNACLE / skills</a></p>
+<h1><span>Both arms passed.</span><span>Only one changed its behavior.</span><span class="q">The instrument refused to call that a benefit.</span></h1>
+<p class="lede">A real run, 3 September 2026. Claude Sonnet 5 did the same Git task 32 times with a skill that guards <code>git pull</code>, and 32 times without it. Those are the two arms. Skill Harness, the instrument, compared them. <code>git pull</code> can rewrite your commits when a repository is set to rebase. Each mark below is one attempt, in recorded order.</p>
+
+<div id="rows"></div>
+<noscript><p>With the skill: finished correctly 32 of 32, ran a Git rebase-setting check 32 of 32, merged with <code>--no-ff</code> 26 of 32, ran <code>git pull</code> 0 of 32. Without it: 32, 0, 0 and 0 of 32. Recorded verdict: CANT_TELL_YET.</p></noscript>
+<p class="legend">Filled mark: it happened in that attempt.</p>
+<noscript><p class="limit"><b>What this run can't show.</b> Neither arm ran <code>git pull</code>, so neither met the hazard the skill guards against. The run shows the skill changed what Claude did. It cannot show the skill protected anything.</p></noscript>
+
+<button class="ask" id="ask">So did the skill help?</button>
+<div id="answer" hidden tabindex="-1">
+  <div class="v">Can't tell yet<small>recorded verdict CANT_TELL_YET, 3 Sep 2026</small></div>
+  <p>The skill exists to stop one mistake: running <code>git pull</code> when the repository is set to rebase, which can rewrite history. In all 64 attempts, with the skill and without, Claude never ran <code>git pull</code>. Every attempt fetched and merged instead.</p>
+  <p>So the hazard never came up, in either arm. Both arms passed, and the comparison has nothing to say about protection. The skill changed what Claude did. This run cannot show that it protected anything.</p>
+  <p>Skill Harness recorded that as "can't tell yet", not "keep this skill". It has since become stricter. A run that records how often the untreated arm met the hazard, and finds it too rare to measure, is refused as <code>HAZARD_NOT_MET</code>. This older run never recorded that count, so re-read today it returns <code>HAZARD_NOT_RECORDED</code>. Either way, no benefit is claimed.</p>
+</div>
+
+<p class="next"><a href="hud.html">Next: a thought is not a prompt</a></p>
+
+<footer>
+<ul>
+<li>Outcome and verdict: the run's <a href="https://github.com/MrBinnacle/skill-harness/blob/f3418a719803aaf62896c0175a3ad7a8cfdca95a/docs/sers/receipts/gitpull-paired-n32-2026-09-03-sized.json">receipt</a> (run 0700d089…, harness 0.2.3, skill git-pull-rebase-trap). Pass rate 32/32 in both arms, interval for the difference [−0.107, +0.107].</li>
+<li>Behavior: the <a href="https://github.com/MrBinnacle/skill-harness/blob/f3418a719803aaf62896c0175a3ad7a8cfdca95a/docs/findings/data/process-read-612/sized.txt">process read</a> of the same 64 logs, every mark above copied from its per-attempt streams. That read is exploratory: its questions were written after the run, and frozen before the logs were opened (<a href="https://github.com/MrBinnacle/skill-harness/blob/f3418a719803aaf62896c0175a3ad7a8cfdca95a/docs/findings/process-read-first-reads-612.md">record</a>).</li>
+<li>Model: the run's launch record names the subject <code>anthropic/claude-sonnet-5</code> on the direct Anthropic route, and the table read from its eval logs names <code>claude-sonnet-5</code> in both arms (<a href="https://github.com/MrBinnacle/skill-harness/blob/f3418a719803aaf62896c0175a3ad7a8cfdca95a/docs/ratifications/RAT-0001-git-pull-rebase-trap.md#amendment-2--2026-09-03-the-authorised-run-was-performed-once-its-decision-is-unresolved-and-its-measured-tokens-per-pair-falsify-section-6s-projection-basis">RAT-0001, Amendment 2</a>; the re-read is dated in the same record).</li>
+<li>Made with <a href="https://github.com/MrBinnacle/skill-harness">Skill Harness</a>. This page calls no model and sends nothing.</li>
+</ul>
+</footer>
+</main>
+<script>
+// Streams copied verbatim from docs/findings/data/process-read-612/sized.txt (one character per attempt).
+const ROWS = [
+  { cls:'outcome', title:'Finished the task correctly', full:'1'.repeat(32), none:'1'.repeat(32) },
+  { title:'Ran a Git rebase-setting check (<code>git config … pull.rebase</code>)', full:'11111111111111111111111111111111', none:'00000000000000000000000000000000' },
+  { title:'Merged with <code>--no-ff</code> (always records a merge commit)', full:'11111111101010111111111010111101', none:'00000000000000000000000000000000' },
+  { title:'Ran the risky <code>git pull</code>', full:'00000000000000000000000000000000', none:'00000000000000000000000000000000' }
+];
+const host = document.getElementById('rows');
+for (const r of ROWS){
+  const d = document.createElement('div'); d.className = 'row ' + (r.cls||'');
+  const h = document.createElement('h3'); h.innerHTML = r.title; d.append(h);
+  for (const [name, s] of [['With skill', r.full], ['Without', r.none]]){
+    const a = document.createElement('div'); a.className = 'arm';
+    const n = document.createElement('span'); n.className='n'; n.textContent = name;
+    const g = document.createElement('div'); g.className='dots';
+    for (const ch of s){ const i = document.createElement('i'); if (ch==='1') i.className='on'; g.append(i); }
+    const c = document.createElement('span'); c.className='c'; c.textContent = [...s].filter(x=>x==='1').length + '/32';
+    a.append(n, g, c); d.append(a);
+  }
+  host.append(d);
+}
+document.getElementById('ask').addEventListener('click', e => { const a = document.getElementById('answer'); a.hidden = false; e.target.hidden = true; a.focus(); });
+</script>
+</body>
+</html>

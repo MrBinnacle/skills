@@ -2,6 +2,8 @@
 
 See Claude Code's "You should know" heads-ups on your iPhone or iPad, and act on them with one tap.
 
+**Tested with a sample note on an iPhone. A real one has come through in a terminal session, but not yet on a phone.** Claude Code ships with these notes off, so [turn them on](#turn-on-the-notes-it-relays) first.
+
 Claude Code runs a side agent that sometimes spots something worth knowing and shows it above the prompt on your computer. The Claude app on a phone or tablet does not draw that band, so when you work from the phone you never see the note. This mod asks you about each heads-up in the chat instead, using Claude Code's own question prompt. The phone draws it with buttons:
 
 - **Hand to Claude** sends the note to Claude to check and act on.
@@ -10,27 +12,51 @@ Claude Code runs a side agent that sometimes spots something worth knowing and s
 
 ## Install
 
-On Claude Code 2.1.275 or later, one command adds the marketplace and installs the mod. Run it at the prompt of a Claude Code terminal session:
+Claude Code 2.1.287 or later is required. An older version can say the mod is installed and still not know its commands, so [update Claude Code](https://code.claude.com/docs/en/setup#update-claude-code) first; `claude --version` in a shell shows yours.
+
+One command adds the marketplace and installs the mod. Run it at the prompt of a Claude Code terminal session:
 
 ```text
 /plugin install tips-anywhere --marketplace https://github.com/MrBinnacle/skills.git
 ```
 
-On an older Claude Code, run these two commands one at a time. Claude Code reads a paste of both in one block as a single malformed URL.
+The mod loads after `/reload-plugins`, or in a new session. If Claude Code does not know the command right after an update, restart it once more.
 
-```text
-/plugin marketplace add https://github.com/MrBinnacle/skills.git
+**Already have it?** Installing again keeps the old version. In a shell, run these, then restart Claude Code:
+
+```sh
+claude plugin marketplace update mrbinnacle-skills
+claude plugin update tips-anywhere
 ```
 
+## Open the session on your phone
+
+The phone shows a session that is running on your computer through Claude Code's Remote Control.
+
+1. In the session on your computer, run `/remote-control` and accept the question the first time.
+2. Open that session in the Claude app on your phone or tablet. Keep the computer on and Claude Code running.
+
+Remote Control needs a Pro, Max, Ultra, Team or Enterprise plan, signed in through claude.ai. An API key does not work. On Team and Enterprise, an Owner must turn it on first. [Claude Code's docs](https://code.claude.com/docs/en/remote-control) have the full requirements.
+
+## Turn on the notes it relays
+
+Tips Anywhere passes on notes from Claude Code's own "You should know" feature, and Claude Code ships with that feature off. Until you turn it on, no real heads-up arrives. Run this at the Claude Code prompt:
+
 ```text
-/plugin install tips-anywhere
+/plugin enable cc-plugin-you-should-know@builtin
 ```
 
-The mod loads after `/reload-plugins`, or in a new session.
+- If Claude Code says that plugin isn't installed, the feature is not available in your session. It is not offered through an LLM gateway or with telemetry turned off, and it can be missing from the first session after an install or upgrade.
+- While it is on, Claude Code makes extra background requests to your session's model. They count toward your plan's limits or your API costs.
+- `/plugin disable cc-plugin-you-should-know@builtin` turns it off again.
+
+**Not in Claude Code cloud sessions.** On Claude Code 2.1.357, in a cloud session's environment, Claude Code showed its note and the mod did not pick it up. Use Tips Anywhere in a session that runs on your own computer.
+
+Claude Code's docs have [the full rules](https://code.claude.com/docs/en/interactive-mode#you-should-know-suggestions).
 
 ## Use
 
-The mod works by itself once installed. To see it before a real heads-up arrives, type `/tips demo` and keep the chat open for about eight seconds. A sample question appears.
+After that, the mod works by itself. To see it before a real heads-up arrives, type `/tips demo` and keep the chat open for about eight seconds. A sample question appears.
 
 | Command | What it does |
 | --- | --- |
@@ -40,7 +66,7 @@ The mod works by itself once installed. To see it before a real heads-up arrives
 | `/tips skip` | Dismisses the heads-up. |
 | `/tips via buttons` | Asks in the chat with buttons, on every app. This is the default. |
 | `/tips via computer` | Shows a pop-up on the computer only and asks nothing. |
-| `/tips demo` | Sends a sample heads-up after eight seconds. |
+| `/tips demo` | Sends a sample heads-up after eight seconds. Works even when the notes are off, so it does not show that they are on. |
 
 The same setting is in `/config` as "How heads-ups reach you".
 
@@ -55,13 +81,13 @@ A heads-up can quote text from files or web pages. When you hand one to Claude, 
 - The mod strips control characters, terminal escape sequences, and invisible characters that could hide text from you while Claude still reads it.
 - The mod accepts a heads-up only from the side agent built into Claude Code, and on disk only from that agent's own store file.
 
-**With Binnacle HUD also installed, a note can reach Claude before you choose anything.** The [Binnacle HUD](../binnacle-hud/README.md#heads-ups-reach-claude-with-no-key-press) mod gives the same notes to Claude by itself. The first note after your message can start a turn, and later ones go with your next message. This mod cannot stop that. If you also choose **Hand to Claude** or type `/tips do`, Claude can get the note twice. To stop Binnacle HUD from giving Claude these notes, do not install it with this mod.
+**With Binnacle HUD also installed, a note can reach Claude before you choose anything.** While that mod's [Auto-route](../binnacle-hud/README.md#choose-where-heads-ups-go) switch is ON, it gives the same notes to Claude by itself. Switch it OFF to decide on each note yourself. Since v4.5.0 the two mods check each other first, so a note one of them handed over is not sent again by the other. If either mod is older than that, Claude can get the note twice, so update both.
 
 Two limits also apply without Binnacle HUD. Another plugin you install could alter the side agent's note before this mod sees it. Any program running under your account could write a fake store file. In both cases, if you hand the note over, this mod still marks it as quoted data. The limits above on `/tips` replies and questions still apply.
 
 ## Status
 
-Tested on Claude Code 2.1.309 with the iPhone app on 2026-10-23: the sample heads-up appeared on the phone with tappable buttons, and Hand to Claude reached the session. On Claude Code 2.1.332 on Windows on 2026-11-30, local test runs with scripted replies recorded each request to Claude. Neither the text of the display-only `/tips` and `/tips why` replies nor the question was in the next request. That also held after the session was resumed. Without the display-only mark, the text of both replies was in the request. For the question, **Show details** was opened first. It was then closed with Esc, answered with **Chat about this**, or answered with typed text. In each case, the note, the explanation and any typed words were not in the next request. Each case ran once or twice, with a made-up note. The phone app, `/tips` during a reply, **Dismiss**, and other versions were not tested this way. The mod's test suite covers the commands, the hand-over and the controls above. A heads-up from the real side agent has not yet been seen passing through the mod. The side agent is a built-in feature whose internals are not documented, so a later Claude Code release may change how the mod picks it up.
+Tested on Claude Code 2.1.309 with the iPhone app on 2026-10-23: the sample heads-up appeared on the phone with tappable buttons, and Hand to Claude reached the session. On Claude Code 2.1.332 on Windows on 2026-11-30, local test runs with scripted replies recorded each request to Claude. Neither the text of the display-only `/tips` and `/tips why` replies nor the question was in the next request. That also held after the session was resumed. Without the display-only mark, the text of both replies was in the request. For the question, **Show details** was opened first. It was then closed with Esc, answered with **Chat about this**, or answered with typed text. In each case, the note, the explanation and any typed words were not in the next request. Each case ran once or twice, with a made-up note. The phone app, `/tips` during a reply, **Dismiss**, and other versions were not tested this way. The mod's test suite covers the commands, the hand-over and the controls above. On Claude Code 2.1.357 on Linux, on 2026-12-23, a real heads-up from the side agent came through in a terminal session: the mod asked about it, and after **Hand to Claude** the note was in the marked block and Claude checked it. A real heads-up has not yet been seen on the phone. The side agent is a built-in feature whose internals are not documented, so a later Claude Code release may change how the mod picks it up.
 
 ## License
 

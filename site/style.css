@@ -227,11 +227,11 @@ code {
   white-space: nowrap;
 }
 
-/* Below 768px a code name breaks only when it cannot fit: as an inline-block it keeps
+/* Below 1024px a code name breaks only when it cannot fit: as an inline-block it keeps
    its full width while the column has room, moves to the next line whole, and wraps inside
    only once capped at the column. At 200% text-only zoom `mrbinnacle-orchestration` is
    wider than a 390px screen (#702, WCAG 1.4.4). The h1 line is for the same zoom at 320. */
-@media (max-width: 767.98px) {
+@media (max-width: 1023.98px) {
   code {
     display: inline-block;
     max-width: 100%;
@@ -297,6 +297,7 @@ code {
 .lockup-horizontal {
   height: 1.75rem;
   width: auto;
+  max-width: 100%;
   margin-block: 14px;
 }
 
@@ -304,6 +305,7 @@ code {
   display: none;
   height: 3.8125rem;
   width: auto;
+  max-width: 100%;
 }
 
 @media (max-width: 359.98px) {
@@ -352,6 +354,13 @@ code {
 
 .parts li + li {
   border-top: 1px solid var(--line);
+}
+
+/* Long commands, plugin names and paths wrap inside their column instead of running into the next one. */
+.parts code,
+.storage code {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* Side by side, so the Binnacle HUD feature starts inside a desktop window. */
@@ -484,8 +493,13 @@ code {
 
 /* The demo picture: the rendered run at the column's width, its limits below it */
 
-.demo figure {
+.demo figure,
+.screen {
   margin: var(--s4) 0 0;
+}
+
+.screen {
+  margin-bottom: var(--s4);
 }
 
 /* Below 768px the <picture> swaps in the one-column variant. The link below the picture
@@ -500,7 +514,8 @@ code {
   margin-bottom: var(--s2);
 }
 
-.demo img {
+.demo img,
+.screen img {
   display: block;
   width: 100%;
   height: auto;
@@ -508,7 +523,8 @@ code {
   border-radius: var(--radius-none);
 }
 
-.demo figcaption {
+.demo figcaption,
+.screen figcaption {
   margin-top: var(--s2);
   max-width: var(--measure);
   font-size: 1rem;
@@ -577,6 +593,7 @@ code {
    solid = always, dashed = conditional, double box = a confirmation you answer. */
 
 .home {
+  max-width: 100%;
   padding-block: 0;
   margin-block: 0;
   text-decoration: none;
@@ -724,6 +741,60 @@ code {
   padding-block: var(--s6);
 }
 
+.this-session {
+  border-top: 1px solid var(--line);
+  padding-block: var(--s6);
+}
+
+.this-session h3 {
+  font-size: 1.125rem;
+  margin: 0 0 var(--s2);
+}
+
+.moments {
+  margin: var(--s4) 0 var(--s5);
+}
+
+.moments > div {
+  padding-block: var(--s3);
+  border-top: 1px solid var(--line);
+}
+
+.moments > div:last-child {
+  border-bottom: 1px solid var(--line);
+}
+
+.moments dt {
+  color: var(--muted);
+}
+
+.moments dd {
+  margin: var(--s1) 0 0;
+  max-width: var(--measure);
+  font-size: 1.125rem;
+}
+
+.states {
+  max-width: var(--measure);
+  margin: 0 0 var(--s4);
+  padding-left: 1.5em;
+}
+
+.states li + li {
+  margin-top: var(--s2);
+}
+
+@media (min-width: 768px) {
+  .moments > div {
+    display: grid;
+    grid-template-columns: min(16rem, 40%) minmax(0, 1fr);
+    gap: var(--s4);
+  }
+  .moments dd {
+    margin-top: 0;
+  }
+}
+
 .path + .path {
   margin-top: var(--s5);
 }
@@ -775,7 +846,10 @@ code {
   margin-top: var(--s2);
 }
 
+/* A container query, because rem grows with the reader's text size here and does not in a
+   media query: the table stacks when its text no longer fits, not only on a narrow screen. */
 .plate {
+  container-type: inline-size;
   margin: var(--s5) 0 0;
 }
 
@@ -816,9 +890,13 @@ code {
 
 .plate code {
   white-space: normal;
+  overflow-wrap: normal;
 }
 
-@media (max-width: 767.98px) {
+@container (max-width: 44.95rem) {
+  .plate code {
+    overflow-wrap: anywhere;
+  }
   .plate thead {
     display: none;
   }
@@ -861,3 +939,41 @@ code {
     overflow-wrap: anywhere;
   }
 }
+
+.wrap{max-width:1180px}
+.lead,.steps{display:grid;grid-template-columns:41fr 59fr;gap:5%;padding:48px 0 36px}
+.lead>* , .steps>*{min-width:0}
+.lead h2,#try h2,#tools h2{font-size:clamp(1.6875rem,2.6vw,2.25rem);line-height:1.1;font-weight:700;margin-top:36px;letter-spacing:-.025em;text-wrap:balance}
+.lead h2{margin-top:0;margin-bottom:20px}
+button{display:inline-block;background:var(--ink);color:var(--bg);padding:13px 18px;border:none;font:600 1rem var(--font-body);text-decoration:none;cursor:pointer}
+.fine,.warning{font-size:0.9375rem;line-height:1.45;margin:14px 0;color:var(--muted)}
+.lead .eyebrow,#try .eyebrow,.file,.line{font:500 0.8125rem/1.55 var(--font-mono);overflow-wrap:anywhere}
+.lead .eyebrow,#try .eyebrow{text-transform:uppercase;letter-spacing:.055em}
+.jump{margin-block:0}
+article,#try,#tools{border-top:2px solid var(--ink);padding-top:15px}
+.counts{display:grid;grid-template-columns:1fr auto 1.45fr;gap:5%;font-size:1rem;line-height:1.2;margin:16px 0}
+.counts b{display:block;font:600 clamp(2.875rem,5vw,4.625rem)/1.15 var(--font-body);letter-spacing:-.05em;font-variant-numeric:tabular-nums}
+.counts span{font-size:2.25rem;padding-top:8px}
+/* Stacks at large text sizes; rem in a container query follows the reader's text size. */
+.lead article{container-type:inline-size}
+@container (max-width:17rem){.lead .counts{grid-template-columns:minmax(0,1fr);gap:.75rem}.counts span{display:none}}
+.paper{background:var(--surface);padding:20px;font-size:1rem}
+.paper h3,#try h3{font:600 1.375rem/1.2 var(--font-body);margin:8px 0 12px}
+.file{margin:16px 0 6px;border-bottom:1px solid var(--line);padding-bottom:6px}
+.line b{margin-right:10px}.line strong{text-decoration:underline;text-underline-offset:3px}
+.paper details{margin-top:14px}.paper details:not([open]){margin-bottom:-10px}
+details{border-top:1px solid var(--line);font-size:1rem;overflow-wrap:anywhere}
+summary{cursor:pointer;padding:12px 0;font-weight:600}
+article pre,#try pre{white-space:pre-wrap;overflow-wrap:anywhere;font:0.875rem/1.5 var(--font-mono);background:var(--ink);color:var(--bg);padding:16px;user-select:all}
+#try{padding-block:28px 42px;overflow-wrap:anywhere}
+#try h2,#tools h2{margin:10px 0 20px}
+.steps{padding:0 0 24px}
+label{display:block;font-size:0.9375rem;font-weight:600;margin-bottom:8px}
+input,select{display:block;background:var(--bg);color:var(--ink);width:100%;padding:9px;border:1px solid var(--muted);font:1rem var(--font-mono)}
+#msg{font-size:0.9375rem}button:disabled{opacity:.55}
+@media(max-width:880px){.lead,.steps{display:block}.lead{padding:25px 0}.lead h2{margin-top:0}article,.steps>div+div{margin-top:28px}.wrap{padding-inline:18px}.paper{padding:14px}.counts{font-size:0.875rem}.counts span{font-size:1.5rem}.lead .eyebrow,#try .eyebrow{font-size:0.75rem}}
+@media(max-width:600px){.lead>div>p:not(.fine){font-size:1rem;line-height:1.45;margin-bottom:13px}.lead .fine{font-size:0.875rem}.lead>div>p:nth-of-type(2){display:none}.lead .eyebrow{letter-spacing:0}.lead h2{font-size:1.625rem}.counts{gap:3%}.lead article{margin-top:22px}#try pre{font-size:0.875rem}}
+.jump{display:none}
+@media(max-width:880px){#try:has(#builder:not([hidden])) .jump{display:inline-block;padding:10px 0;margin-bottom:10px}.storage{font-size:0.9375rem}}
+#msg:not(:empty){display:block;margin-top:8px}
+.feature code, .path dd code{white-space:normal;overflow-wrap:anywhere}
