@@ -358,6 +358,7 @@ async function runReview(
         overBudget,
         foreign,
         truncated: snapshot.diff.length > DEFAULT_MAX_DIFF_CHARS,
+        hidden: snapshot.hidden,
         recheckFailed,
       };
       const diagnostics = submission

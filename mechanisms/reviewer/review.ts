@@ -83,6 +83,8 @@ export interface Outcome {
   foreign?: string;
   /** The brief's diff was cut; the copy has no base versions, so some hunks went unseen. */
   truncated?: boolean;
+  /** Changed text files whose lines git left out of the diff; the copy has no base versions. */
+  hidden?: string[];
   /** Why the live repository could not be compared with the receipt after the review. */
   recheckFailed?: string;
 }
@@ -137,6 +139,10 @@ export function finalizeReview(
   if (outcome.recheckFailed) degrade(`The repository could not be compared with the receipt after the review: ${outcome.recheckFailed}`);
   else if (!outcome.current) degrade(`The repository changed during the review: the findings cover base ${meta.receipt.base}, HEAD ${meta.receipt.head} and tree ${meta.receipt.tree}, not the current state.`);
   if (outcome.truncated) degrade("The diff was cut to fit the brief, and the copy holds no base versions, so the review does not cover every hunk.");
+  if (outcome.hidden?.length) {
+    const more = outcome.hidden.length > 5 ? ` and ${outcome.hidden.length - 5} more` : "";
+    degrade(`Git left the changed lines of ${outcome.hidden.slice(0, 5).join(", ")}${more} out of the diff, usually because .gitattributes says \`-diff\`, so the review does not cover them.`);
+  }
   return review;
 }
 

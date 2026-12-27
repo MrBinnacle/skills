@@ -74,6 +74,11 @@ describe("finalizeReview with session facts", () => {
   });
   test("a cut diff or a failed re-check never comes out nominal", () => {
     expect(finalizeReview({ ...META, reviewId: "Rt" }, submission(0), undefined, { ...OK, truncated: true }).status).toBe("degraded");
+    const hidden = (paths: string[]) => finalizeReview({ ...META, reviewId: "Rh" }, submission(0), undefined, { ...OK, hidden: paths });
+    expect(hidden([]).status).toBe("nominal");
+    expect(hidden(["auth.js"]).status).toBe("degraded");
+    expect(hidden(["auth.js"]).statusReason).toContain("auth.js");
+    expect(hidden(["1", "2", "3", "4", "5", "6", "7"]).statusReason).toContain("5 and 2 more");
     const r = finalizeReview({ ...META, reviewId: "Rt" }, submission(0), undefined, { ...OK, current: false, recheckFailed: "git failed" });
     expect(r.status).toBe("degraded");
     expect(r.statusReason).toContain("git failed");

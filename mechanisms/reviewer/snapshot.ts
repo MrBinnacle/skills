@@ -20,6 +20,8 @@ export interface Snapshot {
   receipt: Receipt;
   /** `git diff <base> <tree>` with no external diff or textconv: new untracked files appear as additions. */
   diff: string;
+  /** Changed text files that `diff` shows only as "Binary files differ", as `-diff` in .gitattributes makes git do. */
+  hidden: string[];
   dispose(): void;
 }
 
@@ -209,6 +211,29 @@ async function exportTree(root: string, env: Env, tree: string, dir: string, sig
   }
 }
 
+/** Git's own test for a binary file: a NUL in the first 8000 bytes. */
+const isBinary = (blob: Buffer) => blob.subarray(0, 8000).includes(0);
+
+/** The changed files whose lines the diff leaves out although neither version is binary. */
+async function hiddenText(root: string, env: Env, baseSha: string, tree: string, signal?: AbortSignal): Promise<string[]> {
+  const args = ["diff", "--raw", "--numstat", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff", "--no-textconv", "--end-of-options", baseSha, tree];
+  const records = (await git(root, args, env, signal)).split("\0");
+  const blobs = new Map<string, string[]>();
+  let i = 0;
+  for (; records[i]?.startsWith(":"); i += 2) {
+    const [oldMode, newMode, oldId, newId] = records[i].slice(1).split(" ");
+    if (oldMode !== "160000" && newMode !== "160000") blobs.set(records[i + 1], [oldId, newId].filter((id) => !/^0+$/.test(id)));
+  }
+  const hidden: string[] = [];
+  for (const record of records.slice(i)) {
+    if (!record.startsWith("-\t-\t")) continue;
+    const path = record.slice(4);
+    const contents = await Promise.all((blobs.get(path) ?? []).map((id) => gitRaw(root, ["cat-file", "blob", id], env, signal)));
+    if (!contents.some(isBinary)) hidden.push(path);
+  }
+  return hidden;
+}
+
 /**
  * Freeze the change under review. `base` comes from the model, so it is resolved with
  * `--end-of-options` and must name a commit. Throws when there is nothing to review or the
@@ -226,10 +251,11 @@ export async function takeSnapshot(root: string, base: string, signal?: AbortSig
     const tree = await writeWorkingTree(root, env, signal);
     const diff = await git(root, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--end-of-options", baseSha, tree], env, signal);
     if (!diff.trim()) throw new Error(`Nothing to review: the working tree matches ${base}.`);
+    const hidden = await hiddenText(root, env, baseSha, tree, signal);
     const dir = join(tmp, "files");
     mkdirSync(dir);
     await exportTree(root, env, tree, dir, signal);
-    return { dir, receipt: { base: baseSha, head, tree }, diff, dispose };
+    return { dir, receipt: { base: baseSha, head, tree }, diff, hidden, dispose };
   } catch (e) {
     dispose();
     throw e;

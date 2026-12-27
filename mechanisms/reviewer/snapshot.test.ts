@@ -256,6 +256,27 @@ describe("takeSnapshot", () => {
     expect(readFileSync(join(s.dir, "a.txt"), "utf-8")).toBe("one\n");
   });
 
+  test("names changed text that .gitattributes keeps out of the diff, and not a real binary", async () => {
+    const r = repo();
+    writeFileSync(join(r, ".gitattributes"), "*.js -diff\n*.png binary\n");
+    writeFileSync(join(r, "auth.js"), "const ok = user.isAdmin;\n");
+    writeFileSync(join(r, "gone é.js"), "old\n");
+    writeFileSync(join(r, "pic.png"), Buffer.from([137, 80, 0, 1]));
+    git(r, "add", ".");
+    git(r, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "attributes");
+    writeFileSync(join(r, "a.txt"), "two\n");
+    expect((await snap(r)).hidden).toEqual([]); // the hidden kind is there but did not change
+    writeFileSync(join(r, "auth.js"), "const ok = true;\n");
+    writeFileSync(join(r, "new.js"), "fresh\n");
+    unlinkSync(join(r, "gone é.js"));
+    writeFileSync(join(r, "pic.png"), Buffer.from([137, 80, 0, 2]));
+    writeFileSync(join(r, "raw.bin"), Buffer.from([0, 1]));
+    const s = await snap(r);
+    expect(s.hidden.sort()).toEqual(["auth.js", "gone é.js", "new.js"]);
+    expect(s.diff).toContain("+two");
+    expect(s.diff).not.toContain("user.isAdmin");
+  });
+
   test("a sparse checkout is refused", async () => {
     const r = repo();
     writeFileSync(join(r, "a.txt"), "two\n");
