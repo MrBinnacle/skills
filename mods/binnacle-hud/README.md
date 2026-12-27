@@ -87,7 +87,7 @@ The **Auto-route** switch sits beside the Heads-ups heading. Click it, or press 
 | **OFF** | It stays in the panel. Open Heads-ups (`h`), then choose **Hand to Claude** (`g`) or **Dismiss** (`x`). |
 | **ON** | The HUD gives new notes to Claude without asking you. |
 
-- **A new install starts OFF. If you update from v4.4.0 or earlier, it starts ON,** which is how those versions always worked. Your choice is saved for every session.
+- **A new install starts OFF. If you update from a version before v4.5.0, it starts ON,** which is how those versions always worked. Your choice is saved for every session.
 - **Turning it OFF stops what has not gone yet,** including a note waiting for your next message. A note already handed to Claude Code cannot be called back.
 - **Turning it ON covers new notes only.** Notes that came while it was OFF stay in the panel until you hand them over.
 - **The HUD hands each note over once.** It records a note before it hands it over and does not offer that note again. If Claude Code gave no answer, the panel says "delivery unconfirmed". Tips Anywhere v4.5.0 or later uses the same record, so update both. The record covers these two mods in one session: an older copy of either, another plugin or your own paste can still repeat a note.
