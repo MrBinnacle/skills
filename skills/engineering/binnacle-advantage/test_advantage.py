@@ -1,5 +1,5 @@
 """Run: python test_advantage.py"""
-import datetime, email.utils, hashlib, importlib.util, json, os, shutil, subprocess, sys, tempfile, time, unittest, unittest.mock
+import datetime, email.utils, gzip, hashlib, importlib.util, json, os, shutil, subprocess, sys, tempfile, time, unittest, unittest.mock
 from pathlib import Path
 
 TOOL = Path(__file__).with_name("advantage.py")
@@ -701,12 +701,107 @@ Source: https://code.claude.com/docs/en/changelog
                 self.assertIn("newApprovalGate", out[out.index("IN THE DOCUMENTATION"):out.index("REWORDED")])  # that release is still owed
                 self.assertIn("No longer says: Hooks run before", out)  # the good reading was kept
         for page in (good, f"# Guide\n\n{words}", f"# Guide\n\n```html\n<html><body>\n```\n{words}"):
+            for kept in (self.root / "state").glob("*"):
+                kept.unlink()  # another documentation, not a rewrite of the last one
             self.assertIn("documentation   read, 1 page", self.real(docs=self.docs(page), log=later))
 
     def test_an_error_page_does_not_take_back_what_the_documentation_said(self):
         self.said(f"The `oldWidget` turns off on {self.ahead()}.")
         self.assertIn("COMING ON A DATE", self.real(docs=self.docs("<html>503 Service Unavailable</html>")))
         self.assertNotIn("COMING ON A DATE", self.said("Nothing ends."))  # control: a real reading does
+
+    # Found by an outside reviewer: an error page in ordinary words was read as documentation.
+    PAGES = {"Settings": "The tool has one settings file.\n\nEvery project can hold its own copy.\n\nRead the manual first.",
+             "Reports": "Reports go to the output folder.\n\nEach report has a title and a date.\n\nOld reports stay for a month."}
+    ERRORS = {"usual words": "Our documentation service is temporarily unavailable. Please try your request again later. We are unable to retrieve this page at the moment. Contact support if it persists.\n",
+              "a heading": "# Service unavailable\n\nThe documentation could not be loaded because the server is busy. Please wait a few minutes and then ask for this page once more.\n",
+              "no usual words": "Hello there. We are doing some work on this site today, and the pages will be back in the evening. Thank you for your patience and see you soon.\n",
+              "a line of the documentation": "The tool has one settings file. The rest of this page is temporarily unavailable. Please try your request again later, or ask for help.\n",
+              "long": "This service answers a limited number of requests from one address in one hour, so yours was left out. " * 30}
+
+    def shape(self, pages, marked):
+        return "".join(f"# {name}\nSource: https://example.com/{name}\n\n{body}\n\n" if marked else body + "\n\n" for name, body in pages.items())
+
+    def closed_on(self, text):
+        for kept in (self.root / "state").glob("*"):
+            kept.unlink()
+        self.real(docs=self.docs(text))
+        self.settle_all()
+
+    def kept_reading(self):
+        with gzip.open(self.root / "state" / "claude-code.docs.gz", "rt", encoding="utf-8") as reading:
+            return json.dumps(json.load(reading)["sources"][str(self.root / "docs.txt")]["pages"])
+
+    def test_an_error_page_in_ordinary_words_replaces_nothing(self):
+        grown = {**self.PAGES, "Settings": self.PAGES["Settings"] + "\n\nThe switch `alphaMode` turns on the new view."}
+        later = "# Changelog\n\n## 2.1.356\n- Fixed a crash\n\n" + self.REAL[self.REAL.index("## 2.1.355"):]
+        errors = {**self.ERRORS, "a page title": "# Page not found\nSource: https://example.com/Settings\n\nThis page does not exist, or it was moved to another place.\n"}
+        for marked in (True, False):
+            for name, error in errors.items():
+                with self.subTest(name, marked=marked):
+                    self.closed_on(self.shape(self.PAGES, marked))
+                    self.real(docs=self.docs(self.shape(grown, marked)))
+                    waiting = [i for i, c in self.real_changes().items() if "alphaMode" in c["text"]]
+                    self.assertEqual(len(waiting), 1)
+                    out = self.real(docs=self.docs(error), log=later)
+                    self.assertRegex(out, r"documentation   NOT CHECKED: \S+docs\.txt .*may be an error or sign-in page")
+                    self.assertRegex(out, r"its wording     NOT CHECKED")
+                    self.assertEqual([i for i, c in self.real_changes().items() if c.get("source") == "page"], waiting)
+                    self.assertIn("docs.txt", self.settle_all())  # close names what it never read
+                    self.assertIn("alphaMode", self.kept_reading())
+                    record = json.loads((self.root / "state" / "claude-code.json").read_text(encoding="utf-8"))
+                    self.assertIn(waiting[0], [c["id"] for round_ in record["history"] for c in round_["changes"]])
+                    self.assertEqual(record["covered"][str(self.root / "docs.txt")], "2.1.355")  # 2.1.356 is still owed
+                    out = self.real(docs=self.docs(self.shape(grown, marked)), log=later)
+                    self.assertIn("0 pages changed", out)
+
+    def test_an_error_page_on_the_first_reading_is_not_documentation(self):
+        for name in ("usual words", "a heading"):
+            with self.subTest(name):
+                for kept in (self.root / "state").glob("*"):
+                    kept.unlink()
+                self.assertIn("documentation   NOT CHECKED", self.real(docs=self.docs(self.ERRORS[name])))
+                self.assertFalse((self.root / "state" / "claude-code.docs.gz").exists())
+                out = self.real(docs=self.docs(self.shape(self.PAGES, False)))  # control: the real page is the first reading
+                self.assertIn("documentation   read, 1 page", out)
+
+    def test_real_changes_to_documentation_are_still_read(self):
+        old, gone = self.PAGES, {"Reports": self.PAGES["Reports"]}
+        error_help = {**old, "Errors": "Service unavailable means that the server is busy.\n\nPlease try your request again later."}
+        for name, before, after, marked, said in (
+                ("page added about errors", old, error_help, True, "Errors: New page"), ("the same in one text", old, error_help, False, "Service unavailable means"),
+                ("page removed", old, gone, True, "Settings: Page removed"), ("most of one text removed", old, gone, False, "No longer says: The tool has one settings file"),
+                ("page renamed", old, {"Options": old["Settings"], **gone}, True, "Options: New page"),
+                ("one page, all new words", {"Limits": "Default: 30"}, {"Limits": "Now 60 for each user"}, True, "Now says: Now 60"),
+                ("one word in one paragraph", {"A": "word " * 30 + "before the check"}, {"A": "word " * 30 + "after the check"}, False, "after the check"),
+                ("most of one text rewritten", old, {"A": "The tool has one settings file.\n\nIt opens in the browser now, and `betaView` shares it with everyone.\n\nOne folder holds it.\n\nNothing else is needed here."}, False, "betaView"),
+                ("all but one long line removed", {**old, "Notes": "A note " + "can be long " * 8, "Terms": " ".join(f"term{n} means one thing" for n in range(40))}, {"Notes": "A note " + "can be long " * 8}, False, "No longer says")):
+            with self.subTest(name):
+                self.closed_on(self.shape(before, marked))
+                out = self.real(docs=self.docs(self.shape(after, marked)))
+                self.assertRegex(out, r"documentation   read, \d page")
+                self.assertIn(said, " ".join(line for c in self.real_changes().values() for line in [c["text"]]))
+
+    def test_a_text_that_no_longer_names_its_pages_must_hold_most_of_what_they_said(self):
+        lost = "The tool has one settings file. We are doing some work on this site today, and the other pages will be back in the evening."
+        for text, read in ((lost, False), (self.shape(self.PAGES, False), True)):
+            with self.subTest(read=read):
+                self.closed_on(self.shape(self.PAGES, True))
+                self.assertEqual("documentation   read, 1 page" in self.real(docs=self.docs(text)), read)
+
+    def test_a_complete_rewrite_waits_until_it_is_accepted_by_name(self):
+        new = "Welcome to version three. Everything about plugins, themes and shortcuts lives here from today, with `gammaMode` as the default for all.\n"
+        self.closed_on(self.shape(self.PAGES, False))
+        page = self.docs(new)
+        self.assertIn(f"run delta again with --accept-docs {page}", self.real(docs=page))
+        self.assertIn("is not a documentation source of this run", self.real("--accept-docs", "other.md", docs=page, ok=False))
+        out = self.real("--accept-docs", page, docs=page)
+        self.assertIn("documentation   read, 1 page", out)
+        self.assertIn("gammaMode", out[out.index("REWORDED"):])
+        self.assertIn("documentation   read, 1 page", self.real(docs=page))  # it is a good reading now
+        self.settle_all()
+        self.assertIn("0 pages changed", self.real(docs=page))
+        self.assertIn("NOT CHECKED: ", self.real("--accept-docs", self.docs("<html>503</html>"), docs=page).split("its wording")[0])  # a web page is never accepted
 
     def test_a_day_named_on_a_web_page_is_listed_though_the_page_is_not_counted(self):
         out = self.real(docs=self.docs(f"<html><body><p>The `oldWidget` turns off on {self.ahead()}.</p></body></html>"))

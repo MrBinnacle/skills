@@ -73,6 +73,10 @@ NTH = r"(\d{1,2})(?:st|nd|rd|th)?"
 DATE = re.compile(rf"\b{MONTH}\s+{NTH},?\s+(20\d\d)\b|\b{NTH}\s+{MONTH},?\s+(20\d\d)\b|(?<![\w-])(20\d\d)-(\d\d)-(\d\d)(?![\d-])"
                   r"|(?<![\w/])(\d{1,2})/(\d{1,2})/(20\d\d)(?![\w/])", re.I)
 PAGE = re.compile(r"^# (.+)\n+Source: (\S+)$", re.M)
+# How a server words an error or a sign-in page. It only raises a doubt: what decides is the last good reading, where there is one.
+TROUBLE = re.compile(r"\b(?:unavailable|not found|bad gateway|gateway time-?out|internal (?:server )?error|too many requests|access denied|forbidden|unauthori[sz]ed"
+                     r"|(?:sign|log)(?:ged)? ?in|try (?:\w+ ){0,4}again|maintenance|(?:unable|failed) to (?:retrieve|load|fetch)|could not be (?:loaded|retrieved|found)"
+                     r"|are (?:a )?human|enable javascript)\b", re.I)
 DISPOSITIONS = ("applied", "test", "deferred", "irrelevant", "redundant", "unsafe")
 OPEN = (None, "test")
 VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?")
@@ -399,6 +403,33 @@ def pages_in(text: str) -> list[tuple[str, str, str]]:
     return [page for page in pages if not re.search(r"/(?:changelog|whats-new)\b", page[1])]
 
 
+def unlike(text: str, readings: list[dict]) -> str:
+    """Why a text may not be the documentation that this source held before, or nothing. An error page can be ordinary
+    text of any length and wording, so it is compared with the last good readings. Real pages that were edited, added,
+    removed or renamed keep a page or a statement. A complete rewrite keeps neither and has to be accepted by name."""
+    pages = {link or title: {"title": title, "body": body} for title, link, body in pages_in(text)}
+    marked = bool(FRONT.match(text) or PAGE.search(text))
+    said = lambda some: {part for page in some.values() for _, line in statements(page["body"])
+                         for part in re.split(r"(?<=[.!?])\s+", line) if len(part.split()) > 2 and "\u00a9" not in part}
+    opening = " ".join(f"{page['title']} {next((line for _, line in statements(page['body'])), '')}" for page in pages.values()) if marked else text
+    trouble = len(text.split()) < 200 and bool(TROUBLE.search(opening))
+    if marked and not trouble:  # an error page does not name documentation pages and their addresses
+        return ""
+    if not readings:
+        return "reads like an error or sign-in message" if trouble else ""
+    for old in readings:
+        before, now = said(old), said(pages)
+        same = len(before & now)
+        if same and (2 * same >= len(before) or 2 * same > len(now) and not trouble):
+            return ""
+        words, had = text.split(), " ".join(page["body"] for page in old.values()).split()
+        if trouble or set(old) != {"Documentation"}:  # it named its pages before, and this text names none
+            continue
+        if same and 3 * len(words) >= len(had) or len(had) < 2000 and difflib.SequenceMatcher(None, had, words, autojunk=False).ratio() >= 0.5:
+            return ""
+    return "reads like an error or sign-in message and holds little of its last good reading" if trouble else "holds little or nothing of its last good reading"
+
+
 def statements(body: str) -> list[tuple[str, str]]:
     """Each line that says something, in order, with the heading above it. Prose loses only its layout: spacing,
     bold marks and where a link points. Code keeps every character, because `--foo bar` and `--foobar` differ."""
@@ -456,6 +487,11 @@ def read_snapshot(path: Path) -> dict:
         return {}
 
 
+def readings(subject: str) -> tuple[dict, dict]:
+    """What each source said at the last close, and what it said in the last good reading since."""
+    return read_snapshot(snapshot(subject)), read_snapshot(snapshot(subject, waiting=True))
+
+
 def write_snapshot(path: Path, sources: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
@@ -467,7 +503,7 @@ def write_snapshot(path: Path, sources: dict) -> None:
 def compare_docs(subject: str, texts: dict[str, str], latest: str) -> tuple[list[dict], str]:
     """Statements that changed since the reading kept at the last close, with or without a version or a day in them.
     Each source has its own kept reading, so one that could not be read this time does not reset the others."""
-    kept, waiting = read_snapshot(snapshot(subject)), read_snapshot(snapshot(subject, waiting=True))
+    kept, waiting = readings(subject)
     found, first, days = [], [], []
     for source, text in texts.items():
         now = {link or title: {"title": title, "body": body} for title, link, body in pages_in(text)}
@@ -979,11 +1015,14 @@ def delta(args) -> int:
     compared = "NOT CHECKED: no documentation read"
     documented = "NOT CHECKED: no documentation given. Pass --docs with a file or an https URL"
     texts, moved = {}, []
+    sources = [shelf] if isinstance(shelf, str) else shelf or []
+    if strange := [one for one in args.accept_docs if one not in sources]:
+        sys.exit(f"--accept-docs {strange[0]} is not a documentation source of this run. Name one of: {', '.join(sources) or 'none given'}. Nothing was changed.")
     if shelf == "none":
         documented = "NOT CHECKED: turned off with --docs none"
     elif shelf:
         missed, extra, pages, late = [], {}, 0, []
-        for one in [shelf] if isinstance(shelf, str) else shelf:
+        for one in sources:
             try:
                 page = read_source(one)
             except (OSError, ValueError) as error:
@@ -995,6 +1034,11 @@ def delta(args) -> int:
                 extra.setdefault(change["id"], {**change, "from": one})
             if why := doubt(page):  # what it says is listed, but it is not counted as read
                 missed.append(f"{one} {why}, so it may be an error or sign-in page. Pass a Markdown or text version with --docs")
+                continue
+            if one not in args.accept_docs and (why := unlike(page, [side[one]["pages"] for side in readings(args.subject) if one in side])):
+                begins = "".join(c for c in " ".join(page.split())[:60] if c.isprintable())
+                missed.append(f'{one} {why}, so it may be an error or sign-in page. It begins "{begins}". Nothing was replaced. '
+                              f"If you looked and it is the documentation, run delta again with --accept-docs {one}")
                 continue
             if key(since) < key(start):
                 late.append(f"{one} from {since}")
@@ -1316,6 +1360,8 @@ def main() -> int:
     sub.add_argument("--installed", action=Once)
     sub.add_argument("--changelog", action=Once, help="a local file or an https URL")
     sub.add_argument("--docs", action=Once, help="documentation to compare with the notes: a file, an https URL, or 'none'; remembered")
+    sub.add_argument("--accept-docs", action="append", default=[], metavar="SOURCE",
+                     help="count this documentation source as read although it holds little of its last reading, because you looked and it was rewritten")
     sub.add_argument("--news", action=Once, help="the maker's announcements: an RSS file, an https URL of one, or 'none'; remembered")
     sub.add_argument("--against", nargs="*", action="extend", default=[], help="your own code and settings to check, or 'none' when there is no code to check")
     sub.add_argument("--without", action=Once, type=lambda s: s.split(","), metavar="NAMES",
