@@ -4,6 +4,7 @@ import { clean, cleanBlock, grounded, MAX_INTERVAL, newest, normal, parseRecheck
 describe("cleaning", () => {
   test("hidden characters go, NFKC folds, length is cut", () => {
     expect(clean("a\u200Bb\u202Ec\uFF21", 10)).toBe("abcA");
+    expect(clean("a\uE000\u0378\u2800b", 10)).toBe("ab");
     expect(clean("x".repeat(50), 5)).toBe("xxxxx");
   });
   test("cleanBlock keeps line breaks", () => {
