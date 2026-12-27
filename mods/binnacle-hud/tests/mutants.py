@@ -20,6 +20,15 @@ WALK = "memory-lifecycle.test.tsx"
 
 # name -> list of (find, replace); each find must occur exactly once.
 MUTANTS = {
+    # The Desktop layout: a fixed field with the Log on it (native, 2026-12-26)
+    'desktop: the field follows the Log': [("justifyContent={desktop ? 'flex-end' : 'space-between'}>", "justifyContent={desktop ? undefined : 'space-between'}>")],
+    'desktop: the Log leaves the field for the top': [("justifyContent={desktop ? 'flex-end' : 'space-between'}>", 'justifyContent="space-between">')],
+    'terminal: the Log drops onto the field': [("justifyContent={desktop ? 'flex-end' : 'space-between'}>", 'justifyContent="flex-end">')],
+    'desktop: the counts go back to the far edge': [("justifyContent={desktop ? undefined : 'space-between'} gap={1} marginTop={1}>", 'justifyContent="space-between" gap={1} marginTop={1}>')],
+    'terminal: the counts come beside the headings': [("justifyContent={desktop ? undefined : 'space-between'} gap={1} marginTop={1}>", 'gap={1} marginTop={1}>')],
+    'terminal: the composer becomes a wrapping row': [('const wrapComposer = desktop && room', 'const wrapComposer = room')],
+    'desktop: the composer stops wrapping': [("flexWrap={wrapComposer ? 'wrap' : undefined}", '')],
+    'desktop: the buttons take a second line': [('<Box marginTop={desktop ? undefined : 1} flexDirection="row" flexWrap="wrap" gap={1}>', '<Box marginTop={1} flexDirection="row" flexWrap="wrap" gap={1}>')],
     # Letters that arrive with Enter (2026-12-24)
     "the kept thought is cut off the next one": [('const text = v.slice(stuck.length)', 'const text = v')],
     "only letters in the same breath are cut": [('Date.now() - entered.at < (entered.isApp ? APP_BREATH_MS : SAME_BREATH_MS) && ', '')],

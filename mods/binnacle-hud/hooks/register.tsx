@@ -718,8 +718,9 @@ export const register: Register = (on, options) => {
       </Box>
     )
     const title = <Text bold><Text color={MARK[0]}>◆</Text> Binnacle</Text>
+    const desktop = e.surface === 'desktop'
     const header = (label: string, count: string, act?: Act) => (
-      <Box flexDirection="row" justifyContent="space-between" gap={1} marginTop={1}>
+      <Box flexDirection="row" justifyContent={desktop ? undefined : 'space-between'} gap={1} marginTop={1}>
         <Text bold>{label}</Text>
         <Box flexDirection="row" gap={1}>
           <Text dimColor wrap="truncate-start">{count}</Text>
@@ -944,15 +945,17 @@ export const register: Register = (on, options) => {
         {click && actDismiss && <Box flexDirection="row" marginTop={1}>{button(actDismiss)}</Box>}
       </Box>
     )
+    const wrapComposer = desktop && room
     const field = (
       <Box flexDirection="column">
         {pinned ? unsaved.length > 0 && notSaved : recovery}
         {now.length > shown && unsaved.at(-1)?.text !== now && (!pinned || roomy) && <Text dimColor wrap="wrap" maxLines={pinned ? rowLines : undefined}>{now}</Text>}
-        <Box flexDirection="column" borderStyle={!click && focused && st.ring === 1 ? 'bold' : 'round'} borderColor={click ? ACCENT : focused && st.ring === 1 ? FOCUS : FIELD} paddingX={1} marginTop={click ? 1 : undefined}>
+        <Box flexDirection={wrapComposer ? 'row' : 'column'} flexWrap={wrapComposer ? 'wrap' : undefined} gap={wrapComposer ? 1 : undefined}
+          borderStyle={!click && focused && st.ring === 1 ? 'bold' : 'round'} borderColor={click ? ACCENT : focused && st.ring === 1 ? FOCUS : FIELD} paddingX={1} marginTop={click ? 1 : undefined}>
           {/* The box comes and goes too, so the app cannot take the new field for the old one by its place. */}
           {click && nth % 2 ? <Box key="new" flexDirection="column">{input}</Box> : input}
           {click && (
-            <Box marginTop={1} flexDirection="row" flexWrap="wrap" gap={1}>
+            <Box marginTop={desktop ? undefined : 1} flexDirection="row" flexWrap="wrap" gap={1}>
               {room && key('a', 'Draft for Claude', writing ? () => addLine($, now).then(() => toField($)).catch(unadded) : () => void toField($))}
             </Box>
           )}
@@ -970,7 +973,7 @@ export const register: Register = (on, options) => {
         {quiet("Log: your own notes. The HUD doesn't send them to Claude.")}
       </Box>
     )
-    // The list follows the sections above it; the free room falls between it and the field, which stays at the bottom.
+    // Desktop: the Log sits on the field at the bottom, so the newest note is next to where you type. Other surfaces keep the list at the top.
     const notesToSelf = (
       <Box flexDirection="column">
         {header('Log', !thoughts.length ? unsaved.length ? 'none saved' : 'empty' : listed.length < thoughts.length ? `newest ${listed.length} of ${thoughts.length}` : open.length < thoughts.length ? `${open.length} open · ${thoughts.length - open.length} handled` : `${thoughts.length} kept`, (click && actLog) || undefined)}
@@ -982,7 +985,7 @@ export const register: Register = (on, options) => {
       </Box>
     )
     const log = (
-      <Box flexDirection="column" flexGrow={1} justifyContent="space-between">
+      <Box flexDirection="column" flexGrow={1} justifyContent={desktop ? 'flex-end' : 'space-between'}>
         {notesToSelf}
         {field}
       </Box>
