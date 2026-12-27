@@ -53,9 +53,10 @@ the gate's message, and commit the five files if `git diff` shows a change. No g
 because it needs Pi installed, but `bun test` draws the saved output again and fails when the result
 differs from the committed pictures. The
 pictures quote Pi's version and Node's own assertion text, so a run with a Pi other than 1.5.0 or a
-Node other than v24 draws a different picture. Colours and font stacks come from `assets/tokens.json`; the one
-colour the tokens lack is the red, used for FAIL only. No font travels in the file: an image
-cannot load the site's web fonts, so it renders in the system fallback the token stack names.
+Node other than v24 draws a different picture. The colours are the site's, written in the script; `bun test`
+checks them against `site/style.css`. The one colour the site lacks is the red, used for FAIL only.
+No font travels in the file: an image cannot load the site's web fonts, so it renders in the
+system fallback that the font list names.
 
 `shared/` holds the project-config reader every mechanism uses. It has no `index.ts`, so Pi
 does not load it as an extension.

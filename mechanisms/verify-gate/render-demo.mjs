@@ -9,19 +9,15 @@ import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-// Colours come from assets/tokens.json, one scheme each, so the picture is drawn in the site's
-// own system. The red is the one colour the tokens do not have: FAIL only, and nothing else.
+// One scheme each, in the site's own colours. The red is the one colour the site does not have: FAIL only, and nothing else.
 // Contrast on the panel (WCAG 2, measured 2026-11-27): dark red 4.87, light red 5.38.
-const TOKENS = JSON.parse(readFileSync(join(HERE, "..", "..", "assets", "tokens.json"), "utf-8"));
-const RED = { dark: "#EC7868", light: "#A6362A" };
-function palette(scheme) {
-  const t = TOKENS.color[scheme === "light" ? "structural_light" : "structural"];
-  const v = (k) => t[k].value;
-  return { bg: v("bg"), surface: v("surface"), ink: v("ink"), muted: v("muted"), line: v("line"), red: RED[scheme] };
-}
-// An SVG behind <img> cannot load the site's @font-face; tokens.json names the system fallback.
-const SANS = TOKENS.type["font.body"].replace(/"/g, "'");
-const MONO = TOKENS.type["font.mono"].replace(/"/g, "'");
+const PALETTE = {
+  dark: { bg: "#1E2020", surface: "#2B2E2C", ink: "#E3E6DD", muted: "#A9AE9B", line: "#484C3F", red: "#EC7868" },
+  light: { bg: "#F2F4EF", surface: "#E6E9E2", ink: "#1E2020", muted: "#5F614A", line: "#B4B8A6", red: "#A6362A" },
+};
+// An SVG behind <img> cannot load the site's @font-face, so each list ends in fonts the system has.
+const SANS = "'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif";
+const MONO = "'IBM Plex Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace";
 
 export const VARIANTS = [
   { file: "demo-dark.svg", scheme: "dark", narrow: false },
@@ -134,7 +130,7 @@ function renderNotes(run, x, y0, L, C) {
 
 export function render(stdout, { scheme = "dark", narrow = false } = {}) {
   const { head, runs, tail } = parse(stdout);
-  const L = layout(narrow), C = palette(scheme);
+  const L = layout(narrow), C = PALETTE[scheme];
   const left = L.PAD + L.IN, right = left + L.COL + L.GAP;
   let top = L.PAD + L.IN + 30;
   const header = [text(left, top, "verify-gate", `font-family="${SANS}" font-weight="700" font-size="${narrow ? 30 : 36}" fill="${C.ink}"`)];
