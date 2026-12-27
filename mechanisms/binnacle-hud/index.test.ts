@@ -1,5 +1,5 @@
 import { mock, afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import extension, { readMode, settingsPath, STRIP_PROMPTS } from "./index";
@@ -356,6 +356,33 @@ describe("observer setting", () => {
     expect(readMode(settingsPath())).toBe("forward");
     await h.run("hud", "observer loud");
     expect(readMode(settingsPath())).toBe("forward");
+  });
+  test.each([
+    ["cut short", '{"observer":"of'],
+    ["empty", ""],
+    ["not an object", "null"],
+    ["without the setting", "{}"],
+    ["an unknown value", '{"observer":"loud"}'],
+  ])("a settings file that is %s leaves the observer off, says so, and can be set again", async (_, text) => {
+    writeFileSync(settingsPath(), text);
+    const h = harness([NOTE()]);
+    await h.emit("session_start");
+    await h.turns(REVIEW_EVERY * 2);
+    expect(h.requests).toHaveLength(0);
+    expect(h.notes.filter((n) => n.includes("could not be read, so the observer is off"))).toHaveLength(1);
+    expect(readFileSync(settingsPath(), "utf-8")).toBe(text);
+    await h.run("hud", "observer forward");
+    await h.turns(REVIEW_EVERY);
+    expect(h.requests.length).toBeGreaterThan(0);
+  });
+  test("a new install, with no settings file, starts in panel with no warning", async () => {
+    rmSync(settingsPath(), { force: true });
+    const h = harness([NOTE()]);
+    await h.emit("session_start");
+    await h.turns(REVIEW_EVERY);
+    expect(h.requests.length).toBeGreaterThan(0);
+    expect(h.notes.filter((n) => n.includes("could not be read"))).toHaveLength(0);
+    await h.run("hud", "observer forward");
   });
   test("panel keeps notes with the person: nothing steers, nothing rides along", async () => {
     const h = harness([NOTE(), NOTE({ note: "A second, different note about cost." })], { idle: false });

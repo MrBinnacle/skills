@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { grounded, newest, recordOf, OUTPUT_TOKENS, parseRecheck, parseReply, PROMPT_VERSION, quoted, RECHECK, recheckMessage, repeats, serialize, SYSTEM, TRANSCRIPT_CHARS, userMessage, Watch, type Msg } from "./observer";
@@ -19,12 +19,15 @@ export const RECHECKS_MAX = 3;
 
 // One setting for every session (HAX guideline 17, global controls), beside Pi's own settings.
 export const settingsPath = () => join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "binnacle-hud.json");
-export function readMode(path = settingsPath()): Mode {
+/** The saved setting. No file is a new install and gets the default. A file that is there but holds no setting this
+ *  version knows may have said off, so it is undefined: the caller makes no paid call and says so. */
+export function readMode(path = settingsPath()): Mode | undefined {
   try {
+    if (!lstatSync(path, { throwIfNoEntry: false })) return DEFAULT_MODE;
     const v = (JSON.parse(readFileSync(path, "utf-8")) as { observer?: unknown }).observer;
-    return MODES.find((m) => m === v) ?? DEFAULT_MODE;
+    return MODES.find((m) => m === v);
   } catch {
-    return DEFAULT_MODE;
+    return undefined;
   }
 }
 function writeMode(mode: Mode, path = settingsPath()) {
@@ -489,7 +492,9 @@ export default function (pi: ExtensionAPI) {
     leaveBranch();
     ctx = c;
     prompts = [];
-    mode = readMode();
+    const saved = readMode();
+    mode = saved ?? "off";
+    if (!saved) c.ui.notify(`Binnacle: the observer setting could not be read, so the observer is off. Nothing is sent for review. Set it again with /hud observer off, panel or forward. File: ${settingsPath()}`, "warning");
     permit = undefined;
     refold();
     void loadKit();
