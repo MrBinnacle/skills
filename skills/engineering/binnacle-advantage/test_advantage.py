@@ -1,5 +1,5 @@
 """Run: python test_advantage.py"""
-import datetime, email.utils, importlib.util, json, os, subprocess, sys, tempfile, unittest, unittest.mock
+import datetime, email.utils, hashlib, importlib.util, json, os, subprocess, sys, tempfile, time, unittest, unittest.mock
 from pathlib import Path
 
 TOOL = Path(__file__).with_name("advantage.py")
@@ -39,7 +39,7 @@ class Advantage(unittest.TestCase):
 
     def run_tool(self, *args, ok=True):
         env = {**os.environ, "BINNACLE_STATE_DIR": str(self.root / "state")}
-        done = subprocess.run([sys.executable, str(TOOL), *args], capture_output=True, text=True, encoding="utf-8", env=env)
+        done = subprocess.run([sys.executable, str(TOOL), *args], capture_output=True, text=True, encoding="utf-8", env=env, timeout=120)
         self.assertEqual(done.returncode == 0, ok, done.stdout + done.stderr)
         return done.stdout + done.stderr
 
@@ -329,6 +329,121 @@ class Advantage(unittest.TestCase):
         self.assertNotIn("`/copy`", left)
         self.assertIn("still open", self.run_tool("close", "claude-code", ok=False))
 
+    def rest(self, notes, code="x = 1\n"):
+        """What is still open after one release with these notes was listed and the rest settled."""
+        for kept in (self.root / "state").glob("*"):
+            kept.unlink()
+        self.ship("ext.ts", code)
+        self.log.write_text(f"## 1.1.0\n\n{notes}\n\n## 1.0.0\n\n- Initial\n", encoding="utf-8")
+        self.listed = self.delta("--since", "1.0.0")
+        self.run_tool("mark", "demo", "rest", "irrelevant", "read")
+        return [c["text"] for c in self.record()["changes"].values() if not c.get("disposition")]
+
+    def test_whatever_says_it_breaks_something_needs_its_own_reason(self):
+        for notes in ("### BREAKING CHANGES\n\n- {}", "### \u26a0 BREAKING CHANGES\n\n* {}", "### Breaking\n\n#### Core\n\n- {}", "**Breaking:**\n- {}",
+                      "**Breaking changes**\n\n  - {}", "- Small\n**Breaking:**\n- {}", "Breaking changes:\n\n{}", "- **Breaking:** {}", "- Breaking: {}", "- Core: breaking: {}",
+                      "- [breaking] {}", "- {}. This is a breaking change.", "- {} (backwards-incompatible)", "### Removed\n\n- {}", "- **Removed** {}",
+                      "# Breaking\n\n- {}\n\n# Other", "- API breaking: {}", "- {} (breaking, see 12)", "- Breaking {}", "- Core: breaking {}", "- {}, BREAKING for old callers"):
+            with self.subTest(notes):
+                left = self.rest(notes.format("the default timeout is 5 seconds") + "\n\n### Fixed\n\n- Tidy the help text")
+                self.assertEqual(len(left), 1, left)
+                self.assertIn("default timeout", left[0])
+
+    def test_a_line_between_breaking_and_its_list_does_not_take_the_mark_away(self):
+        for notes in ("**Breaking:**\n\nYou must change these:\n\n- One\n- Two", "Breaking changes:\n\nYou must change these:\n- One\n- Two",
+                      "**Breaking:**\n- One\n\nAlso these:\n- Two", "**Breaking**\n\n**CLI**\n- One\n\n**API**\n- Two", "Breaking changes:\n- One\n\n**API**\n- Two",
+                      "**Breaking:**\n\n```sh\nrun --x\n```\n\n- One\n- Two", "**Breaking:**\n```\nrun --x\n```\n- One\n- Two"):
+            with self.subTest(notes):
+                self.assertLessEqual({"One", "Two"}, set(self.rest(notes + "\n\n### Fixed\n\n- Tidy the help text")))
+                self.assertIn("1 marked", self.run_tool("mark", "demo", self.ids()["One"], "irrelevant", "read"))
+
+    BLOCKS = ("```sh\n# 1.0.5 and later\n- not a bullet\n\n## Not a heading\n}}\n```", "~~~\n```\n# 1.0.5 and later\n- not a bullet\n~~~~",
+              "  ```sh\n  - not a bullet\n# 1.0.5 and later\n  ```", "- ```sh\n  - not a bullet\n# 1.0.5 and later\n  ```")
+
+    def test_nothing_in_a_code_block_is_a_release_a_heading_or_a_bullet(self):
+        for block in self.BLOCKS:
+            with self.subTest(block):
+                found = self.entries(f"## 1.1.0\n\n- Added a thing:\n\n{block}\n\n- Removed `--foo-bar`\n\n## 1.0.0\n\n- Initial\n")
+                self.assertEqual({(version, section) for version, section, _ in found}, {("1.1.0", "")})
+                texts = [text for _, _, text in found]
+                self.assertIn("Removed `--foo-bar`", texts)
+                self.assertIn("1.0.5 and later", " ".join(texts))  # the code stays with its change
+                self.assertEqual(len(texts), 3 if block.startswith("- ") else 2)
+                self.assertIn("NOT CHECKED: 1.0.5 stands in a code block", self.listed)
+        self.entries("## 1.1.0\n\n- Added a thing:\n\n  ```sh\n  run\n  ```\n")
+        self.assertEqual(self.entries("## 1.1.0\n\nWrite this:\n```\nhooks:\n  - run\n\nmore: {\n}\n```\n"), [("1.1.0", "Write this", "``` hooks: - run more: { } ```")])
+        self.assertNotIn("code block", self.listed)  # control: an ordinary block needs no remark
+
+    def test_a_code_block_with_no_end_hides_no_release(self):
+        for after in ("", "- Then\n\n```js\nrun()\n```\n", "- Then\n\n```\nrun()\n```\n", "- Then\n\n```js\nrun()\n"):
+            with self.subTest(after):
+                found = self.entries(f"## 1.2.0\n\n- Added a thing:\n\n```sh\nrun --x\n\n- Second\n\n## 1.1.0\n\n- Removed `--foo-bar`\n{after}")
+                self.assertIn(("1.1.0", "", "Removed `--foo-bar`"), found)
+                self.assertIn(("1.2.0", "", "Second"), found)
+                self.assertIn("NOT CHECKED: the code block at line 5 has no end", self.listed)
+
+    def test_an_ordinary_entry_is_still_settled_with_the_rest(self):
+        for notes in ("### Changed\n\n- The help text is shorter", "- Fixed the help breaking long lines", "### Non-breaking changes\n\n- Tidy the help text",
+                      "- A non-breaking change to the help", "**Breaking:**\n- Gone\n\n**Fixed:**\n- Tidy the help text", "**Breaking:**\n\nYou must change this:\n- Gone\n\n**Fixed:**\n- Tidy the help text", "Breaking changes:\n- Gone\n\nOther changes:\n- Tidy the help text", "The help text is shorter."):
+            with self.subTest(notes):
+                left = [text for text in self.rest(notes) if text != "Gone"]
+                self.assertEqual(left, [])
+
+    def test_what_your_files_name_is_never_settled_with_the_rest(self):
+        for code, live in (("kept = fooBarBaz(items)\n", True), ("removed = fooBarBaz(items)\n", True), ("x = 1\n", False)):
+            with self.subTest(code):
+                self.assertEqual(len(self.rest("- Changed `fooBarBaz` to need a key", code)), live)
+                (self.assertIn if live else self.assertNotIn)("TOUCHES YOUR CODE", self.listed)
+        self.ship("notes.md", "Call the new one instead of `fooBarBaz`.\n")
+        self.assertEqual(len(self.rest("- Changed `fooBarBaz` to need a key")), 1)
+        self.assertIn("says it was replaced", self.listed)
+
+    def entries(self, notes):
+        self.log.write_text(notes, encoding="utf-8")
+        for kept in (self.root / "state").glob("*"):
+            kept.unlink()
+        self.listed = self.delta("--since", "1.0.0")
+        return sorted((c["version"], c["section"], c["text"]) for c in self.record()["changes"].values())
+
+    def test_a_release_written_as_prose_is_read(self):
+        self.ship("ext.ts", "oldThing()\n")
+        prose = "## 1.2.0\n\nBREAKING: `oldThing` was\nremoved.\n\nThe rest is small.\n\n---\n<!-- note -->\n[1.2.0]: https://example.com\n\n## 1.1.0\n\n- Small\n"
+        self.assertEqual(self.entries(prose), [("1.1.0", "", "Small"), ("1.2.0", "", "BREAKING: `oldThing` was removed."), ("1.2.0", "", "The rest is small.")])
+        self.assertIn("latest 1.2.0", self.listed)
+        self.assertIn("1 touch your code", self.listed)
+        self.assertEqual(self.entries("## 1.1.0\n\n### `oldThing`\n\nIt needs a key.\n"), [("1.1.0", "`oldThing`", "It needs a key.")])
+        self.assertIn("1 touch your code", self.listed)  # the name stands only in the heading
+
+    def test_a_paragraph_that_introduces_a_list_speaks_for_each_entry(self):
+        self.ship("ext.ts", "oldThing()\n")
+        found = self.entries(f"## 1.1.0\n\nBecause of `oldThing`, these end on {self.ahead()}:\n\n- One\n- Two\n\n**Fixed**\n- Three\n")
+        self.assertEqual([text for _, _, text in found], ["One", "Two", "Three"])
+        self.assertIn("2 touch your code", self.listed)
+        self.assertEqual(sum("due" in c for c in self.record()["changes"].values()), 2)
+
+    def test_a_heading_that_is_not_about_removal_leaves_the_order_as_it_was(self):
+        self.entries("## 1.1.0\n\n### Fixed\n\n- Fixed one\n- Tidy two\n")
+        self.assertLess(self.listed.index("Tidy two"), self.listed.index("Fixed one"))
+
+    def test_a_release_with_nothing_under_its_heading_is_named(self):
+        self.assertEqual(self.entries("## 1.2.0\n\n### Removed `oldThing`\n\n## 1.1.0\n\n- Small\n"),
+                         [("1.1.0", "", "Small"), ("1.2.0", "", "No notes could be read under this release; Removed `oldThing`")])
+        self.run_tool("mark", "demo", "rest", "irrelevant", "read")
+        self.assertIn("No notes could be read", self.run_tool("status", "demo"))  # nobody read it, so it is not settled unread
+
+    def test_a_major_release_and_a_patch_may_use_another_heading_size(self):
+        self.assertEqual(self.entries("# Changelog\n\n# [2.0.0](https://example.com)\n\n### BREAKING CHANGES\n\n* Two\n\n### 1.9.1\n\n* Patch\n\n## 1.9.0\n\n* Nine\n"),
+                         [("1.9.0", "", "Nine"), ("1.9.1", "", "Patch"), ("2.0.0", "BREAKING CHANGES", "Two")])
+
+    def test_bullets_are_read_as_before(self):
+        """The same entries with the same IDs, so a record made before prose was read keeps its decisions."""
+        self.assertEqual(self.entries("Intro\n\n## 1.1.0\n\n### Added\n\n- One\n  goes on\n  - part\n\n  more\n* Two\n### Fixed\n- Three\n"),
+                         [("1.1.0", "Added", "One goes on - part more"), ("1.1.0", "Added", "Two"), ("1.1.0", "Fixed", "Three")])
+        self.assertIn(hashlib.sha256(b"1.1.0 One goes on - part more").hexdigest()[:12], self.record()["changes"])
+
+    def test_bullets_set_in_by_a_space_or_two_are_separate_changes(self):
+        self.assertEqual([text for _, _, text in self.entries("## 1.1.0\n\n  - One\n    goes on\n    - part\n  - Two\n")], ["One goes on - part", "Two"])
+
     def test_a_changelog_that_cannot_be_read_is_one_plain_line(self):
         for source in (str(self.root / "missing.md"), "https://127.0.0.1:9/CHANGELOG.md"):
             out = self.run_tool("delta", "demo", "--changelog", source, "--since", "1.0.0", ok=False)
@@ -381,6 +496,63 @@ Source: https://code.claude.com/docs/en/changelog
         out = self.real(log=old)
         self.assertIn("Changed soon", out[out.index("COMING ON A DATE"):])
         self.assertNotIn("old news", out)
+
+    def test_a_day_ahead_is_found_however_it_is_written(self):
+        day = datetime.date.today() + datetime.timedelta(days=20)
+        while day.day < 13:
+            day += datetime.timedelta(days=1)  # a day no one can take for a month
+        ways = {f"{day:%B} {day.day}, {day.year}": True, day.isoformat(): True, f"{day}T00:00Z": True, f"{day:%b} {day.day}, {day.year}": True,
+                f"{day:%b}. {day.day} {day.year}": True, f"{day.day} {day:%B} {day.year}": True, f"{day:%B} {day.day}th, {day.year}": True,
+                f"gpt-{day}": False, f"{day}-1": False, f"{day.year}-{day.day}-{day.month:02}": False}
+        for way, seen in ways.items():
+            with self.subTest(way):
+                out = self.said(f"The `oldWidget` turns off on {way}.")
+                self.assertEqual("COMING ON A DATE" in out, seen)
+                if seen:
+                    self.assertIn(f"[{day}]", out)
+                    self.assertNotIn("COMING", self.said(f"The `oldWidget` turns off not sooner than {way}."))
+        self.assertNotIn("COMING", self.said(f"It turned off on {datetime.date.today() - datetime.timedelta(days=3)}."))
+
+    def test_every_month_is_read_long_and_short(self):
+        spec = importlib.util.spec_from_file_location("engine", TOOL)
+        engine = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(engine)
+        first = datetime.date.today() + datetime.timedelta(days=1)
+        for days in range(0, 360, 15):
+            day = first + datetime.timedelta(days=days)
+            for way in (f"{day:%B} {day.day}, {day.year}", f"{day:%b} {day.day}, {day.year}", f"{day:%b}. {day.day}, {day.year}".replace("Sep.", "Sept.")):
+                self.assertEqual(engine.due(f"Ends {way}."), str(day))
+
+    def test_a_page_that_may_be_an_error_or_a_sign_in_is_not_counted_as_read(self):
+        words = "word " * 40
+        good = self.PAGE.format("Hooks run before the check.")
+        for page in ("<html>503 Service Unavailable</html>", f"<!DOCTYPE html>\n<html><body><form>Sign in {words}</form></body></html>", '{"error": "unauthorized", "detail": "' + words + '"}',
+                     "Not found", ""):
+            with self.subTest(page[:20]):
+                for kept in (self.root / "state").glob("*"):
+                    kept.unlink()
+                self.real(docs=self.docs(good))
+                self.settle_all()
+                later = "# Changelog\n\n## 2.1.356\n- Fixed a crash\n\n" + self.REAL[self.REAL.index("## 2.1.355"):]
+                out = self.real(docs=self.docs(page), log=later)
+                self.assertRegex(out, r"documentation   NOT CHECKED: \S+docs\.txt (?:is|holds) .*may be an error or sign-in page")
+                self.assertRegex(out, r"its wording     NOT CHECKED")
+                self.assertIn("docs.txt", self.settle_all())
+                out = self.real(docs=self.docs(good.replace("before", "after") + "\nNew setting `newApprovalGate` since 2.1.356.\n"), log=later)
+                self.assertIn("newApprovalGate", out[out.index("IN THE DOCUMENTATION"):out.index("REWORDED")])  # that release is still owed
+                self.assertIn("No longer says: Hooks run before", out)  # the good reading was kept
+        for page in (good, f"# Guide\n\n{words}", f"# Guide\n\n```html\n<html><body>\n```\n{words}"):
+            self.assertIn("documentation   read, 1 page", self.real(docs=self.docs(page), log=later))
+
+    def test_an_error_page_does_not_take_back_what_the_documentation_said(self):
+        self.said(f"The `oldWidget` turns off on {self.ahead()}.")
+        self.assertIn("COMING ON A DATE", self.real(docs=self.docs("<html>503 Service Unavailable</html>")))
+        self.assertNotIn("COMING ON A DATE", self.said("Nothing ends."))  # control: a real reading does
+
+    def test_a_day_named_on_a_web_page_is_listed_though_the_page_is_not_counted(self):
+        out = self.real(docs=self.docs(f"<html><body><p>The `oldWidget` turns off on {self.ahead()}.</p></body></html>"))
+        self.assertIn("turns off", out[out.index("COMING ON A DATE"):])
+        self.assertIn("documentation   NOT CHECKED", out)
 
     def test_every_run_says_what_it_did_not_check(self):
         out = self.real()
@@ -577,6 +749,18 @@ Source: https://code.claude.com/docs/en/changelog
         self.assertRegex(out, r"your code .*NOT CHECKED: could not read .*ext\.ts")
         self.assertIn("ext.ts:2", out)
 
+    def test_every_folder_given_is_searched_however_it_is_given(self):
+        other = self.root / "other"
+        other.mkdir()
+        (other / "b.py").write_text("x = 1\n", encoding="utf-8")
+        for more in ((str(other),), ("--against", str(other))):
+            with self.subTest(more):
+                out = self.delta("--since", "1.9.0", *more) if len(more) > 1 else self.run_tool(
+                    "delta", "demo", "--changelog", str(self.log), "--since", "1.9.0", "--against", str(self.code), *more)
+                self.assertIn("1 touch your code", out)
+                self.assertIn("2 files read", out)
+        self.assertIn("turned off with --against none", self.real("--against", "none", "--against", "none"))
+
     def test_matches_from_an_earlier_run_say_so(self):
         self.delta("--since", "1.9.0")
         out = self.run_tool("delta", "demo", "--changelog", str(self.log))
@@ -687,6 +871,17 @@ Source: https://code.claude.com/docs/en/changelog
             ("run.sh", "timeout -k 5 60 claude -p hi --output-format json\n"),
             ("run.sh", "ls | xargs -n 1 claude -p --output-format json\n"),
             ("run.py", "run(['claude', '-p', 'a; b', '--output-format', 'json'])\n"),
+            ("run.sh", "claude -p \"Read it. Then don't stop\" --output-format json\n"),
+            ("run.sh", "TOOL=other claude -p hi --output-format json\n"),
+            ("run.sh", "claude -p hi 2>&1 --output-format json\n"),
+            ("run.sh", "claude -p hi &> log --output-format json\n"),
+            ("run.sh", "claude -p hi >& log --output-format json\n"),
+            ("run.sh", "other & claude --output-format json\n"),
+            ("run.sh", "claude -p 'a & b' --output-format json &\n"),
+            ("run.sh", "TOOL=claude claude -p hi --output-format json\n"),
+            ("run.toml", "command=claude --output-format json\n"),
+            ("run.py", "spawn(executable='claude', args=['--output-format', 'json'])\n"),
+            ("run.sh", "claude mcp list; claude -p hi --output-format json | other --output-format json\n"),
         ):
             with self.subTest(text):
                 out = self.flags(name, text)
@@ -708,6 +903,13 @@ Source: https://code.claude.com/docs/en/changelog
             ("run.py", "run(['claude', '-p']); run(['other', '--output-format', 'json'])\n"),
             ("notes.md", "claude isn't the one; other --output-format json\n"),
             ("run.sh", "claude -p \"a; b\"; other --output-format json\n"),
+            ("notes.md", "claude is a tool. Run other --output-format json.\n"),
+            ("run.json", '{"claude": 1, "other": "other --output-format json"}\n'),
+            ("run.sh", "claude -p 'x' & other --output-format json\n"),
+            ("run.sh", "true >& claude --output-format json\n"),
+            ("run.sh", "true &> claude --output-format json\n"),
+            ("run.sh", "TOOL=claude other --output-format json\n"),
+            ("run.sh", "TOOL='/usr/bin/claude' other --output-format json\n"),
             ("run.py", "run(['claude', 'mcp', 'add', 'x', '--', 'other', '--output-format'])\n"),
             ("run.json", '{\n  "a": {\n    "command": "claude",\n    "args": []\n  },\n  "b": {\n    "command": "other",\n    "args": ["--output-format"]\n  }\n}\n'),
         ):
@@ -716,6 +918,15 @@ Source: https://code.claude.com/docs/en/changelog
                 self.assertNotIn("TOUCHES YOUR CODE", out)
                 self.assertIn("0 touch your code, 1 named in your files", out)  # said, so nobody has to guess that it was seen
                 self.assertIn("no sign that this tool gets it", out)
+
+    def test_one_very_long_line_does_not_stall_the_run(self):
+        """Limits are generous for a slow machine. Reading the line again from each separator or flag takes many minutes."""
+        for text in ('var a=f("x",1);if(b||c){return d};' * 12_000 + 'f("--output-format")', "claude; " + 'x "a;b" --output-format | ' * 15_000,
+                     "claude;" + "a=b" * 100_000 + "(c" * 150_000 + " --output-format"):
+            with self.subTest(text[:40]):
+                began = time.monotonic()
+                self.assertIn("1 named in your files", self.flags("vendor.min.js", text))
+                self.assertLess(time.monotonic() - began, 30)
 
     def test_a_longer_flag_or_a_common_word_of_another_tool_is_no_match(self):
         for text in ("claude --output-format-version 2\n", "claude ---output-format\n", "other --print\n"):

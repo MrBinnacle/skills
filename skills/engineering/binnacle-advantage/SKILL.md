@@ -66,7 +66,7 @@ python <skill folder>/advantage.py mark <tool> <id,id> <applied|test|deferred|ir
 python <skill folder>/advantage.py close <tool>
 ```
 
-Once you have read the list, `mark <tool> rest irrelevant "reason"` settles what is left (`deferred` and `redundant` work too). It skips their own code, breaking changes, dated ones and shortened pages: each of those needs its own reason.
+Once you have read the list, `mark <tool> rest irrelevant "reason"` settles what is left (`deferred` and `redundant` work too). It skips what their files name, breaking changes, removals, dated ones, shortened pages and releases whose notes could not be read: each of those needs its own reason.
 
 When a later release undoes something they applied, the engine opens it again under OPEN AGAIN. The earlier decision stays in the history. `test` keeps a change open. `close` moves the baseline forward only when nothing is open, and names what the round never read. The next run that can read it starts from where that source stopped. Neither `mark <tool> rest` nor `close` works on a round where no file of theirs was read. A decision covers only the folders that were read when it was made: scan another project and the changes it names open again, also after a close. A change that nothing of theirs named when it was settled opens again too, once something does. If you are interrupted, run `delta` again: settled changes stay settled.
 
