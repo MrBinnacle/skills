@@ -115,8 +115,8 @@ BREAKING = re.compile(r"(?<!non-)(?<!non )\b(?:breaking|incompatible|major chang
 BREAKS = re.compile(r"(?<!non-)(?<!non )\bbreaking(?:[-\s]+changes?\b|[*_\s]*[:)\]])|(?:^\W*|:\s+|[(\[*_])breaking\b"
                     r"|(?-i:\bBREAKING\b)|\bbackwards?[-\s]incompatible\b", re.I)
 # An entry that says something goes away: as its first word, after a label or in a later sentence, or said of the thing.
-GOES = re.compile(r"(?:^|[:.\u2013\u2014]\s+)[\W_]*(?:(?:we|have|has|now)(?:['\u2019]ve)?\s+)*(?:remov(?:e[ds]?|ing|al)|revert(?:s|ed)?|deprecat\w+|drop(?:s|ped|ping)?|discontinu\w+)\b", re.I)
-ENDED = re.compile(r"\b(?:has|have|is|are|was|were)\s+(?:(?:been|now)\s+)*(?:removed|dropped|deprecated|discontinued|retired)\b|\bwe(?:['\u2019]ve| have)? (?:removed|dropped)\b"
+GOES = re.compile(r"(?:^|[:;.\u2013\u2014][*_]{0,3}\s+)[\W_]{0,40}(?:(?:we|have|has|now)(?:['\u2019]ve)?\s+)*(?:remov(?:e[ds]?|ing|al)|deleted|revert(?:s|ed)?|deprecat\w+|drop(?:s|ped|ping)?|discontinu\w+)\b", re.I)
+ENDED = re.compile(r"\b(?:has|have|is|are|was|were|will be)\s+(?:(?:been|now)\s+)*(?:removed|deleted|dropped|deprecated|discontinued|retired)\b|\bwe(?:['\u2019]ve| have)? (?:removed|dropped)\b"
                    r"|\bno longer (?:support|available|accept|allow|work|run|exist|includ)\w*|\bdrop(?:s|ped|ping)?\b[^.]{0,30}\bsupport\b|\bend(?:s|ed|ing)? (?:of )?(?:support|life)\b", re.I)
 UNREAD = "No notes could be read under this release"
 BULK = ("deferred", "irrelevant", "redundant")

@@ -330,7 +330,7 @@ async function handOver($: EngineInterface, current: Tip): Promise<boolean> {
 
   const theirs = await settledInHud($, current)
   if (theirs === 'handed' || theirs === 'on its way') {
-    $.ui.toast(`Binnacle HUD ${theirs === 'handed' ? 'already gave' : 'is giving'} Claude this heads-up. It was not sent again.`)
+    $.ui.toast(`Binnacle HUD ${theirs === 'handed' ? 'already gave' : 'may already have given'} Claude this heads-up. It was not sent again.`)
 
     return false
   }

@@ -552,7 +552,7 @@ test('a heads-up the HUD is still handing over is not sent here, and is asked ab
   await land()
   expect(asks).toEqual([])
   expect(prompts).toEqual([])
-  expect(toasts.at(-1)).toBe('Binnacle HUD is giving Claude this heads-up. It was not sent again.')
+  expect(toasts.at(-1)).toBe('Binnacle HUD may already have given Claude this heads-up. It was not sent again.')
   theirs.how = 'waiting'
   await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
   await land()

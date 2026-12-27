@@ -345,6 +345,7 @@ class Advantage(unittest.TestCase):
                       "- [breaking] {}", "- {}. This is a breaking change.", "- {} (backwards-incompatible)", "### Removed\n\n- {}", "- **Removed** {}",
                       "# Breaking\n\n- {}\n\n# Other", "- API breaking: {}", "- {} (breaking, see 12)", "- Breaking {}", "- Core: breaking {}", "- {}, BREAKING for old callers",
                       "- Removed: {}", "- Core: Removed: {}", "- We removed {}", "- {} has been removed", "- {} were now dropped", "- Tidier. Removed {}", "- Dropped support for {}",
+                      "- **api:** remove {}", "- __api:__ remove {}", "- Deleted {}", "- {} will be removed in 6.0", "- Fix a crash; removed {}",
                       "- fix: drop {}", "- {} is no longer supported", "- Node 18 support ends: {} is deprecated", "### Major Changes\n\n- {}"):
             with self.subTest(notes):
                 left = self.rest(notes.format("the default timeout is 5 seconds") + "\n\n### Fixed\n\n- Tidy the help text")

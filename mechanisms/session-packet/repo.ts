@@ -87,11 +87,6 @@ export async function repoIdentity(exec: Exec, cwd: string): Promise<RepoIdentit
   ];
 }
 
-/**
- * Tracked files whose working copy differs from HEAD, or that git was told not to look at
- * (assume-unchanged, skip-worktree), each with its mode and a hash of its bytes.
- * The hash is what shows a second edit to a file that was already modified (MRB-372).
- */
 /** What stands at `path` itself, or nothing. A folder above it that became a file leaves nothing there, which Node reports as ENOTDIR. */
 export function standing(path: string | Buffer): BigIntStats | undefined {
   try {
@@ -102,6 +97,11 @@ export function standing(path: string | Buffer): BigIntStats | undefined {
   }
 }
 
+/**
+ * Tracked files whose working copy differs from HEAD, or that git was told not to look at
+ * (assume-unchanged, skip-worktree), each with its mode and a hash of its bytes.
+ * The hash is what shows a second edit to a file that was already modified (MRB-372).
+ */
 async function trackedChanges(exec: Exec, cwd: string): Promise<Map<string, string>> {
   const top = await git(exec, cwd, "rev-parse", "--show-toplevel");
   const diff = await exec("git", ["diff", "--name-only", "--no-relative", "--no-ext-diff", "-z", "HEAD"], { cwd });
