@@ -10,32 +10,32 @@
   "plugins": [
     {
       "name": "mrbinnacle-engineering",
-      "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "skills/engineering", "ref": "v4.4.0", "sha": "1f8203518ba9ef21034041bded918e6834030477"},
+      "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "skills/engineering", "ref": "v4.4.2", "sha": "6a1d658690cce335eaa65f36409e47930e311bf4"},
       "description": "Workflow disciplines for shipping software: mistakes that report success, guards and gates that stop your work, and the rituals at phase and session boundaries."
     },
     {
       "name": "mrbinnacle-orchestration",
-      "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "skills/orchestration", "ref": "v4.4.0", "sha": "1f8203518ba9ef21034041bded918e6834030477"},
+      "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "skills/orchestration", "ref": "v4.4.2", "sha": "6a1d658690cce335eaa65f36409e47930e311bf4"},
       "description": "Disciplines for multi-agent work - dispatch, joinability, and synthesis across parallel agents."
     },
     {
       "name": "mrbinnacle-meta",
-      "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "skills/meta", "ref": "v4.4.0", "sha": "1f8203518ba9ef21034041bded918e6834030477"},
+      "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "skills/meta", "ref": "v4.4.2", "sha": "6a1d658690cce335eaa65f36409e47930e311bf4"},
       "description": "Skills about the skill system itself: whether a skill can be reached."
     },
     {
       "name": "binnacle-discovery",
-      "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "skills/discovery", "ref": "v4.4.0", "sha": "1f8203518ba9ef21034041bded918e6834030477"},
+      "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "skills/discovery", "ref": "v4.4.2", "sha": "6a1d658690cce335eaa65f36409e47930e311bf4"},
       "description": "Not installable yet. It arrives with v4.5.0."
     },
     {
       "name": "tips-anywhere",
-      "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "mods/tips-anywhere", "ref": "v4.4.0", "sha": "1f8203518ba9ef21034041bded918e6834030477"},
+      "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "mods/tips-anywhere", "ref": "v4.4.2", "sha": "6a1d658690cce335eaa65f36409e47930e311bf4"},
       "description": "A Claude Code mod, not a skill: brings the You should know side agent's heads-up notes to the phone and tablet apps as a question with buttons (tried on an iPhone with a sample note; a real one is not yet verified on a phone)."
     },
     {
       "name": "binnacle-hud",
-      "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "mods/binnacle-hud", "ref": "v4.4.0", "sha": "1f8203518ba9ef21034041bded918e6834030477"},
+      "source": {"source": "git-subdir", "url": "https://github.com/MrBinnacle/skills.git", "path": "mods/binnacle-hud", "ref": "v4.4.2", "sha": "6a1d658690cce335eaa65f36409e47930e311bf4"},
       "description": "A Claude Code mod, not a skill. A side panel with Memory lines that join Claude's system instructions on every request after you confirm a Send, and a Log the mod does not send to Claude. Absence of the Log from later model requests is unverified."
     }
   ]

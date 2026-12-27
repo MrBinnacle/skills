@@ -108,7 +108,7 @@ Install `mrbinnacle-orchestration`, `binnacle-discovery`, `mrbinnacle-meta`, `bi
 ### Pi
 
 ```bash
-pi install git:github.com/MrBinnacle/skills@v4.4.1
+pi install git:github.com/MrBinnacle/skills@v4.4.2
 ```
 
 This installs the cards, the four guards and the Binnacle HUD. `pi list` confirms the install, and `pi remove` with the same source undoes it.
