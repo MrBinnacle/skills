@@ -15,7 +15,7 @@ installed users when a version is released, not on every merge to `main`. See
   Action for installed users on Pi: run the command that matches your install, then restart every open Pi window.
 
   - Installed for all your projects: `pi install git:github.com/MrBinnacle/skills@v4.4.1`
-  - Installed for one project: in that project's folder, `pi install -l git:github.com/MrBinnacle/skills@v4.4.1`
+  - Installed for one project: in that project's folder, `pi install -l git:github.com/MrBinnacle/skills@v4.4.1`. If Pi says that the project is not trusted, add `--approve`.
 
   If you have both, run both. `pi update` does not move a version you pinned, such as `@v4.4.0`, and still says that packages are up to date. If you use the branch store on v4.4.0 or earlier, set the store to `{ "kind": "dir" }` until you have v4.4.1. Then check that `sessionPacket.store.worktree` names a path that no other project uses, and look in that worktree's history for packets from another project.
 
