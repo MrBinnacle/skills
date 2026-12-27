@@ -641,6 +641,129 @@ Source: https://code.claude.com/docs/en/changelog
                 if closed:
                     self.assertEqual({c["disposition"] for c in self.record()["history"][0]["changes"]}, {"irrelevant"})
 
+    def test_a_use_added_after_a_decision_opens_it_again_unless_it_was_applied(self):
+        used = (self.code / "ext.ts").read_text(encoding="utf-8")
+        for subject, disposition, again in (("demo", "irrelevant", True), ("demo2", "applied", False)):
+            with self.subTest(disposition):
+                look = lambda: self.run_tool("delta", subject, "--changelog", str(self.log), "--since", "1.9.0", "--against", str(self.code))
+                self.ship("ext.ts", "x = 1\n")
+                look()
+                ids = {c["text"][:7]: i for i, c in json.loads((self.root / "state" / f"{subject}.json").read_text(encoding="utf-8"))["changes"].items()}
+                self.run_tool("mark", subject, ",".join(ids.values()), disposition, "decided")
+                self.assertIn("3 already settled", look())  # control: nothing new, nothing opens
+                self.ship("ext.ts", used)
+                out = look()
+                self.assertIn("2 already settled, 1 touch your code" if again else "3 already settled", out)
+                if again:  # settled with the use in view, it stays settled
+                    self.run_tool("mark", subject, ids["Renamed"], "irrelevant", "seen")
+                    self.assertIn("3 already settled", look())
+
+    def test_a_file_that_is_not_utf_8_text_is_reported_not_searched_as_empty(self):
+        self.assertNotIn("could not read", self.delta("--since", "1.9.0"))
+        path = self.code / "ext.ts"
+        path.write_bytes(path.read_text(encoding="utf-8").encode("utf-16"))
+        self.assertIn("could not read " + str(path), self.delta())
+
+    def flags(self, name, text, subject="claude-code"):
+        """What a run says after a release removed two flags, with this one file as your code."""
+        for old in self.code.iterdir():
+            old.unlink()
+        self.ship(name, text)
+        self.log.write_text("## 3.0.0\n- Removed the `--output-format` flag and `--print`\n", encoding="utf-8")
+        return self.run_tool("delta", subject, "--changelog", str(self.log), "--since", "2.0.0", "--against", str(self.code), "--docs", "none", "--news", "none")
+
+    def test_a_removed_flag_that_the_tool_gets_is_found(self):
+        for name, text in (
+            ("run.sh", "claude -p hi --output-format json\n"),
+            ("run.sh", "set -e\nFOO=1 /usr/local/bin/claude -p hi \\\n  --model x \\\n  --output-format json\n"),
+            ("run.sh", "x=$(cat a | claude --output-format json | jq .)\n"),
+            ("run.sh", "if ready; then npx -y @anthropic-ai/claude-code@latest --output-format=json; fi\n"),
+            ("run.ps1", "& \"C:\\Tools\\claude.exe\" -p hi `\n  --output-format json\n"),
+            ("run.py", "subprocess.run([\n    'claude',\n    '-p',\n    '--output-format',\n    'json',\n])\n"),
+            ("run.json", '{\n  "command": "claude",\n  "args": [\n    "-p",\n    "--output-format"\n  ]\n}\n'),
+            ("ci.yml", "steps:\n  - run: claude -p hi --output-format json\n"),
+        ):
+            with self.subTest(text):
+                out = self.flags(name, text)
+                self.assertIn("TOUCHES YOUR CODE", out)
+                self.assertIn("touches --output-format", out)
+                self.assertIn("1 touch your code", out)
+
+    def test_the_same_flag_given_to_another_tool_is_not_called_an_impact(self):
+        for name, text in (
+            ("run.sh", "gcloud projects list --output-format json\n"),
+            ("run.sh", "claude -p hi | other --output-format json\n"),
+            ("run.sh", "claude -p hi\nother --output-format json\n"),
+            ("run.sh", "claude mcp add x -- other --output-format json\n"),
+            ("run.sh", "ls ~/.claude/logs --output-format json\n"),
+            ("run.py", "both = [\n    ['claude', '-p'],\n    ['other', '--output-format', 'json'],\n]\n"),
+            ("run.sh", "git commit -m \"claude\" --output-format json\n"),
+            ("run.json", '{\n  "a": {\n    "command": "claude",\n    "args": []\n  },\n  "b": {\n    "command": "other",\n    "args": ["--output-format"]\n  }\n}\n'),
+        ):
+            with self.subTest(text):
+                out = self.flags(name, text)
+                self.assertNotIn("TOUCHES YOUR CODE", out)
+                self.assertIn("0 touch your code, 1 named in your files", out)  # said, so nobody has to guess that it was seen
+                self.assertIn("no sign that this tool gets it", out)
+
+    def test_a_longer_flag_or_a_common_word_of_another_tool_is_no_match(self):
+        for text in ("claude --output-format-version 2\n", "claude ---output-format\n", "other --print\n"):
+            with self.subTest(text):
+                self.assertIn("0 identifier matches", self.flags("run.sh", text))
+        self.assertIn("touches --print", self.flags("run.sh", "claude --print hi\n"))  # control: the tool gets it
+
+    def test_a_flag_of_another_tool_does_not_open_a_settled_change(self):
+        for text, opens in (("other --output-format json\n", False), ("claude --output-format json\n", True)):
+            with self.subTest(text):
+                self.flags("run.sh", "true\n")
+                record = json.loads((self.root / "state" / "claude-code.json").read_text(encoding="utf-8"))
+                self.run_tool("mark", "claude-code", ",".join(record["changes"]), "irrelevant", "not used")
+                self.assertIn("1 touch your code" if opens else "1 already settled, no open change", self.flags("run.sh", text))
+
+    @unittest.skipIf(sys.platform == "win32", "making a link needs a privilege on Windows")
+    def test_a_linked_folder_is_read_once_and_never_brings_in_what_is_left_out(self):
+        real = self.root / "real"
+        for name, text in (("hooks/a.ts", "x(shinyThing)\n"), ("node_modules/b.ts", "x(shinyThing)\n"), ("secrets/c.ts", "x(shinyThing)\n")):
+            (real / name).parent.mkdir(parents=True, exist_ok=True)
+            (real / name).write_text(text, encoding="utf-8")
+        self.assertNotIn("shinyThing:", self.delta("--since", "1.9.0"))  # control: nothing linked yet
+        os.symlink(real / "hooks", self.code / "linked")
+        os.symlink(self.code, self.code / "loop")
+        os.symlink(real / "node_modules", self.code / "vendor")
+        os.symlink(real / "secrets", self.code / "plain")
+        out = self.delta()
+        self.assertIn(str(Path("linked", "a.ts")) + ":1", out)
+        self.assertNotIn("b.ts", out)
+        self.assertNotIn("c.ts", out)
+        self.assertIn("2 files read", out)
+
+    def test_an_older_changelog_never_moves_the_record_back(self):
+        self.delta("--since", "1.9.0")
+        self.run_tool("mark", "demo", ",".join(self.ids().values()), "irrelevant", "read")
+        self.run_tool("close", "demo")
+        before = (self.root / "state" / "demo.json").read_bytes()
+        new = self.log.read_text(encoding="utf-8")
+        self.log.write_text("## 2.0.0\n- Plain change with no names\n", encoding="utf-8")
+        self.assertIn("ends at 2.0.0, before 2.1.0", self.delta(ok=False))
+        self.assertEqual((self.root / "state" / "demo.json").read_bytes(), before)
+        self.log.write_text(new, encoding="utf-8")
+        self.delta()  # control: the current one still runs
+
+    def test_notes_that_end_before_the_installed_version_are_not_counted_as_covering_it(self):
+        self.delta("--installed", "2.2.0")
+        self.assertEqual(self.record()["baseline"], "2.1.0")
+        self.log.write_text("## 2.2.0\n- Late note on `lateThing`\n" + self.log.read_text(encoding="utf-8"), encoding="utf-8")
+        self.assertIn("lateThing", self.delta("--installed", "2.2.0"))
+
+    def test_two_real_changes_whose_short_ids_were_equal_are_both_kept(self):
+        self.log.write_text("""## 2.1.336
+- [VSCode] Changed the plan title in the new look to bring back the plan tab, with comments while the plan waits for approval
+## 2.1.269
+- Changed skills synced from claude.ai in cloud sessions to be named `anthropic-skills:<name>`, matching Claude Desktop; the bare name still works when nothing else uses it
+""", encoding="utf-8")
+        self.delta("--since", "2.1.268")
+        self.assertEqual(len(self.record()["changes"]), 2)
+
     def test_a_decision_covers_every_project_it_was_made_for_and_no_other(self):
         self.start("real")
         self.run_tool("mark", "demo", ",".join(self.ids().values()), "irrelevant", "nothing here")

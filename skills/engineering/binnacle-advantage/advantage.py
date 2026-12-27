@@ -63,6 +63,8 @@ FRONT = re.compile(r"\A---\ntitle: (.+)\nurl: (\S+)\n(?:.*\n)*?---\n")
 LEFT = r"(?:replac(?:es|ed|ing)|instead of|rather than|no longer (?:us|call|need)\w*|formerly|(?:moved|migrated) (?:off|from|away from)|stopped using|supersed(?:es|ed)|retired|removed|dropped)"
 GONE = r"(?:is|was|were|are|has been|have been) (?:\w+ )?(?:replaced|retired|removed|superseded|dropped|gone|no longer)"
 PAST = " (says it was replaced)"
+LOOSE = " (no sign that this tool gets it)"
+FLAG = re.compile(r"(?<![\w-])--[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\w-])")
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
 DATE = re.compile(r"\b(" + "|".join(MONTHS) + r") (\d{1,2}), (20\d\d)\b")
 PAGE = re.compile(r"^# (.+)\n+Source: (\S+)$", re.M)
@@ -194,7 +196,7 @@ def parse(text: str) -> list[dict]:
             current = None
     for change in changes:
         stable = change["version"] + " " + " ".join(change["text"].split())
-        change["id"] = hashlib.sha256(stable.encode()).hexdigest()[:7]
+        change["id"] = hashlib.sha256(stable.encode()).hexdigest()[:12]
     return changes
 
 
@@ -207,6 +209,7 @@ def names_in(text: str) -> set[str]:
             mixed = re.search(r"[a-z][A-Z]|_", last)
             if len(last) >= 6 and mixed:
                 names.add(last)
+        names |= set(FLAG.findall(span))
     # A model's name, and the same name without its release day, which is how code often writes it.
     for model in MODEL.findall(text):
         names |= {model, re.sub(r"-\d{8}$", "", model)}
@@ -337,7 +340,7 @@ def compare_docs(subject: str, texts: dict[str, str], latest: str) -> tuple[list
             found.append({"version": latest, "section": "", "source": "page", "from": source, "link": link if link.startswith("https://") else "",
                           "text": f"{(now.get(link) or before[link])['title']}: {state}{' '.join(parts)}".strip(), "lines": changed,
                           "names": sorted(set().union(*(names_in(line) for some in changed.values() for line in some), set())),
-                          "id": hashlib.sha256(f"page {link} {state} {json.dumps(changed)}".encode()).hexdigest()[:7]})
+                          "id": hashlib.sha256(f"page {link} {state} {json.dumps(changed)}".encode()).hexdigest()[:12]})
     if first:
         write_snapshot(snapshot(subject), kept)
     write_snapshot(snapshot(subject, waiting=True), {**kept, **waiting})
@@ -365,7 +368,7 @@ def read_news(source: str, text: str, latest: str, since: datetime.date) -> list
     if not posts:
         raise ValueError("no announcements found in it")
     return [{"version": latest, "section": str(day), "text": " ".join(title.split()), "link": link.strip(), "source": "news",
-             "id": hashlib.sha256(f"news {link.strip()} {title}".encode()).hexdigest()[:7]} for day, link, title in posts if day >= since]
+             "id": hashlib.sha256(f"news {link.strip()} {title}".encode()).hexdigest()[:12]} for day, link, title in posts if day >= since]
 
 
 def event(said: str) -> str:
@@ -404,7 +407,7 @@ def read_docs(text: str, notes: str, start: str, latest: str) -> tuple[list[dict
             if cited and any(n not in notes for n in names_in(plain if "`" in plain else f"`{plain}`")):
                 found.setdefault(("", cited, change["event"]), {**change, "version": cited})
     for where, change in found.items():
-        change["id"] = hashlib.sha256(f"docs {' '.join(where)}".encode()).hexdigest()[:7]
+        change["id"] = hashlib.sha256(f"docs {' '.join(where)}".encode()).hexdigest()[:12]
     return list(found.values()), len(pages)
 
 
@@ -428,9 +431,52 @@ def settled_before(extra: list[dict], known: dict[str, dict]) -> None:
                 break
 
 
-def scan(paths: list[str], wanted: set[str], skip: Path | None = None) -> tuple[dict[str, list[str]], list[str], dict[str, set[str]], dict[str, int]]:
+def folders(root: Path, unread: list[str]):
+    """Every folder under root once, linked ones too. A link back to a folder already read ends there. A linked folder
+    is judged by its own name as well as the link's, so a link cannot bring in one that would be left out."""
+    seen = set()
+    for folder, dirs, files in os.walk(root, onerror=lambda error: unread.append(str(error.filename)), followlinks=True):
+        real = os.path.realpath(folder)
+        if real in seen or folder != str(root) and os.path.islink(folder) and (Path(real).name in SKIP_DIRS or SECRET.search(Path(real).name)):
+            dirs[:] = []
+            continue
+        seen.add(real)
+        yield folder, dirs, files
+
+
+def runs(subject: str) -> re.Pattern:
+    """A command that starts this tool, by its command or its package name, where a command can stand: at the start of a
+    line or a string, after a runner such as npx, or inside a list or a substitution. Not a folder or a word of that name."""
+    names = "|".join(sorted({re.escape(name) for name in (subject, SUBJECTS.get(subject, (subject,))[0])}, key=len, reverse=True))
+    before = (r"(?:^\s*(?:(?:[-*$>&]|\d+\.)\s+)*|[\[({=:`]\s*|\b(?:then|do|else|if|while|until|exec|sudo|env|time|nohup|command|timeout\s+\w+"
+              r"|(?:npx|bunx|uvx|pnpx)(?:\s+-\S+)*|\w+=\S*)\s+|!\s*)")
+    return re.compile(rf"""{before}["']?(?:(?:[A-Za-z]:)?[^\s"'`=]*[\\/])?(?:{names})(?:\.exe|\.cmd|\.ps1)?(?:@[\w.-]+)?(?=["'\s,)\]]|$)""", re.I)
+
+
+def statement(lines: list[str], at: int) -> tuple[str, int]:
+    """The command or list that line `at` belongs to, joined into one line, and where that line starts in it."""
+    goes_on = lambda line: re.search(r"(?:[\\`\[(]|(?<![\])}]),)\s*$", line) is not None
+    first = last = at
+    while first and at - first < 20 and goes_on(lines[first - 1]):
+        first -= 1
+    while last + 1 < len(lines) and last - at < 20 and goes_on(lines[last]):
+        last += 1
+    parts = [line.rstrip().removesuffix("\\").removesuffix("`") if n < last else line for n, line in enumerate(lines[first:last + 1], first)]
+    return " ".join(parts), sum(len(part) + 1 for part in parts[:at - first])
+
+
+def given(flag_at: int, said: str, tool: re.Pattern) -> bool:
+    """True when the flag at this place is passed to the tool: the tool starts the same command, before the flag, and no
+    `--` hands the rest to another program."""
+    begin = max((m.end() for m in re.finditer(r"\|\||&&|[|;]", said[:flag_at])), default=0)
+    started = [m.end() for m in tool.finditer(said[begin:flag_at])]
+    return bool(started) and not re.search(r"""(?:^|\s)["']?--["']?(?=[\s,]|$)""", said[begin + started[0]:flag_at])
+
+
+def scan(paths: list[str], wanted: set[str], skip: Path | None = None, subject: str = "") -> tuple[dict[str, list[str]], list[str], dict[str, set[str]], dict[str, int]]:
     """Where each name appears in your files, what could not be read, the files read under each path, and what was left out by kind.
-    A line that says the name was replaced is marked so.
+    A line that says the name was replaced is marked so. So is a flag that nothing shows this tool gets: other programs
+    use the same flags. A flag of one plain word, such as --json, counts only where this tool gets it.
     Files that look like credentials are never opened.
     The folder in skip (the tool's own record) is never read, so the record cannot count as your code."""
     hits: dict[str, list[str]] = {}
@@ -438,13 +484,14 @@ def scan(paths: list[str], wanted: set[str], skip: Path | None = None) -> tuple[
     read: dict[str, set[str]] = {}
     left: dict[str, int] = {}
     skip = skip.resolve() if skip else None
-    pattern = re.compile(r"(?<![\w])(" + ("|".join(sorted(map(re.escape, wanted), key=len, reverse=True)) or "(?!)") + r")(?!\w|-\d(?!\d{7}))")
+    each = [rf"(?<!-){name}(?![\w-])" if name.startswith("--") else re.escape(name) for name in sorted(wanted, key=len, reverse=True)]
+    pattern, tool = re.compile(r"(?<![\w])(" + ("|".join(each) or "(?!)") + r")(?!\w|-\d(?!\d{7}))"), runs(subject)
     for start in paths:
         root = Path(os.path.abspath(Path(start).expanduser()))
         if not root.exists():
             sys.exit(f"--against path not found: {root}")
         reached = read.setdefault(str(root), set())
-        walk = [(str(root.parent), [], [root.name])] if root.is_file() else os.walk(root, onerror=lambda error: unread.append(str(error.filename)))
+        walk = [(str(root.parent), [], [root.name])] if root.is_file() else folders(root, unread)
         for folder, dirs, files in walk:
             for d in dirs:
                 if d in SKIP_DIRS or SECRET.search(d):
@@ -463,16 +510,27 @@ def scan(paths: list[str], wanted: set[str], skip: Path | None = None) -> tuple[
                     if path.stat().st_size > 1_000_000:
                         unread.append(str(path))
                         continue
-                    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+                    data = path.read_bytes()
+                    if b"\0" in data:  # not UTF-8 text: UTF-16 would be searched as if it held no name
+                        unread.append(str(path))
+                        continue
+                    lines = data.decode("utf-8", "replace").splitlines()
                 except OSError:
                     unread.append(str(path))
                     continue
                 reached.add(str(path))
                 for number, line in enumerate(lines, 1):
-                    for found in pattern.findall(line):
+                    for match in pattern.finditer(line):
+                        found = match.group(1)
+                        loose = False
+                        if found.startswith("--"):
+                            said, offset = statement(lines, number - 1)
+                            loose = not given(offset + match.start(), said, tool)
+                            if loose and "-" not in found[2:]:
+                                continue
                         name = rf"(?<!\w){re.escape(found)}(?!\w)"
                         past = re.search(rf"\b{LEFT}\b[^.,;:?]{{0,40}}?{name}|{name}[^.,;:?]{{0,20}}?\b{GONE}\b", line, re.I)
-                        place = f"{path}:{number}{PAST if past else ''}"
+                        place = f"{path}:{number}{PAST if past else LOOSE if loose else ''}"
                         if place not in hits.setdefault(found, []):
                             hits[found].append(place)
     return hits, unread, read, left
@@ -497,16 +555,19 @@ def inside(place: str, folders: list[str]) -> bool:
 
 def widen(record: dict, settled: dict[str, dict], names: dict[str, set[str]], touched: dict[str, list[str]]) -> list[dict]:
     """A decision covers only the folders that were read when it was made. When a settled change names something in a file
-    outside them, open it again, whatever project was read before. The history keeps the first decision."""
+    outside them, open it again, whatever project was read before. So too when nothing you had named it then and something
+    does now, unless you applied it: then its name is expected. The history keeps the first decision."""
     opened = []
     for ident, change in settled.items():
         if "covers" not in change:
             continue
-        new = [p for n in names[ident] for p in touched.get(n, []) if not inside(p, change["covers"])]
-        if new:
-            was = {k: change.get(k, "") for k in ("disposition", "reason", "on")} | {"unseen": True}
+        places = [p for n in names[ident] for p in touched.get(n, []) if not p.endswith(LOOSE)]
+        unread = any(not inside(p, change["covers"]) for p in places)
+        if unread or places and not change.get("touches") and change["disposition"] != "applied":
+            then = "before these files were read" if unread else "when nothing of yours named it"
+            was = {k: change.get(k, "") for k in ("disposition", "reason", "on")} | {"then": then}
             again = copy.deepcopy(change)
-            again.update(disposition="test", reason="found in files that were not read when you settled it",
+            again.update(disposition="test", reason="found in your files since you settled it",
                          on=str(datetime.date.today()), was=[*change.get("was", []), was])
             opened.append(again)
             record["changes"][ident] = again
@@ -527,7 +588,7 @@ def builds(paths: list[str]) -> dict[str, str]:
     found: dict[str, str] = {}
     for start in paths:
         root = Path(start).expanduser()
-        walk = [(str(root.parent), [], [root.name])] if root.is_file() else os.walk(root)
+        walk = [(str(root.parent), [], [root.name])] if root.is_file() else folders(root, [])
         for folder, dirs, files in walk:
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not SECRET.search(d)]
             for name in files:
@@ -623,8 +684,9 @@ def reopened(change: dict) -> bool:
 
 
 def only_named(change: dict) -> bool:
-    """True when no hit is a live use for certain: each line says the name was replaced, or is prose using a plain word."""
-    return all(place.endswith(PAST) or (name.isalpha() and name.islower() and re.search(r"\.md:\d+$", place))
+    """True when no hit is a live use for certain: each line says the name was replaced, is a flag that nothing shows this
+    tool gets, or is prose using a plain word."""
+    return all(place.endswith((PAST, LOOSE)) or (name.isalpha() and name.islower() and re.search(r"\.md:\d+$", place))
                for name, places in change["touches"].items() for place in places)
 
 
@@ -647,13 +709,13 @@ def show(change: dict, width: int | None) -> None:
             print(f"           {verb}: {line}")
     for name, places in change.get("touches", {}).items():
         # One line that may still use it and one that says it was replaced: together they show which it is.
-        past = [place for place in places if place.endswith(PAST)]
+        past = [place for place in places if place.endswith((PAST, LOOSE))]
         live = [place for place in places if place not in past]
         places = live[:1] + past[:1] + live[1:] + past[1:]
         more = f" (+{len(places) - 2} more)" if width and len(places) > 2 else ""
         print(f"           {'named: ' if change.get('group') == 'named' else 'touches '}{name}: {', '.join(places[:2] if width else places)}{more}")
     for was in change.get("was", []):
-        print(f"           you settled it as {was['disposition']} on {was['on']}{', before these files were read' if was.get('unseen') else ''}: {was['reason']}")
+        print(f"           you settled it as {was['disposition']} on {was['on']}{', ' + was['then'] if was.get('then') else ''}: {was['reason']}")
     if change.get("undone_by") or not width and change.get("disposition"):
         print(f"           {change['disposition']}: {change.get('reason', '')}")
 
@@ -680,6 +742,9 @@ def delta(args) -> int:
     if not everything:
         sys.exit(f"No versioned changes found in {source}. Nothing was recorded.")
     latest = max((c["version"] for c in everything), key=key)
+    if record["baseline"] and key(latest) < key(record["baseline"]):
+        sys.exit(f"{source} ends at {latest}, before {record['baseline']}, which this record already covers. It is out of date or "
+                 f"belongs to something else. Nothing was changed.")
     window = [c for c in everything if key(c["version"]) > key(start)]
     notes = [c for c in everything if key(c["version"]) > key(start)]
     for change in everything:
@@ -774,7 +839,7 @@ def delta(args) -> int:
     closed = {c["id"]: c for round_ in history for c in round_["changes"]}
     settled = {i: c for i, c in {**closed, **record["changes"]}.items() if not is_open(c)}
     wanted.update({i: names_in(c["text"]) | set(c.get("names", [])) | feature_in(c) for i, c in settled.items() if i not in wanted})
-    touched, unread, read_here, left_here = scan(against, set().union(*wanted.values(), set()), state_file(args.subject).parent)
+    touched, unread, read_here, left_here = scan(against, set().union(*wanted.values(), set()), state_file(args.subject).parent, args.subject)
     roots = [Path(os.path.abspath(Path(a).expanduser())) for a in against]
     examined = sorted(root for root, files in read_here.items() if files)
     count = len(set().union(*read_here.values(), set()))
@@ -823,7 +888,8 @@ def delta(args) -> int:
     if args.without is not None:
         record["without"] = [] if args.without == ["none"] else args.without
     away = {} if args.all_surfaces else elsewhere(args.subject, record.get("without", []))
-    record.update(baseline=record["baseline"] or start, installed=here, latest=latest, owed=owed, code="none" if without_code else "asked")
+    # Notes that end before the installed version say nothing about it, so the record starts where they end.
+    record.update(baseline=record["baseline"] or min(start, latest, key=key), installed=here, latest=latest, owed=owed, code="none" if without_code else "asked")
     if args.changelog:
         record["changelog"] = args.changelog
     if args.docs:
