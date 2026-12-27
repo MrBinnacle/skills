@@ -4,13 +4,19 @@ Run: python scripts/check_release_public.py
 Run it as the last release step, after the tag is pushed. It exits 1 and names the fix for
 each gap, and exits 0 only when every public surface carries the release in package.json:
 
-- the tag v<version> exists on origin and points at a commit on main;
+- the tag v<version> exists on origin and points at a commit on main whose package.json has that version;
 - every v* tag has a published GitHub Release, and v<version> is the one marked Latest;
 - the newest Pages deploy on main succeeded at or after the last commit that pages.yml deploys on;
 - the repository social preview GitHub serves is byte for byte assets/social-preview.png;
 - the newest Pi install receipt (docs/product/receipts/*-pi-install.md, kept out of git) tested the
-  pin the README's `pi install` command names, since the README sends Pi users to that pin.
-  It compares pins, not whether the recorded install passed.
+  pin the README's `pi install` command names, since the README sends Pi users to that pin, names no
+  other pin, and says that the install passed.
+
+In that receipt, write `Result: PASS` on a line of its own when every step passed. `PASS` alone, a
+`<step>: PASS` line or table row, and `exit code 0` (or `exited 0`, `rc=0`) also count. Write
+`Result: FAIL` when any step failed. One failing signal blocks whatever else the receipt says: the word
+fail, a nonzero exit code, "did not pass", or a step marked NOT RUN, SKIPPED, ERROR or the like. Counts
+and denials such as "0 failed" and "no failures" are not failures. A receipt with no clear result blocks.
 
 The marketplace pin has its own check, scripts/check_marketplace_pin.py. The skills.sh
 listing has no API this script can read, so it prints it as a manual step on every run.
@@ -77,6 +83,7 @@ def check(version: str, run: Run, get: Fetch, root: Path = ROOT) -> list[str]:
             run(["git", "merge-base", "--is-ancestor", found[tag], "origin/main"])
         except RuntimeError:
             gaps.append(f"{tag} names {found[tag][:7]}, which is not on main: tag the squash commit on main.")
+        gaps += tag_version_gaps(version, found[tag], run)
     releases = {r["tagName"]: r for r in json.loads(run(
         ["gh", "release", "list", "--repo", REPO, "--limit", "200", "--json", "tagName,isDraft,isLatest"]))}
     for name in sorted(found):
@@ -89,6 +96,18 @@ def check(version: str, run: Run, get: Fetch, root: Path = ROOT) -> list[str]:
     if tag in found and latest != [tag]:
         gaps.append(f"GitHub marks {latest[0] if latest else 'no release'} as Latest, not {tag}: gh release edit {tag} --latest.")
     return gaps + site_gaps(run) + preview_gaps(run, get) + pi_gaps(root)
+
+
+def tag_version_gaps(version: str, sha: str, run: Run) -> list[str]:
+    """An older commit on main passes the ancestry check, so read the version the tagged commit carries."""
+    try:
+        tagged = json.loads(run(["git", "show", f"{sha}:package.json"]))["version"]
+    except (RuntimeError, ValueError, KeyError, TypeError) as err:
+        return [f"package.json at v{version} ({sha[:7]}) could not be read ({err}): tag the release squash commit."]
+    if tagged != version:
+        return [f"v{version} names {sha[:7]}, where package.json says {tagged}, not {version}: "
+                "tag the release squash commit."]
+    return []
 
 
 def preview_gaps(run: Run, get: Fetch) -> list[str]:
@@ -107,21 +126,59 @@ def preview_gaps(run: Run, get: Fetch) -> list[str]:
     return []
 
 
-PI_PIN = re.compile(r"pi install git:github\.com/MrBinnacle/skills@(v[0-9.]+)")
+PI_PIN = re.compile(r"pi install git:github\.com/MrBinnacle/skills@([\w.+-]*\w)")
+
+# How a receipt states a result. A verdict word counts where a verdict stands: alone in capitals at the
+# start of a statement, or in any case after a label's colon, equals sign or table bar.
+VERDICT = r"(?:^\W*(?:{0})|[:=|]\W*(?i:{0}))"
+PASSED = re.compile(VERDICT.format("PASS(?:ED)?") + r"(?=\s*(?:$|[.,;|(])|\s+[-\u2013\u2014]\s)")
+UNFINISHED = re.compile(VERDICT.format(
+    r"(?:NOT (?:RUN|TESTED|CHECKED|INSTALLED|LOADED|DONE|OK)|SKIPPED|BLOCKED|ERROR|UNKNOWN|PENDING|PARTIAL|INCOMPLETE"
+    r"|ABORTED|TIMEOUT|TIMED OUT|TODO|TBD|N/A)\b"))
+FAILED = re.compile(r"(?i)\bfail(?:s|ed|ing|ures?)?\b|\bnon-?zero\b|[\u274c\u2717\u2718]|^\W*(?:error|fatal):"
+                    r"|(?:\b(?:not|never|cannot|no)|n['\u2019]t|(?<![\w.])0)(?: \w+){0,2} pass(?:ed)?\b"
+                    r"|\b(?:result|verdict|outcome|status)\s*[:=]\W*(?!pass(?:ed)?\b)\w")
+# Counts and denials that name failure without reporting one. In capitals, FAIL must follow its denial directly.
+NO_FAILURE = re.compile(r"(?:\b(?i:no|zero|without|never|nothing|none|not)|n['\u2019]t|(?<![\w.])0)"
+                        r"(?:(?: \w+){0,2} fail\w*| FAIL\w*)|\b(?i:fail\w*)\s*[:=]?\s*(?i:0|none)(?=\s*(?:$|[.,;)]))")
+EXIT = re.compile(r"(?i)\b(?:exit(?:ed|s)?|rc|return code)(?: (?:with|code|status|was|is|of))*[\s:=|]*(-?\d+)\b(?!/|\.\d)")
+# Words that make a statement about something other than what this install did.
+HEDGE = re.compile(r"(?i)\b(?:expect\w*|should|must|would|if|unless|until|pi (?:remove|list))\b|<!--|\[ \]"
+                   r"|(?:\b(?:not|never)|n['\u2019]t)\b.*\b(?:exit|rc|return|pass)")
+WRAPPED = re.compile(r"(?i)(\b(?:not|never|no|without|expected|should|must|exit|code|status)|n['\u2019]t)(:?)\s*\n\s*")
+
+
+def receipt_result(receipt: str) -> tuple[bool, str]:
+    """Whether the receipt states a pass, and the first statement in it that reports a failure, if any."""
+    passed = False
+    text = WRAPPED.sub(r"\1\2 ", re.sub(r"[*`]", "", receipt).replace("_", " "))
+    for said in re.split(r"\n|;\s*|(?<=[.!?])\s+", text):
+        codes = [int(code) for code in EXIT.findall(said)]
+        rest = NO_FAILURE.sub("#", EXIT.sub("#", said))
+        if any(codes) or FAILED.search(rest) or UNFINISHED.search(rest):
+            return False, said.strip()
+        passed = passed or bool(codes or PASSED.search(rest)) and not HEDGE.search(said)
+    return passed, ""
 
 
 def pi_receipt_gaps(readme: str, receipts: list[str]) -> list[str]:
-    """The README's Pi pin must be the pin the newest receipt installed. Receipts are given oldest first."""
+    """The newest receipt must record a passing install of the README's Pi pin. Receipts are given oldest first."""
     pin = PI_PIN.search(readme)
     if not pin:
         return []
     fix = (f"run the Pi install receipt at {pin[1]} and save it as docs/product/receipts/<date>-pi-install.md "
-           "(see the newest receipt for the steps).")
-    tested = PI_PIN.search(receipts[-1]) if receipts else None
+           "(see the newest receipt for the steps). Name only that pin, and give the result on a line of its own: "
+           "`Result: PASS`, or `Result: FAIL` if any step failed.")
+    tested = sorted(set(PI_PIN.findall(receipts[-1]))) if receipts else []
     if not tested:
         return [f"No Pi install receipt names a pin, but the README sends Pi users to {pin[1]}: {fix}"]
-    if tested[1] != pin[1]:
-        return [f"The newest Pi install receipt tested {tested[1]}, but the README sends Pi users to {pin[1]}: {fix}"]
+    if tested != [pin[1]]:
+        return [f"The newest Pi install receipt tested {', '.join(tested)}, but the README sends Pi users to {pin[1]}: {fix}"]
+    passed, failure = receipt_result(receipts[-1])
+    if failure:
+        return [f'The newest Pi install receipt at {pin[1]} records a failure or an unfinished step ("{failure}"): {fix}']
+    if not passed:
+        return [f"The newest Pi install receipt at {pin[1]} states no passing result: {fix}"]
     return []
 
 

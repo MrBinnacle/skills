@@ -6,6 +6,7 @@ tell apart:
 
   - everything public carries the release: green;
   - the tag is missing, or names a commit off main: red;
+  - package.json at the tag's commit holds another version, or cannot be read: red;
   - a v* tag has no GitHub Release, or only a draft: red, one gap per tag;
   - another release is marked Latest: red;
   - the newest Pages run is before the last commit pages.yml deploys on, or it failed: red;
@@ -19,7 +20,8 @@ tell apart:
   - PAGES_PATHS covers every file pages.yml's cp lines publish, and names nothing else;
   - pages.yml starts only by hand (workflow_dispatch), so a merge to main never publishes the site;
   - the newest Pi install receipt tested the README's Pi pin: green; another pin, or no receipt: red;
-    a README with no Pi command: green.
+    a README with no Pi command: green;
+  - that receipt also states a pass: green; it states any failure, or no clear result: red.
 
 Run directly:  python scripts/test_check_release_public.py
 """
@@ -42,6 +44,7 @@ GOOD = {
     "releases": [{"tagName": "v1.0.0", "isDraft": False, "isLatest": False},
                  {"tagName": "v1.1.0", "isDraft": False, "isLatest": True}],
     "on_main": {"aaa", "bbb", "ppp"},
+    "package": {"aaa": '{"version": "1.0.0"}', "bbb": '{"version": "1.1.0"}'},
     "site": "sss",
     "favicon": "",
     "pages": [{"headSha": "sss", "conclusion": "success"}],
@@ -61,6 +64,11 @@ def fake(state: dict):
             if cmd[4] != "origin/main" and (cmd[3], cmd[4]) in state["after"]:
                 return ""
             raise RuntimeError("not an ancestor")
+        if cmd[:2] == ["git", "show"]:
+            sha, _, path = cmd[2].partition(":")
+            if path != "package.json" or sha not in state["package"]:
+                raise RuntimeError(f"git show {cmd[2]} failed: bad object")
+            return state["package"][sha]
         if cmd[:3] == ["gh", "release", "list"]:
             return json.dumps(state["releases"])
         if cmd[:2] == ["git", "log"]:
@@ -111,7 +119,52 @@ README_PI = "Run it:\n\n    pi install git:github.com/MrBinnacle/skills@v1.1.0\n
 RECEIPT_OLD = "The README command: `pi install git:github.com/MrBinnacle/skills@v1.0.0`. Exit code 0."
 RECEIPT_NEW = "The README command: `pi install git:github.com/MrBinnacle/skills@v1.1.0`. Exit code 0."
 PI_FIX = ("run the Pi install receipt at v1.1.0 and save it as docs/product/receipts/<date>-pi-install.md "
-          "(see the newest receipt for the steps).")
+          "(see the newest receipt for the steps). Name only that pin, and give the result on a line of its own: "
+          "`Result: PASS`, or `Result: FAIL` if any step failed.")
+
+
+def judged(result: str) -> list[str]:
+    """The gaps for a receipt at the README's pin that records `result`."""
+    return pi_receipt_gaps(README_PI, ["Ran `pi install git:github.com/MrBinnacle/skills@v1.1.0`.\n" + result])
+
+
+PASSING = [
+    "Exit code 0.", "Exit code 0; PASS", "Result: PASS", "**PASS**", "Result: **PASS**", "- Install: passed",
+    "| install | PASS |", "| Step | Result | Notes |\n|---|---|---|\n| install | PASS | 14 cards |",
+    "exit_code=0", "rc=0", "Exit status: 0", "Install: PASS (14 cards)\nLoad skills: PASS",
+    # The wording of the installs recorded in docs/product/runtime-delivery-matrix.md.
+    "It exited 0 and checked out `82d7cc2`, the v4.2.1 release. Pi's loader, run without a model, found all 14 "
+    "cards with no errors or diagnostics. `pi remove` then left `No packages installed.` and no checkout. "
+    "Linux and macOS were not run.",
+    # Prose that names failure without reporting one.
+    "Exit code 0. There were no failures.", "Exit code 0. 14 passed, 0 failed.", "Result: PASS\nFailures: 0",
+    "Result: PASS\nNo extension failures, and nothing failed.", "Result: PASS\nIt did not fail.",
+    "Result: PASS\nPASS: 14, FAIL: 0", "The install ran with no\nfailures.\nResult: PASS",
+    "Not run on Linux or macOS.\nResult: PASS", "Result: PASS (Linux was not run)",
+]
+FAILING = [
+    "Result: FAIL", "**FAIL**", "| install | FAIL |", "Exit code: 1", "Exit code 1; FAIL", "It exited with code 128.",
+    "Install: PASS\nLoad skills: FAIL", "Load skills: FAIL\nInstall: PASS", "Exit code 0\nFAIL", "Exit code 0 FAIL",
+    "Exit code 0; PASS\nExit code 1", "Result: PASS\nrc=-1", "Result: PASS\nExit\ncode 2",
+    "Result: PASS\nThe install failed.", "Result: PASS\n3 failures, 0 skipped", "Result: PASS\n10 failed",
+    "Result: PASS\nFailures: 10", "Result: PASS\nLoad: FAIL: 0 cards", "Result: PASS\nv1.1.0 FAIL",
+    "Result: PASS\nNo cards were loaded. FAIL", "Result: PASS\nNo card loaded FAIL",
+    "Result: NOT RUN", "Exit code 0.\nLoad skills: NOT RUN", "Exit code 0.\nLoad skills: skipped", "Exit code 0.\nBLOCKED",
+    "Exit code 0.\nResult: hung after the clone", "Exit code 0.\nThe load step did not PASS.",
+    "Exit code 0.\nerror: could not read package.json", "Exit code 0.\nLoad: \u274c",
+    "Exit code 0.\nExit code: unknown", "Exit code 0.\nIt ended with a non-zero exit.",
+]
+UNKNOWN = [
+    "", "It installed 14 cards.", "COMPASS", "BYPASS: PASSWORD", "The install should PASS.", "Expected result: PASS",
+    "Expected exit code 0.", "Expected:\nexit code 0", "It did not exit 0.", "It did not\nexit 0.", "Exit code 0/1", "Exit code 0.5",
+    "- [ ] PASS", "- [ ] Exit code 0", "<!-- Result: PASS -->", "<!-- Exit code 0 -->", "~~PASS~~", "PASS rate unknown", "`pi remove` exited 0.",
+]
+
+
+def wrong(results: list[str], *needles: str) -> list[str]:
+    """The results whose gaps are not one gap per needle."""
+    return [f"{r!r} -> {judged(r)}" for r in results
+            if len(judged(r)) != len(needles) or not all(n in g for n, g in zip(needles, judged(r)))]
 
 
 def by_default() -> list[str]:
@@ -166,6 +219,13 @@ CASES = [
                                     releases=[{"tagName": "v1.0.0", "isDraft": False, "isLatest": True}]),
      "v1.1.0 is not tagged"),
     ("a tag off main is a gap", gaps(on_main={"aaa"}), "not on main"),
+    ("a tag at an older version is a gap", gaps(package={"bbb": '{"version": "1.0.0"}'}),
+     "v1.1.0 names bbb, where package.json says 1.0.0, not 1.1.0"),
+    ("a tag whose package.json git cannot show is a gap", gaps(package={}),
+     "package.json at v1.1.0 (bbb) could not be read (git show bbb:package.json failed: bad object)"),
+    ("a tag whose package.json is not JSON is a gap", gaps(package={"bbb": "<html>"}), "could not be read"),
+    ("a tag whose package.json has no version is a gap", gaps(package={"bbb": "{}"}), "could not be read"),
+    ("a tag whose package.json is not an object is a gap", gaps(package={"bbb": "[]"}), "could not be read"),
     ("a tag without a release is a gap", gaps(releases=[{"tagName": "v1.1.0", "isDraft": False, "isLatest": True}]),
      "v1.0.0 has no GitHub Release"),
     ("a draft release is a gap", gaps(releases=[{"tagName": "v1.0.0", "isDraft": True, "isLatest": False},
@@ -197,6 +257,19 @@ CASES = [
     ("a receipt naming no pin is a gap", pi_receipt_gaps(README_PI, ["# Receipt\nno command here"]),
      "No Pi install receipt names a pin, but the README sends Pi users to v1.1.0: " + PI_FIX),
     ("a README with no Pi command needs no receipt", pi_receipt_gaps("Install in Claude Code only.", [])),
+    ("every passing receipt wording is no gap", wrong(PASSING)),
+    ("every failing receipt wording is a gap that says so", wrong(FAILING, "records a failure or an unfinished step")),
+    ("every receipt with no clear result is a gap that says so", wrong(UNKNOWN, "states no passing result")),
+    ("a failing receipt's gap quotes the line and gives the fix", judged("Install: PASS\nLoad skills: FAIL"),
+     'The newest Pi install receipt at v1.1.0 records a failure or an unfinished step ("Load skills: FAIL"): ' + PI_FIX),
+    ("an older passing receipt does not cover a newer failing one",
+     pi_receipt_gaps(README_PI, [RECEIPT_NEW, RECEIPT_NEW + " FAIL"]), "records a failure"),
+    ("a passing receipt at a prerelease pin is a gap",
+     pi_receipt_gaps(README_PI, [RECEIPT_NEW.replace("v1.1.0", "v1.1.0-rc.1")]), "tested v1.1.0-rc.1, but"),
+    ("a passing receipt that names two pins is a gap",
+     pi_receipt_gaps(README_PI, [RECEIPT_NEW + "\n" + RECEIPT_OLD]), "tested v1.0.0, v1.1.0, but"),
+    ("a pin that ends its sentence is read without the full stop",
+     pi_receipt_gaps(README_PI, ["Ran pi install git:github.com/MrBinnacle/skills@v1.1.0. Exit code 0."])),
     ("another repository's Pi command needs no receipt",
      pi_receipt_gaps("pi install git:github.com/someone/else@v9.9.9", [])),
     ("the check reads the newest dated receipt from the repository",
