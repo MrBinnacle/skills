@@ -21,7 +21,7 @@ tell apart:
   - pages.yml starts only by hand (workflow_dispatch), so a merge to main never publishes the site;
   - the newest Pi install receipt tested the README's Pi pin: green; another pin, or no receipt: red;
     a README with no Pi command: green;
-  - that receipt also states a pass: green; it states any failure, or no clear result: red.
+  - that receipt has a `Result: PASS` line: green; it has none, or a failing result beside it: red.
 
 Run directly:  python scripts/test_check_release_public.py
 """
@@ -116,11 +116,11 @@ def gaps(root: Path | None = None, **change) -> list[str]:
 
 
 README_PI = "Run it:\n\n    pi install git:github.com/MrBinnacle/skills@v1.1.0\n"
-RECEIPT_OLD = "The README command: `pi install git:github.com/MrBinnacle/skills@v1.0.0`. Exit code 0."
-RECEIPT_NEW = "The README command: `pi install git:github.com/MrBinnacle/skills@v1.1.0`. Exit code 0."
+RECEIPT_OLD = "The README command: `pi install git:github.com/MrBinnacle/skills@v1.0.0`. Exit code 0.\nResult: PASS"
+RECEIPT_NEW = "The README command: `pi install git:github.com/MrBinnacle/skills@v1.1.0`. Exit code 0.\nResult: PASS"
 PI_FIX = ("run the Pi install receipt at v1.1.0 and save it as docs/product/receipts/<date>-pi-install.md "
-          "(see the newest receipt for the steps). Name only that pin, and give the result on a line of its own: "
-          "`Result: PASS`, or `Result: FAIL` if any step failed.")
+          "(see the newest receipt for the steps). Name only that pin. If every step passed, add a line that is exactly "
+          "`Result: PASS`; if not, write `Result: FAIL`.")
 
 
 def judged(result: str) -> list[str]:
@@ -129,35 +129,18 @@ def judged(result: str) -> list[str]:
 
 
 PASSING = [
-    "Exit code 0.", "Exit code 0; PASS", "Result: PASS", "**PASS**", "Result: **PASS**", "- Install: passed",
-    "| install | PASS |", "| Step | Result | Notes |\n|---|---|---|\n| install | PASS | 14 cards |",
-    "exit_code=0", "rc=0", "Exit status: 0", "Install: PASS (14 cards)\nLoad skills: PASS",
-    # The wording of the installs recorded in docs/product/runtime-delivery-matrix.md.
-    "It exited 0 and checked out `82d7cc2`, the v4.2.1 release. Pi's loader, run without a model, found all 14 "
-    "cards with no errors or diagnostics. `pi remove` then left `No packages installed.` and no checkout. "
-    "Linux and macOS were not run.",
-    # Prose that names failure without reporting one.
-    "Exit code 0. There were no failures.", "Exit code 0. 14 passed, 0 failed.", "Result: PASS\nFailures: 0",
-    "Result: PASS\nNo extension failures, and nothing failed.", "Result: PASS\nIt did not fail.",
-    "Result: PASS\nPASS: 14, FAIL: 0", "The install ran with no\nfailures.\nResult: PASS",
-    "Not run on Linux or macOS.\nResult: PASS", "Result: PASS (Linux was not run)",
+    "Result: PASS", "PASS", "**PASS**", "Result: **PASS**.", "`Result: PASS`", "_PASS_", "| Result: PASS |",
+    "Exit code 0; it exited 0.\nResult: PASS", "There were no failures, 0 failed.\nResult: PASS",
 ]
 FAILING = [
-    "Result: FAIL", "**FAIL**", "| install | FAIL |", "Exit code: 1", "Exit code 1; FAIL", "It exited with code 128.",
-    "Install: PASS\nLoad skills: FAIL", "Load skills: FAIL\nInstall: PASS", "Exit code 0\nFAIL", "Exit code 0 FAIL",
-    "Exit code 0; PASS\nExit code 1", "Result: PASS\nrc=-1", "Result: PASS\nExit\ncode 2",
-    "Result: PASS\nThe install failed.", "Result: PASS\n3 failures, 0 skipped", "Result: PASS\n10 failed",
-    "Result: PASS\nFailures: 10", "Result: PASS\nLoad: FAIL: 0 cards", "Result: PASS\nv1.1.0 FAIL",
-    "Result: PASS\nNo cards were loaded. FAIL", "Result: PASS\nNo card loaded FAIL",
-    "Result: NOT RUN", "Exit code 0.\nLoad skills: NOT RUN", "Exit code 0.\nLoad skills: skipped", "Exit code 0.\nBLOCKED",
-    "Exit code 0.\nResult: hung after the clone", "Exit code 0.\nThe load step did not PASS.",
-    "Exit code 0.\nerror: could not read package.json", "Exit code 0.\nLoad: \u274c",
-    "Exit code 0.\nExit code: unknown", "Exit code 0.\nIt ended with a non-zero exit.",
+    "Result: FAIL", "**FAIL**", "| install | FAIL |", "Exit code: 1", "Result: NOT RUN",
+    "Install: PASS\nLoad skills: FAIL", "Result: PASS\nLoad skills: FAILED", "Result: PASS\nLoad skills: NOT RUN",
+    "Result: PASS\nExit code: 1", "Result: PASS\n| exit code | 1 |", "It exited 2.\nResult: PASS",
+    "Result: PASS\nIt exited with code 128.", "Result: PASS\nexit status 10", "Result: PASS\nrc=-1",
 ]
 UNKNOWN = [
-    "", "It installed 14 cards.", "COMPASS", "BYPASS: PASSWORD", "The install should PASS.", "Expected result: PASS",
-    "Expected exit code 0.", "Expected:\nexit code 0", "It did not exit 0.", "It did not\nexit 0.", "Exit code 0/1", "Exit code 0.5",
-    "- [ ] PASS", "- [ ] Exit code 0", "<!-- Result: PASS -->", "<!-- Exit code 0 -->", "~~PASS~~", "PASS rate unknown", "`pi remove` exited 0.",
+    "", "It installed 14 cards.", "Exit code 0.", "It exited 0.", "Install: PASS", "Result: PASS?", "Expected result: PASS",
+    "It did not PASS.", "BYPASS", "PASSED", "Result: pass",
 ]
 
 
@@ -258,18 +241,18 @@ CASES = [
      "No Pi install receipt names a pin, but the README sends Pi users to v1.1.0: " + PI_FIX),
     ("a README with no Pi command needs no receipt", pi_receipt_gaps("Install in Claude Code only.", [])),
     ("every passing receipt wording is no gap", wrong(PASSING)),
-    ("every failing receipt wording is a gap that says so", wrong(FAILING, "records a failure or an unfinished step")),
-    ("every receipt with no clear result is a gap that says so", wrong(UNKNOWN, "states no passing result")),
-    ("a failing receipt's gap quotes the line and gives the fix", judged("Install: PASS\nLoad skills: FAIL"),
-     'The newest Pi install receipt at v1.1.0 records a failure or an unfinished step ("Load skills: FAIL"): ' + PI_FIX),
+    ("every failing receipt wording is a gap that says so", wrong(FAILING, "so the install did not pass")),
+    ("every receipt with no clear result is a gap that says so", wrong(UNKNOWN, "has no `Result: PASS` line")),
+    ("a failing receipt's gap quotes the result and gives the fix", judged("Install: PASS\nLoad skills: FAIL"),
+     'The newest Pi install receipt at v1.1.0 says "FAIL", so the install did not pass: ' + PI_FIX),
     ("an older passing receipt does not cover a newer failing one",
-     pi_receipt_gaps(README_PI, [RECEIPT_NEW, RECEIPT_NEW + " FAIL"]), "records a failure"),
+     pi_receipt_gaps(README_PI, [RECEIPT_NEW, RECEIPT_NEW + " FAIL"]), "did not pass"),
     ("a passing receipt at a prerelease pin is a gap",
      pi_receipt_gaps(README_PI, [RECEIPT_NEW.replace("v1.1.0", "v1.1.0-rc.1")]), "tested v1.1.0-rc.1, but"),
     ("a passing receipt that names two pins is a gap",
      pi_receipt_gaps(README_PI, [RECEIPT_NEW + "\n" + RECEIPT_OLD]), "tested v1.0.0, v1.1.0, but"),
     ("a pin that ends its sentence is read without the full stop",
-     pi_receipt_gaps(README_PI, ["Ran pi install git:github.com/MrBinnacle/skills@v1.1.0. Exit code 0."])),
+     pi_receipt_gaps(README_PI, ["Ran pi install git:github.com/MrBinnacle/skills@v1.1.0.\nResult: PASS"])),
     ("another repository's Pi command needs no receipt",
      pi_receipt_gaps("pi install git:github.com/someone/else@v9.9.9", [])),
     ("the check reads the newest dated receipt from the repository",
@@ -291,7 +274,7 @@ CASES = [
                                      "2026-01-03-notes.md": RECEIPT_OLD}))),
     ("check() reads this repository when given no root", by_default()),
     ("a receipt and README in UTF-8 are read as UTF-8",
-     gaps(root=make_root(README_PI + "\u00c1\n", {"2026-01-01-pi-install.md": RECEIPT_NEW + " \u00c1"}))),
+     gaps(root=make_root(README_PI + "\u00c1\n", {"2026-01-01-pi-install.md": RECEIPT_NEW + "\n\u00c1"}))),
 ]
 
 

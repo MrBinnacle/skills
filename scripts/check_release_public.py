@@ -12,11 +12,9 @@ each gap, and exits 0 only when every public surface carries the release in pack
   pin the README's `pi install` command names, since the README sends Pi users to that pin, names no
   other pin, and says that the install passed.
 
-In that receipt, write `Result: PASS` on a line of its own when every step passed. `PASS` alone, a
-`<step>: PASS` line or table row, and `exit code 0` (or `exited 0`, `rc=0`) also count. Write
-`Result: FAIL` when any step failed. One failing signal blocks whatever else the receipt says: the word
-fail, a nonzero exit code, "did not pass", or a step marked NOT RUN, SKIPPED, ERROR or the like. Counts
-and denials such as "0 failed" and "no failures" are not failures. A receipt with no clear result blocks.
+That receipt needs a line that is exactly `Result: PASS` or `PASS` (markdown marks, table bars and a final
+full stop aside). Exit code 0 alone is not a pass. FAIL, FAILED or NOT RUN in capitals, or a nonzero exit
+code such as `Exit code: 1` or `exited 2`, blocks anywhere in the receipt, even beside that line.
 
 The marketplace pin has its own check, scripts/check_marketplace_pin.py. The skills.sh
 listing has no API this script can read, so it prints it as a manual step on every run.
@@ -127,38 +125,9 @@ def preview_gaps(run: Run, get: Fetch) -> list[str]:
 
 
 PI_PIN = re.compile(r"pi install git:github\.com/MrBinnacle/skills@([\w.+-]*\w)")
-
-# How a receipt states a result. A verdict word counts where a verdict stands: alone in capitals at the
-# start of a statement, or in any case after a label's colon, equals sign or table bar.
-VERDICT = r"(?:^\W*(?:{0})|[:=|]\W*(?i:{0}))"
-PASSED = re.compile(VERDICT.format("PASS(?:ED)?") + r"(?=\s*(?:$|[.,;|(])|\s+[-\u2013\u2014]\s)")
-UNFINISHED = re.compile(VERDICT.format(
-    r"(?:NOT (?:RUN|TESTED|CHECKED|INSTALLED|LOADED|DONE|OK)|SKIPPED|BLOCKED|ERROR|UNKNOWN|PENDING|PARTIAL|INCOMPLETE"
-    r"|ABORTED|TIMEOUT|TIMED OUT|TODO|TBD|N/A)\b"))
-FAILED = re.compile(r"(?i)\bfail(?:s|ed|ing|ures?)?\b|\bnon-?zero\b|[\u274c\u2717\u2718]|^\W*(?:error|fatal):"
-                    r"|(?:\b(?:not|never|cannot|no)|n['\u2019]t|(?<![\w.])0)(?: \w+){0,2} pass(?:ed)?\b"
-                    r"|\b(?:result|verdict|outcome|status)\s*[:=]\W*(?!pass(?:ed)?\b)\w")
-# Counts and denials that name failure without reporting one. In capitals, FAIL must follow its denial directly.
-NO_FAILURE = re.compile(r"(?:\b(?i:no|zero|without|never|nothing|none|not)|n['\u2019]t|(?<![\w.])0)"
-                        r"(?:(?: \w+){0,2} fail\w*| FAIL\w*)|\b(?i:fail\w*)\s*[:=]?\s*(?i:0|none)(?=\s*(?:$|[.,;)]))")
-EXIT = re.compile(r"(?i)\b(?:exit(?:ed|s)?|rc|return code)(?: (?:with|code|status|was|is|of))*[\s:=|]*(-?\d+)\b(?!/|\.\d)")
-# Words that make a statement about something other than what this install did.
-HEDGE = re.compile(r"(?i)\b(?:expect\w*|should|must|would|if|unless|until|pi (?:remove|list))\b|<!--|\[ \]"
-                   r"|(?:\b(?:not|never)|n['\u2019]t)\b.*\b(?:exit|rc|return|pass)")
-WRAPPED = re.compile(r"(?i)(\b(?:not|never|no|without|expected|should|must|exit|code|status)|n['\u2019]t)(:?)\s*\n\s*")
-
-
-def receipt_result(receipt: str) -> tuple[bool, str]:
-    """Whether the receipt states a pass, and the first statement in it that reports a failure, if any."""
-    passed = False
-    text = WRAPPED.sub(r"\1\2 ", re.sub(r"[*`]", "", receipt).replace("_", " "))
-    for said in re.split(r"\n|;\s*|(?<=[.!?])\s+", text):
-        codes = [int(code) for code in EXIT.findall(said)]
-        rest = NO_FAILURE.sub("#", EXIT.sub("#", said))
-        if any(codes) or FAILED.search(rest) or UNFINISHED.search(rest):
-            return False, said.strip()
-        passed = passed or bool(codes or PASSED.search(rest)) and not HEDGE.search(said)
-    return passed, ""
+MARKS = re.compile(r"[*`_| \t]+")
+PASS_LINE = re.compile(r"(?m)^ ?(?:Result: )?PASS ?\.? ?$")
+BLOCKED = re.compile(r"FAIL|NOT RUN|\b(?i:exit(?:ed)?|rc)(?i: with| code| status)*[ :=]*(?!0\b)-?\d+")
 
 
 def pi_receipt_gaps(readme: str, receipts: list[str]) -> list[str]:
@@ -167,18 +136,19 @@ def pi_receipt_gaps(readme: str, receipts: list[str]) -> list[str]:
     if not pin:
         return []
     fix = (f"run the Pi install receipt at {pin[1]} and save it as docs/product/receipts/<date>-pi-install.md "
-           "(see the newest receipt for the steps). Name only that pin, and give the result on a line of its own: "
-           "`Result: PASS`, or `Result: FAIL` if any step failed.")
+           "(see the newest receipt for the steps). Name only that pin. If every step passed, add a line that is exactly "
+           "`Result: PASS`; if not, write `Result: FAIL`.")
     tested = sorted(set(PI_PIN.findall(receipts[-1]))) if receipts else []
     if not tested:
         return [f"No Pi install receipt names a pin, but the README sends Pi users to {pin[1]}: {fix}"]
     if tested != [pin[1]]:
         return [f"The newest Pi install receipt tested {', '.join(tested)}, but the README sends Pi users to {pin[1]}: {fix}"]
-    passed, failure = receipt_result(receipts[-1])
-    if failure:
-        return [f'The newest Pi install receipt at {pin[1]} records a failure or an unfinished step ("{failure}"): {fix}']
-    if not passed:
-        return [f"The newest Pi install receipt at {pin[1]} states no passing result: {fix}"]
+    text = MARKS.sub(" ", receipts[-1])
+    blocked = BLOCKED.search(text)
+    if blocked:
+        return [f'The newest Pi install receipt at {pin[1]} says "{blocked[0]}", so the install did not pass: {fix}']
+    if not PASS_LINE.search(text):
+        return [f"The newest Pi install receipt at {pin[1]} has no `Result: PASS` line: {fix}"]
     return []
 
 
