@@ -1,13 +1,13 @@
 {
   "name": "tips-anywhere",
   "version": "4.4.0",
-  "description": "Brings the You should know side agent's heads-up notes to every Claude app, the phone and tablet included, as a question with buttons: hand it to Claude, show the details, or dismiss it",
+  "description": "Brings the You should know side agent's heads-up notes into the chat as a question with buttons, so you can answer from the phone or tablet app: hand it to Claude, show the details, or dismiss it. Not in Claude Code cloud sessions.",
   "types": "./types/index.d.ts",
   "userConfig": {
     "deliver": {
       "type": "string",
       "title": "How heads-ups reach you",
-      "description": "buttons: a question in the chat with buttons to tap, on every app. computer: a pop-up on the computer only. /tips via <choice> changes it from any app.",
+      "description": "buttons: a question in the chat with buttons to tap. computer: a pop-up on the computer only. Change it with /tips via <choice>.",
       "options": [
         "buttons",
         "computer"
