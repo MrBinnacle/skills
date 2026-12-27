@@ -66,12 +66,16 @@ PAST = " (says it was replaced)"
 LOOSE = " (no sign that this tool gets it)"
 FLAG = re.compile(r"(?<![\w-])--[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\w-])")
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
-DATE = re.compile(r"\b(" + "|".join(MONTHS) + r") (\d{1,2}), (20\d\d)\b")
+SHORT = [month[:3] for month in MONTHS]
+MONTH = "(" + "|".join(f"{month[:3]}(?:{month[3:]})?" for month in MONTHS) + r"|Sept)\.?"
+NTH = r"(\d{1,2})(?:st|nd|rd|th)?"
+# January 31, 2027 or Jan 31 2027; 31 January 2027; 2027-01-31, but not the end of a longer name such as model-2027-01-31.
+DATE = re.compile(rf"\b{MONTH}\s+{NTH},?\s+(20\d\d)\b|\b{NTH}\s+{MONTH},?\s+(20\d\d)\b|(?<![\w-])(20\d\d)-(\d\d)-(\d\d)(?![\d-])", re.I)
 PAGE = re.compile(r"^# (.+)\n+Source: (\S+)$", re.M)
 DISPOSITIONS = ("applied", "test", "deferred", "irrelevant", "redundant", "unsafe")
 OPEN = (None, "test")
 VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?")
-HEADING = re.compile(r"^##\s+\[?v?(" + VERSION.pattern + r")\]?")
+HEADING = re.compile(r"^#{1,3}\s+\[?v?(" + VERSION.pattern + r")\]?")
 SKIP_DIRS = {"node_modules", ".git", "sessions", "__pycache__", "dist", "backups", "missions", "cache"}
 SECRET = re.compile(r"auth|secret|token|credential|\.env|\.pem$|\.key$", re.I)
 TEXT = {".ts", ".js", ".mjs", ".cjs", ".tsx", ".py", ".sh", ".ps1", ".json", ".md", ".toml", ".yaml", ".yml", ".rs"}
@@ -101,6 +105,11 @@ SURFACES = {
     "enterprise": re.compile(r"\bEnterprise\b|\badmins?\b|managed settings|server-managed"),
 }
 CLOUD_SWITCHES = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_MANTLE")
+# A heading, and an entry, that says it breaks something. Doubt counts as yes: the entry stays open until someone gives a reason.
+BREAKING = re.compile(r"(?<!non-)(?<!non )\b(?:breaking|incompatible)\b", re.I)
+BREAKS = re.compile(r"(?<!non-)(?<!non )\bbreaking(?:[-\s]+changes?\b|[*_\s]*[:)\]])|(?:^\W*|:\s+|[(\[*_])breaking\b"
+                    r"|(?-i:\bBREAKING\b)|\bbackwards?[-\s]incompatible\b", re.I)
+UNREAD = "No notes could be read under this release"
 BULK = ("deferred", "irrelevant", "redundant")
 UNDOES = re.compile(PREFIX + r"(?:Reverted|Removed)\b")
 ADDED_IN = re.compile(r"\(added in (" + VERSION.pattern + r")\)")
@@ -177,23 +186,39 @@ def read_changelog(source: str) -> str:
 
 
 def parse(text: str) -> list[dict]:
-    """One change per top-level bullet. The ID depends on version and wording, not on position."""
-    changes, version, section, current = [], None, "", None
+    """One change per top-level bullet and per paragraph that is not in one, so notes written as prose are read too. A
+    paragraph that only introduces what follows, such as **Breaking:**, is a heading. A release with nothing under its
+    heading is one change that says so. The ID depends on version and wording, not on position."""
+    changes, version, trail, current, prose, gap, depth = [], None, [], None, False, False, 3
+    heads: dict[str, list[str]] = {}
     for line in text.splitlines():
-        heading = HEADING.match(line)
+        heading, mark, indent = HEADING.match(line), re.match(r"(##+|#(?=\s))\s*(.*)", line), len(line) - len(line.lstrip())
+        bullet = re.match(r"[-*+]\s+\S", line.strip()) and indent <= (depth if current and not prose else 3)  # deeper ones are parts of it
         if heading:
-            version, section, current = heading.group(1), "", None
-        elif line.startswith("##"):
-            section, current = line.lstrip("# ").strip(), None
-        elif version and re.match(r"[-*]\s+\S", line):
-            current = {"version": version, "section": section, "text": line[1:].strip()}
-            changes.append(current)
-        elif current and line[:1] in (" ", "\t") and line.strip():
-            current["text"] += " " + line.strip()
+            version, trail, current = heading.group(1), [], None
+            heads.setdefault(version, [])
+        elif mark:
+            trail, current = [t for t in trail if t[0] < len(mark[1])] + [(len(mark[1]), mark[2].strip("# "))], None
+            if version:
+                heads[version].append(trail[-1][1])
         elif not line.strip():
+            gap = True
             continue
+        elif not version or not re.search(r"\w", re.sub(r"<[^>]*>|^\[[^\]]+\]:.*", "", line)):
+            current = None  # a rule, a comment, an anchor or a link target
+        elif current and (indent and not bullet or not (gap or bullet or re.fullmatch(r"\*\*[^*]+\*\*:?", line.strip()))):
+            current["text"] += " " + line.strip()
         else:
-            current = None
+            if current and prose and re.search(r":[*_\s]*$|^\*\*[^*]+\*\*$", current["text"]):
+                trail = [t for t in trail if t[0] < 7] + [(7, current["text"].strip("*_: "))]
+                if len(current["text"]) <= 80 and "`" not in current["text"]:
+                    changes.pop()
+            current = {"version": version, "section": " / ".join(title for _, title in trail), "text": line.strip()[1 if bullet else 0:].strip()}
+            prose, depth = not bullet, indent
+            changes.append(current)
+        gap = False
+    told = {change["version"] for change in changes}
+    changes += [{"version": version, "section": "", "text": "; ".join([UNREAD, *titles])} for version, titles in heads.items() if version not in told]
     for change in changes:
         stable = change["version"] + " " + " ".join(change["text"].split())
         change["id"] = hashlib.sha256(stable.encode()).hexdigest()[:12]
@@ -216,6 +241,11 @@ def names_in(text: str) -> set[str]:
     return names
 
 
+def sought(change: dict) -> set[str]:
+    """Every name to look for in your files because of this change, the ones in its heading too."""
+    return names_in(f"{change['section']} {change['text']}") | set(change.get("names", [])) | feature_in(change)
+
+
 def feature_in(change: dict) -> set[str]:
     """The plain word a page is about, when the page says that thing ends. `advisor` looks like no code name."""
     word = change.get("link", "").rstrip("/").rsplit("/", 1)[-1]
@@ -228,14 +258,28 @@ def due(text: str) -> str | None:
     """The first day still ahead that a text names, within about a year."""
     today, days = datetime.date.today(), []
     # "Not sooner than" is a promise that nothing happens before that day, not a day when something does.
-    for month, day, year in DATE.findall(re.sub(r"[Nn]ot (?:sooner|before|earlier) than " + DATE.pattern[2:], "", text)):
+    for found in DATE.finditer(re.sub(rf"\bnot (?:sooner|before|earlier) than (?:{DATE.pattern})", "", text, flags=re.I)):
+        one, two, three = filter(None, found.groups())
+        year, month, day = (one, two, three) if len(one) == 4 and one.isdigit() else (three, two, one) if one.isdigit() else (three, one, two)
         try:
-            when = datetime.date(int(year), MONTHS.index(month) + 1, int(day))
+            when = datetime.date(int(year), int(month) if month.isdigit() else SHORT.index(month[:3].title()) + 1, int(day))
         except ValueError:
             continue
         if today < when <= today + datetime.timedelta(days=400):
             days.append(when)
     return min(days).isoformat() if days else None
+
+
+def doubt(text: str) -> str:
+    """Why a source cannot be counted as documentation that was read, or nothing. A server can send its error page or its
+    sign-in page as if all were well, and a web page can be an empty shell."""
+    if FRONT.match(text) or PAGE.search(text):
+        return ""
+    if re.search(r"<(?:!doctype html|html|head|body)\b", text[:2000], re.I):
+        return "is a web page, not a text file"
+    if re.match(r'\s*\{\s*"', text):
+        return "is data, not a text file"
+    return "holds almost no text" if len(text.split()) < 20 else ""
 
 
 def pages_in(text: str) -> list[tuple[str, str, str]]:
@@ -361,9 +405,8 @@ def read_news(source: str, text: str, latest: str, since: datetime.date) -> list
             day = parsedate_to_datetime(item.findtext("pubDate") or "").date()
             posts.append((day, item.findtext("link") or "", item.findtext("title") or ""))
     else:
-        short = [month[:3] for month in MONTHS]
         for month, day, year, link, title in POST.findall(text):
-            posts.append((datetime.date(int(year), short.index(month) + 1, int(day)), urllib.parse.urljoin(source, link),
+            posts.append((datetime.date(int(year), SHORT.index(month) + 1, int(day)), urllib.parse.urljoin(source, link),
                           html.unescape(re.sub(r"<[^>]+>", "", title))))
     if not posts:
         raise ValueError("no announcements found in it")
@@ -523,7 +566,7 @@ def given(flags: list[int], said: str, tool: re.Pattern) -> set[int]:
 
 def scan(paths: list[str], wanted: set[str], skip: Path | None = None, subject: str = "") -> tuple[dict[str, list[str]], list[str], dict[str, set[str]], dict[str, int]]:
     """Where each name appears in your files, what could not be read, the files read under each path, and what was left out by kind.
-    A line that says the name was replaced is marked so. So is a flag that nothing shows this tool gets: other programs
+    A line of prose that says the name was replaced is marked so. So is a flag that nothing shows this tool gets: other programs
     use the same flags. A flag of one plain word, such as --json, that nothing shows this tool gets is listed only when
     the same file mentions the tool.
     Files that look like credentials are never opened, through a link either.
@@ -585,7 +628,7 @@ def scan(paths: list[str], wanted: set[str], skip: Path | None = None, subject: 
                             continue
                         if found not in past:
                             name = rf"(?<!\w){re.escape(found)}(?!\w)"
-                            past[found] = bool(re.search(rf"\b{LEFT}\b[^.,;:?]{{0,40}}?{name}|{name}[^.,;:?]{{0,20}}?\b{GONE}\b", line, re.I))
+                            past[found] = path.suffix == ".md" and bool(re.search(rf"\b{LEFT}\b[^.,;:?]{{0,40}}?{name}|{name}[^.,;:?]{{0,20}}?\b{GONE}\b", line, re.I))
                         hits.setdefault(found, {})[f"{path}:{number}{PAST if past[found] else LOOSE if loose else ''}"] = None
     return {name: list(places) for name, places in hits.items()}, unread, read, left
 
@@ -668,15 +711,16 @@ def builds(paths: list[str]) -> dict[str, str]:
 def rank(change: dict) -> int:
     """What alters behaviour comes first: breaking, then undone or going away, then changed, new, improved, repaired."""
     text = change["text"]
-    plain = re.sub(PREFIX, "", text).lower()
-    if "reaking" in change.get("section", "") or re.search(r"\(breaking\)|\bBREAKING\b", text) or plain.startswith("breaking"):
+    plain = re.sub(PREFIX, "", text).lower().lstrip("*_ ")
+    section = change.get("section", "")
+    if BREAKING.search(section) or BREAKS.search(text):
         return 0
-    if change.get("due"):
+    if change.get("due") or text.startswith(UNREAD):
         return 1
     if says_nothing(text):
         return 5
     verbs = (("revert", 1), ("remov", 1), ("deprecat", 1), ("chang", 2), ("add", 3), ("improv", 4), ("fix", 5))
-    return next((n for verb, n in verbs if plain.startswith(verb)), 3)
+    return next((n for verb, n in verbs if plain.startswith(verb) or n == 1 and verb in section.lower()), 3)
 
 
 def elsewhere(subject: str, without: list[str]) -> dict[str, str]:
@@ -824,17 +868,21 @@ def delta(args) -> int:
         missed, extra, pages, late = [], {}, 0, []
         for one in [shelf] if isinstance(shelf, str) else shelf:
             try:
-                texts[one] = read_source(one)
+                page = read_source(one)
             except (OSError, ValueError) as error:
                 missed.append(f"could not read {one} ({getattr(error, 'reason', None) or error})")
                 continue
             since = min(start, covered.get(one, began), key=key)
-            if key(since) < key(start):
-                late.append(f"{one} from {since}")
-            more, count = read_docs(texts[one], "\n".join(c["text"] for c in everything), since, latest)
-            pages += count
+            more, count = read_docs(page, "\n".join(c["text"] for c in everything), since, latest)
             for change in more:
                 extra.setdefault(change["id"], {**change, "from": one})
+            if why := doubt(page):  # what it says is listed, but it is not counted as read
+                missed.append(f"{one} {why}, so it may be an error or sign-in page. Pass a Markdown or text version with --docs")
+                continue
+            if key(since) < key(start):
+                late.append(f"{one} from {since}")
+            texts[one] = page
+            pages += count
             read[one] = latest
         settled_before(list(extra.values()), {**{c["id"]: c for round_ in history for c in round_["changes"]}, **record["changes"]})
         window += extra.values()
@@ -886,13 +934,13 @@ def delta(args) -> int:
     # Everything still open is part of this run, whatever found it.
     reopen(record, window)
     window += [c for i, c in record["changes"].items() if i not in current and is_open(c)]
-    wanted = {c["id"]: names_in(c["text"]) | set(c.get("names", [])) | feature_in(c) for c in window}
-    without_code = args.against == ["none"]
+    wanted = {c["id"]: sought(c) for c in window}
+    without_code = set(args.against) == {"none"}
     against = [] if without_code else args.against
     # A change settled in an earlier round stays settled; close moved it into history.
     closed = {c["id"]: c for round_ in history for c in round_["changes"]}
     settled = {i: c for i, c in {**closed, **record["changes"]}.items() if not is_open(c)}
-    wanted.update({i: names_in(c["text"]) | set(c.get("names", [])) | feature_in(c) for i, c in settled.items() if i not in wanted})
+    wanted.update({i: sought(c) for i, c in settled.items() if i not in wanted})
     touched, unread, read_here, left_here = scan(against, set().union(*wanted.values(), set()), state_file(args.subject).parent, args.subject)
     roots = [Path(os.path.abspath(Path(a).expanduser())) for a in against]
     examined = sorted(root for root, files in read_here.items() if files)
@@ -1049,12 +1097,12 @@ def mark(args) -> int:
     if not args.reason.strip():
         sys.exit("A disposition needs a reason. Nothing was marked.")
     if args.ids in ("rest", "elsewhere"):
-        # Settling many at once is for what you read and set aside. Your own code and breaking changes each get a reason.
+        # Settling many at once is for what you read and set aside. What your files name and what breaks each get a reason.
         if args.disposition not in BULK:
             sys.exit(f"'{args.ids}' settles many changes at once, so it takes only {', '.join(BULK)}. Nothing was marked.")
         if unassessed(record):
             sys.exit(f"{NO_CODE} Nothing was marked.")
-        idents = [i for i, c in record["changes"].items() if c.get("disposition") is None and c.get("group") != "yours"
+        idents = [i for i, c in record["changes"].items() if c.get("disposition") is None and not c.get("touches")
                   and rank(c) > 1 and not shortened(c) and (args.ids == "rest" or c.get("group") == "elsewhere")]
     else:
         idents = args.ids.split(",")
@@ -1141,13 +1189,13 @@ def main() -> int:
     sub.add_argument("--changelog", help="a local file or an https URL")
     sub.add_argument("--docs", help="documentation to compare with the notes: a file, an https URL, or 'none'; remembered")
     sub.add_argument("--news", help="the maker's announcements: an RSS file, an https URL of one, or 'none'; remembered")
-    sub.add_argument("--against", nargs="*", default=[], help="your own code and settings to check, or 'none' when there is no code to check")
+    sub.add_argument("--against", nargs="*", action="extend", default=[], help="your own code and settings to check, or 'none' when there is no code to check")
     sub.add_argument("--without", type=lambda s: s.split(","), metavar="NAMES",
                      help=f"surfaces you do not run, joined with commas, remembered: {', '.join(SURFACES)}; 'none' clears the list")
     sub.add_argument("--all-surfaces", action="store_true", help="list every change together, whatever surface it names")
     sub = add("mark", mark)
-    sub.add_argument("ids", help="one ID, several joined with commas, 'rest' for every undecided change that neither "
-                     "touches your code nor is breaking or dated, or 'elsewhere' for those on surfaces you do not run")
+    sub.add_argument("ids", help="one ID, several joined with commas, 'rest' for every undecided change that your files "
+                     "do not name and that is not breaking, a removal or dated, or 'elsewhere' for those on surfaces you do not run")
     sub.add_argument("disposition", choices=DISPOSITIONS)
     sub.add_argument("reason")
     add("status", status)
