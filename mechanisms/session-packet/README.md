@@ -75,7 +75,8 @@ nothing about a commit that branch or PR does not hold. Each acceptance is a not
 
 1. It is reachable from the current HEAD.
 2. It is reachable from origin's default branch (`origin/HEAD`, or `git ls-remote --symref origin
-   HEAD` when that ref is not set locally).
+   HEAD` when that ref is not set locally). That branch is fetched first. If the fetch fails, this
+   route does not hold.
 3. The packet's branch still exists on origin, under exactly `refs/heads/<branch>`, and holds the
    packet HEAD. The branch is fetched into `origin/<branch>` first, and the packet HEAD must be
    reachable from it. A force-pushed branch that no longer holds it is drift.
