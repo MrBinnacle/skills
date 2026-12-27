@@ -6,4 +6,4 @@ Security: `session-packet` on Pi could push one project's packet to another proj
 
 Two related cases in the same function are fixed. A store worktree that left the store branch before the push is refused; before, the packet went to the other branch and the result still said "pushed". A relative `origin` URL is refused with a branch store, because git resolves it against the store's own directory; use an absolute URL.
 
-Action for installed users: if you use the branch store on v4.4.0 or earlier, set the store to `{ "kind": "dir" }` until you upgrade. Then check that `sessionPacket.store.worktree` names a path that no other project uses, and look in that worktree's history for packets from another project.
+Action for installed users: if you use the branch store on v4.4.0 or earlier, upgrade to v4.4.1 or later, or set the store to `{ "kind": "dir" }` until you do. Then check that `sessionPacket.store.worktree` names a path that no other project uses, and look in that worktree's history for packets from another project.
