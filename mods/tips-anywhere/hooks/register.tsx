@@ -47,18 +47,35 @@ const expanded = atom({ plugin: 'tips-anywhere', key: 'expanded' } as const, [])
 const asked = atom({ plugin: 'tips-anywhere', key: 'asked' } as const, [])
 const shown = atom({ plugin: 'tips-anywhere', key: 'shown' } as const, [])
 
-// Drops control characters (terminal escape sequences included), every
-// invisible format character (bidi, zero-width, the tag characters that carry
-// hidden text to a model) and line separators, then caps the length without
-// splitting a character.
-export function clean(text: string, max: number): string {
-  const visible = text.replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F\p{Cf}\p{Zl}\p{Zp}]/gu, '').trim()
+// Everything a screen does not draw: control, format, private-use and unassigned
+// characters, the ones Unicode calls ignorable (variation selectors among them),
+// line separators and the blank braille cell.
+const UNSEEN = /(?![\n\t])[\p{C}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\u2800]/gu
 
-  return Array.from(visible).slice(0, max).join('').trim()
+// The one form of a note: it is shown, matched and sent as this returns it, so the
+// person reads exactly what Claude gets. Runs of blanks become one, since their
+// widths can carry text too, and a tag that could close the quoted note is taken out
+// here, a tag begun at the end included, not after the person has read it.
+export function clean(text: string, max: number): string {
+  const seen = text.replace(UNSEEN, '').replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+
+  return apart(withoutHeadsUpTags(Array.from(seen).slice(0, max).join(''))).trim()
+}
+
+// An app may draw the note as Markdown, which leaves out comments, tags, link targets,
+// character codes, reference lines, a fence's first line and extra table cells. A space
+// or a blank line in the right place makes them ordinary text. Nothing is taken out.
+function apart(text: string): string {
+  return text
+    .replace(/<(?=[!/?a-z])/gi, '< ')
+    .replace(/\](?=[(:[])/g, '] ')
+    .replace(/&(?=#?\w+;)/g, '& ')
+    .replace(/([`~])\1(?=\1)/g, '$1$1 ')
+    .replace(/(?<!\n)\n(?=[ :-]*[|:][ |:-]*(?:\n|$))/g, '\n\n')
 }
 
 function withoutHeadsUpTags(text: string): string {
-  const stripped = text.replace(/<\s*\/?\s*heads-up/gi, '')
+  const stripped = text.replace(/<\s*\/?\s*(?:heads-up|$)/gi, '')
 
   return stripped === text ? text : withoutHeadsUpTags(stripped)
 }
@@ -105,9 +122,8 @@ export function offerOf(value: unknown, depth = 0, around?: string): Tip | null 
   if (value.kind === 'offer' && typeof value.line === 'string') {
     const explanation = typeof value.explanation === 'string' ? value.explanation : ''
     const line = clean(value.line, MAX_LINE).replace(/\s+/g, ' ')
-    const spaced = clean(value.line.replace(/\s/g, ' '), MAX_LINE)
 
-    return line === '' ? null : { ...(key && { key }), line, ...(spaced !== line && { spaced }), explanation: clean(explanation, MAX_EXPLANATION) }
+    return line === '' ? null : { ...(key && { key }), line, explanation: clean(explanation, MAX_EXPLANATION) }
   }
 
   for (const child of Object.values(value)) {
@@ -202,7 +218,9 @@ async function offer($: EngineInterface, delivery: Delivery, found: Tip | null, 
   // and the sample never replaces a real heads-up that arrived during its delay.
   // One seen first without its id takes the id when that arrives.
   let isNew = false
+  let isFirst = false
   await update($, tip, now => {
+    isFirst = now === null
     const isHere = now !== null && isSame(now, found)
     isNew = !isHere && !(found.line === DEMO.line && now)
     return isNew || (isHere && found.key && !now.key) ? found : now
@@ -211,6 +229,10 @@ async function offer($: EngineInterface, delivery: Delivery, found: Tip | null, 
     return
   }
   // shortcut: the outcomes and the waiting heads-up are two atoms, so a heads-up settled after the first read is written back and comes back once; keep both in one atom if that is seen.
+  // One that takes the place of a waiting heads-up is not what the person has in mind yet.
+  if (isFirst) {
+    await markShown($, lineOnly(found))
+  }
   deliver($, delivery, found)
 }
 
@@ -257,31 +279,32 @@ async function scanStore($: EngineInterface, delivery: Delivery): Promise<void> 
 
 // Binnacle HUD, when it is installed, may have given Claude this note already, or tried to and got no answer. Either way
 // it is not sent again from here. It is found by its id. Without one on either side it is the newest with that line; the HUD
-// drops a few more invisible characters from a line, so both are compared its way.
+// writes a line's characters in one form, so both are compared its way.
 const HUD_NOTES = { plugin: 'binnacle-hud', key: 'notes' } as const
-const HUD_SENT = ['own turn', 'with your message', 'unconfirmed', 'you']
-const plain = (line: string): string => line.normalize('NFKC').replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '').replace(/\s+/g, ' ').trim()
-async function inHud($: EngineInterface, current: Tip): Promise<Outcome | null> {
+const HUD_SENT = ['own turn', 'with your message', 'you']
+const plain = (line: string): string => line.normalize('NFKC').replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '').replace(/\s+/g, '')
+async function inHud($: EngineInterface, current: Tip): Promise<Outcome | 'on its way' | null> {
   const { value } = await $.state.get(HUD_NOTES).catch(() => ({ value: undefined }))
   const theirs = value?.list?.findLast(note => isSame({ ...note, line: plain(note.line) }, { ...current, line: plain(current.line) }))
   if (!theirs) {
     return null
   }
 
-  return HUD_SENT.includes(theirs.how) ? 'handed' : theirs.gone ? 'dismissed' : null
+  return theirs.how === 'unconfirmed' ? 'on its way' : HUD_SENT.includes(theirs.how) ? 'handed' : theirs.gone ? 'dismissed' : null
 }
 
-// Settles the note here the way the HUD settled it, and says whether it had.
-async function settledInHud($: EngineInterface, current: Tip): Promise<Outcome | null> {
+// Settles the note here the way the HUD settled it, and says whether it had. One the HUD is still handing over is not
+// settled: a hook can refuse it, and then it is waiting again.
+async function settledInHud($: EngineInterface, current: Tip): Promise<Outcome | 'on its way' | null> {
   const outcome = await inHud($, current)
-  if (outcome) {
+  if (outcome && outcome !== 'on its way') {
     await settle($, current, outcome)
   }
 
   return outcome
 }
 
-const namesOf = (one: Tip): string[] => (one.key ? [one.key, copyOf(one.line), ...(one.spaced ? [copyOf(one.spaced)] : [])] : [one.line])
+const namesOf = (one: Tip): string[] => (one.key ? [one.key, copyOf(one.line)] : [one.line])
 
 async function settle($: EngineInterface, current: Tip, outcome: Outcome): Promise<void> {
   const names = namesOf(current)
@@ -305,14 +328,15 @@ async function handOver($: EngineInterface, current: Tip): Promise<boolean> {
     return false
   }
 
-  if (await settledInHud($, current) === 'handed') {
-    $.ui.toast('Binnacle HUD already gave Claude this heads-up. It was not sent again.')
+  const theirs = await settledInHud($, current)
+  if (theirs === 'handed' || theirs === 'on its way') {
+    $.ui.toast(`Binnacle HUD ${theirs === 'handed' ? 'already gave' : 'is giving'} Claude this heads-up. It was not sent again.`)
 
     return false
   }
 
   await settle($, current, 'handed')
-  const isSeen = (await read($, shown)).includes(idOf(current))
+  const isSeen = await wasShown($, current)
   const sent = isSeen ? current : { ...current, explanation: '' }
   // A prompt submitted inside a command or question waits on it: send after.
   void $.clock
@@ -335,9 +359,18 @@ async function unsettleHandOver($: EngineInterface, current: Tip, reason: string
   $.ui.toast(`${HEAD}not handed to Claude: ${reason}. ${isBack ? '/tips shows it again.' : `The note was: ${current.line}`}`)
 }
 
+// What the person was shown, by its whole text: a later note with the same line
+// and other details was not shown.
+const sight = ({ line, explanation }: Tip) => JSON.stringify([line, explanation])
+const lineOnly = ({ line }: Tip): Tip => ({ line, explanation: '' })
+
+async function wasShown($: EngineInterface, current: Tip): Promise<boolean> {
+  return (await read($, shown)).includes(sight(current))
+}
+
 async function markShown($: EngineInterface, current: Tip): Promise<void> {
-  const id = idOf(current)
-  await update($, shown, list => (list.includes(id) ? list : [...list, id].slice(-100)))
+  const seen = [sight(lineOnly(current)), sight(current)]
+  await update($, shown, list => [...list.filter(one => !seen.includes(one)), ...new Set(seen)].slice(-100))
 }
 
 // Claude Code's own question prompt, which every app draws with buttons.
@@ -364,7 +397,11 @@ async function requestAsk($: EngineInterface, current: Tip, isAgain = false): Pr
     return
   }
 
-  if (await settledInHud($, current)) {
+  const theirs = await settledInHud($, current)
+  if (theirs) {
+    // Looked at again when the next turn ends.
+    pending = theirs === 'on its way' ? current : pending
+
     return
   }
 
@@ -387,14 +424,14 @@ async function flushAsk($: EngineInterface): Promise<void> {
 }
 
 async function askAbout($: EngineInterface, current: Tip, isDetailed: boolean): Promise<void> {
-  if (isDetailed) {
-    await markShown($, current)
-  }
-
   const detail = isDetailed && current.explanation !== '' ? `\n\n${current.explanation}` : ''
   const choices = isDetailed || current.explanation === '' ? [ACT, SKIP] : [ACT, WHY, SKIP]
   const question = `${HEAD}${current.line}${detail}\n\nWhat should happen to it?`
   const pick = await $.ui.ask(question, { header: 'Heads up', options: choices }).catch(() => '')
+  // Only an answer shows that the question was on screen.
+  if (pick !== '') {
+    await markShown($, isDetailed ? current : lineOnly(current))
+  }
   // The answer is about this heads-up, also when a newer one waits by now.
   const asking = await latest($, current)
   if (outcomeOf(await read($, outcomes), asking)) {
@@ -556,9 +593,18 @@ export const register: Register = (on, options: PluginOptions) => {
     }
 
     if (word === 'why') {
+      // Details of one the person has not been shown name it, or they read as the last one's.
+      const head = (await wasShown($, lineOnly(current))) ? '' : `${HEAD}${current.line}\n\n`
       await markShown($, current)
 
-      return { text: current.explanation || 'No details came with this one.', isTextDisplayOnly: true }
+      return { text: head + (current.explanation || 'No details came with this one.'), isTextDisplayOnly: true }
+    }
+
+    // It took the place of the one the person has in mind: show it first.
+    if (word === 'do' && !(await wasShown($, lineOnly(current)))) {
+      await markShown($, lineOnly(current))
+
+      return { text: cardText(current), isTextDisplayOnly: true }
     }
 
     if (word === 'do') {
@@ -578,13 +624,18 @@ export const register: Register = (on, options: PluginOptions) => {
       void $.clock.sleep(0).then(() => requestAsk($, current, true)).catch(() => undefined)
     }
 
+    if (isPerson) {
+      await markShown($, lineOnly(current))
+    }
+
     return { text: cardText(current), isTextDisplayOnly: true }
   })
 
   // The computer's card: the row's own heads-up, with buttons until settled. A
   // row carries only the line, so it is the one waiting, else the last with it.
   on('ui.render', { component: 'CommandOutput', props: { command: COMMAND } }, async ($, e, next) => {
-    const line = lineOfRow(e.props.text)
+    // A /tips why reply is drawn whole: as a card it would leave its details out.
+    const line = /^\s*why\b/i.test(e.props.args) ? null : lineOfRow(e.props.text)
     if (line === null) {
       return next(e)
     }
@@ -593,10 +644,10 @@ export const register: Register = (on, options: PluginOptions) => {
     const all = await read($, outcomes)
     const waiting = await read($, tip)
     const current = waiting?.line === line ? waiting : null
-    const id = current ? idOf(current) : line
     const outcome = current ? outcomeOf(all, current) : lastOf(all, line)
-    const isOpen = (await read($, expanded)).includes(id)
     const explanation = current?.explanation ?? ''
+    const now = sight({ line, explanation })
+    const isOpen = (await read($, expanded)).includes(now)
 
     return (
       <Box flexDirection="column" gap={1}>
@@ -616,7 +667,7 @@ export const register: Register = (on, options: PluginOptions) => {
                 onPress={async () => {
                   await markShown($, current)
                   await update($, expanded, list =>
-                    list.includes(id) ? list.filter(one => one !== id) : [...list, id].slice(-100),
+                    list.includes(now) ? list.filter(one => one !== now) : [...list, now].slice(-100),
                   )
                 }}
               />

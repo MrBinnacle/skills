@@ -316,6 +316,15 @@ await scenario("untrusted project whose policy file configures no reviewer: defa
     (r) => want([r.errors.length === 1 && r.errors[0].includes("subdirectory"), `error: ${r.errors[0]}`],
       [!r.calls["openai/rev"] && !r.calls["claude-opus-5-5"], "no reviewer call"]));
 }
+for (const [env, refused] of [[{ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) }, true], [{ checks: { test: "bun test" } }, false]]) {
+  const p = repo({});
+  mkdirSync(join(p.cwd, "pkg", ".pi"), { recursive: true });
+  writeFileSync(join(p.cwd, "pkg", ".pi", "engineering-env.json"), JSON.stringify(env));
+  await scenario(`Pi started in a subdirectory whose own file ${refused ? "configures a reviewer: refused before anything is sent" : "configures none: the default model reviews"}`, p,
+    { "claude-opus-5-5": honest(), "openai/rev": honest() }, { sub: "pkg" },
+    (r) => refused ? want([r.errors.length === 1 && r.errors[0].includes("subdirectory"), `error: ${r.errors[0]}`], [!r.calls["openai/rev"] && !r.calls["claude-opus-5-5"], "no reviewer call"])
+      : want([one(r)?.selection?.requested === "anthropic/claude-opus-5-5", `default (${r.errors[0] ?? "no error"})`]));
+}
 
 {
   const p = repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) });

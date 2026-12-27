@@ -111,9 +111,13 @@ SURFACES = {
 }
 CLOUD_SWITCHES = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_MANTLE")
 # A heading, and an entry, that says it breaks something. Doubt counts as yes: the entry stays open until someone gives a reason.
-BREAKING = re.compile(r"(?<!non-)(?<!non )\b(?:breaking|incompatible)\b", re.I)
+BREAKING = re.compile(r"(?<!non-)(?<!non )\b(?:breaking|incompatible|major changes)\b", re.I)
 BREAKS = re.compile(r"(?<!non-)(?<!non )\bbreaking(?:[-\s]+changes?\b|[*_\s]*[:)\]])|(?:^\W*|:\s+|[(\[*_])breaking\b"
                     r"|(?-i:\bBREAKING\b)|\bbackwards?[-\s]incompatible\b", re.I)
+# An entry that says something goes away: as its first word, after a label or in a later sentence, or said of the thing.
+GOES = re.compile(r"(?:^|[:.\u2013\u2014]\s+)[\W_]*(?:(?:we|have|has|now)(?:['\u2019]ve)?\s+)*(?:remov(?:e[ds]?|ing|al)|revert(?:s|ed)?|deprecat\w+|drop(?:s|ped|ping)?|discontinu\w+)\b", re.I)
+ENDED = re.compile(r"\b(?:has|have|is|are|was|were)\s+(?:(?:been|now)\s+)*(?:removed|dropped|deprecated|discontinued|retired)\b|\bwe(?:['\u2019]ve| have)? (?:removed|dropped)\b"
+                   r"|\bno longer (?:support|available|accept|allow|work|run|exist|includ)\w*|\bdrop(?:s|ped|ping)?\b[^.]{0,30}\bsupport\b|\bend(?:s|ed|ing)? (?:of )?(?:support|life)\b", re.I)
 UNREAD = "No notes could be read under this release"
 BULK = ("deferred", "irrelevant", "redundant")
 UNDOES = re.compile(PREFIX + r"(?:Reverted|Removed)\b")
@@ -276,7 +280,7 @@ def parse(text: str) -> list[dict]:
         elif mark:
             trail, current = [t for t in trail if t[0] < len(mark[1])] + [(len(mark[1]), mark[2].strip("# "))], None
             near = number_in(line)
-            title = near and (not version or bool(re.search(re.escape(near) + r"(?:[ab]\d+|rc\d*)?(?:\W*$|\s*[^\w\s])", line)))
+            title = near and re.search(re.escape(near) + r"(?:[ab]\d+|rc\d*)?(?:\W*$|\s*[^\w\s])", line)
             # Sections can stand at the level of their release, so only a heading that reads as another release's title ends it. "Fixed since 4.9" is none.
             ends = title and not re.search(r"\b(?:since|from|before|after|than|until|for|with)\s+v?" + re.escape(near), line, re.I)
             maybe = [m for m in maybe if m[1] < len(mark[1]) or m[1] == len(mark[1]) and not ends]
@@ -313,6 +317,12 @@ def parse(text: str) -> list[dict]:
         # The number it may belong to, so a later correction of the heading does not make it another change.
         stable = change.get("unsure", change["version"]) + " " + " ".join(change["text"].split())
         change["id"] = hashlib.sha256(stable.encode()).hexdigest()[:12]
+    # Notes can print one change twice, under Breaking and under Features. It is one change, and each copy keeps both headings.
+    under: dict[str, dict[str, None]] = {}
+    for change in changes:
+        under.setdefault(change["id"], {})[change["section"]] = None
+    for change in changes:
+        change["section"] = "; ".join(filter(None, under[change["id"]]))
     return changes
 
 
@@ -325,6 +335,8 @@ def names_in(text: str) -> set[str]:
             mixed = re.search(r"[a-z][A-Z]|_", last)
             if len(last) >= 6 and mixed:
                 names.add(last)
+        if len(span) >= 8 and re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+:?", span):  # a setting or header such as allowed-tools
+            names.add(span.rstrip(":"))
         names |= set(FLAG.findall(span))
     # A model's name, and the same name without its release day, which is how code often writes it.
     for model in MODEL.findall(text):
@@ -818,6 +830,8 @@ def rank(change: dict) -> int:
         return 1
     if says_nothing(text):
         return 5
+    if GOES.search(text) or not re.match(PREFIX + r"\W*fix", text, re.I) and ENDED.search(text):  # a repair often tells of something that was removed
+        return 1
     verbs = (("revert", 1), ("remov", 1), ("deprecat", 1), ("chang", 2), ("add", 3), ("improv", 4), ("fix", 5))
     return next((n for verb, n in verbs if plain.startswith(verb) or n == 1 and verb in section.lower()), 3)
 
@@ -1037,13 +1051,13 @@ def delta(args) -> int:
     # Everything still open is part of this run, whatever found it.
     reopen(record, window)
     window += [c for i, c in record["changes"].items() if i not in current and is_open(c)]
-    wanted = {c["id"]: sought(c) for c in window}
+    wanted = {c["id"]: sought(c) - {args.subject} for c in window}
     without_code = set(args.against) == {"none"}
     against = [] if without_code else args.against
     # A change settled in an earlier round stays settled; close moved it into history.
     closed = {c["id"]: c for round_ in history for c in round_["changes"]}
     settled = {i: c for i, c in {**closed, **record["changes"]}.items() if not is_open(c)}
-    wanted.update({i: sought(c) for i, c in settled.items() if i not in wanted})
+    wanted.update({i: sought(c) - {args.subject} for i, c in settled.items() if i not in wanted})
     touched, unread, read_here, left_here = scan(against, set().union(*wanted.values(), set()), state_file(args.subject).parent, args.subject)
     roots = [Path(os.path.abspath(Path(a).expanduser())) for a in against]
     examined = sorted(root for root, files in read_here.items() if files)

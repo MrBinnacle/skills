@@ -8,10 +8,10 @@
  * read, not only the ones git calls modified: without the filters git cannot say which those are.
  */
 import { createHash } from "node:crypto";
-import { existsSync, type BigIntStats, lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { existsSync, type BigIntStats, readFileSync, readlinkSync } from "node:fs";
 import { posix, relative, resolve, sep } from "node:path";
 import { TREE_DIGEST } from "./packet";
-import { type Exec, git, isInsideRelative } from "./repo";
+import { type Exec, git, isInsideRelative, standing } from "./repo";
 
 /** Bytes one digest reads. A file that does not fit is held by its size and modification time. */
 export const DIGEST_LIMIT = 256 * 1024 * 1024;
@@ -82,7 +82,7 @@ export async function treeDigest(
     let stat: BigIntStats | undefined;
     let held: string;
     try {
-      stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      stat = standing(path);
       if (!stat) held = "missing";
       else if (stat.isDirectory()) held = submodules.has(key) ? await submodule(exec, `${top}/${name}`, budget) : "directory";
       else if (stat.isSymbolicLink()) held = `link ${sha256(readlinkSync(path, { encoding: "buffer" }))}`;

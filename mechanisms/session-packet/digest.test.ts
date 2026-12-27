@@ -151,6 +151,18 @@ describe("treeDigest", () => {
     await expect(treeDigest(unreadable, "/proc/self")).rejects.toThrow("cannot read mem, so a later change to it could not be seen");
   }, GIT_TIMEOUT);
 
+  test("a tracked folder replaced by a file leaves its files missing, and is no error", async () => {
+    const { root } = await makeRepo();
+    mkdirSync(join(root, "d"));
+    writeFileSync(join(root, "d", "f.txt"), "f\n");
+    await nodeExec("git", ["add", "d/f.txt"], { cwd: root });
+    const before = await digest(root);
+    rmSync(join(root, "d"), { recursive: true });
+    const gone = await digest(root);
+    writeFileSync(join(root, "d"), "x\n");
+    expect(new Set([before, gone, await digest(root)]).size).toBe(3);
+  }, GIT_TIMEOUT);
+
   test("a tracked file replaced by a pipe is not read", async () => {
     if (WINDOWS) return;
     const { root } = await makeRepo();

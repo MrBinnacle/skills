@@ -90,7 +90,7 @@ const card = (line: string) =>
 
 test('an offer carries its turn id, and one without a turn id is still an offer', () => {
   const at = (row: object) => offerForSession({ sessions: [row] }, SESSION)
-  expect(at(rowOf(1, 'Check\n\tthe migration.'))).toEqual({ key: keyOf(1), line: LINE, spaced: 'Check  the migration.', explanation: '' })
+  expect(at(rowOf(1, 'Check\n\tthe migration.'))).toEqual({ key: keyOf(1), line: LINE, explanation: '' })
   expect(at(rowOf(null))).toEqual({ line: LINE, explanation: '' })
   expect(at({ ...rowOf(null), offeredTurn: 'turn-1' })).toEqual({ line: LINE, explanation: '' })
 })
@@ -224,7 +224,7 @@ test('an outcome is kept under the turn id, and under the headline and a space f
   expect(w.mine.outcomes).toEqual({ [keyOf(1)]: 'dismissed', [`${LINE} `]: 'dismissed' })
   await w.turnEnds(rowOf(2, 'Another\n\tnote.'))
   await tips($, 'skip')
-  expect(w.mine.outcomes).toMatchObject({ [keyOf(2)]: 'dismissed', 'Another note. ': 'dismissed', 'Another  note. ': 'dismissed' })
+  expect(w.mine.outcomes).toMatchObject({ [keyOf(2)]: 'dismissed', 'Another note. ': 'dismissed' })
 })
 
 // --- state a version before ids left behind ----------------------------------
@@ -259,6 +259,7 @@ test('the outcome of one heads-up does not settle another with its headline at t
 test('a waiting heads-up an older version kept takes its turn id and is not delivered twice', { options: COMPUTER }, async ($, on) => {
   const w = await world($, on, { file: rowOf(1), mine: { tip: { line: LINE, explanation: '' } } })
   expect(w.toasts).toEqual([])
+  await tips($)
   await tips($, 'do')
   await land()
   await w.turnEnds()

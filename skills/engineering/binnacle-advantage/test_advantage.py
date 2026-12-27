@@ -1,5 +1,5 @@
 """Run: python test_advantage.py"""
-import datetime, email.utils, hashlib, importlib.util, json, os, subprocess, sys, tempfile, time, unittest, unittest.mock
+import datetime, email.utils, hashlib, importlib.util, json, os, shutil, subprocess, sys, tempfile, time, unittest, unittest.mock
 from pathlib import Path
 
 TOOL = Path(__file__).with_name("advantage.py")
@@ -343,11 +343,38 @@ class Advantage(unittest.TestCase):
         for notes in ("### BREAKING CHANGES\n\n- {}", "### \u26a0 BREAKING CHANGES\n\n* {}", "### Breaking\n\n#### Core\n\n- {}", "**Breaking:**\n- {}",
                       "**Breaking changes**\n\n  - {}", "- Small\n**Breaking:**\n- {}", "Breaking changes:\n\n{}", "- **Breaking:** {}", "- Breaking: {}", "- Core: breaking: {}",
                       "- [breaking] {}", "- {}. This is a breaking change.", "- {} (backwards-incompatible)", "### Removed\n\n- {}", "- **Removed** {}",
-                      "# Breaking\n\n- {}\n\n# Other", "- API breaking: {}", "- {} (breaking, see 12)", "- Breaking {}", "- Core: breaking {}", "- {}, BREAKING for old callers"):
+                      "# Breaking\n\n- {}\n\n# Other", "- API breaking: {}", "- {} (breaking, see 12)", "- Breaking {}", "- Core: breaking {}", "- {}, BREAKING for old callers",
+                      "- Removed: {}", "- Core: Removed: {}", "- We removed {}", "- {} has been removed", "- {} were now dropped", "- Tidier. Removed {}", "- Dropped support for {}",
+                      "- fix: drop {}", "- {} is no longer supported", "- Node 18 support ends: {} is deprecated", "### Major Changes\n\n- {}"):
             with self.subTest(notes):
                 left = self.rest(notes.format("the default timeout is 5 seconds") + "\n\n### Fixed\n\n- Tidy the help text")
                 self.assertEqual(len(left), 1, left)
                 self.assertIn("default timeout", left[0])
+
+    def test_a_change_printed_twice_keeps_the_breaking_mark(self):
+        for first, second in (("Breaking changes", "Features"), ("Features", "Breaking changes"), ("Removed", "Miscellaneous")):
+            with self.subTest(first):
+                self.assertEqual(self.rest(f"### {first}\n\n- need Node 20.19\n\n### {second}\n\n- need Node 20.19\n\n### Other\n\n- a faster start"), ["need Node 20.19"])
+                self.assertIn(f"[{first}; {second}] need Node 20.19", self.listed)
+
+    def test_a_hyphenated_name_is_looked_for_in_your_files(self):
+        self.assertEqual(len(self.rest("- Changed `allowed-tools:` to take a list\n- Changed `demo` and `pre-set`", "allowed-tools: Bash\n# demo pre-set\n")), 1)
+        self.assertIn("allowed-tools", self.listed.split("TOUCHES YOUR CODE")[1])
+        self.assertEqual(self.rest("- Changed `allowed-tools` to take a list", "disallowed-tools: Bash\n"), [])
+        self.assertEqual(len(self.rest("- Changed `allowed-tools:` to take a list", "allowed-tools = Bash\n")), 1)
+
+    def test_the_name_of_the_tool_itself_is_not_a_match(self):
+        self.log.write_text("## 1.1.0\n\n- Changed what `demo-tool` prints\n\n## 1.0.0\n\n- Initial\n", encoding="utf-8")
+        look = ("delta", "demo-tool", "--changelog", str(self.log), "--against", str(self.code))
+        self.ship("ext.ts", "x = 1\n")
+        self.run_tool(*look, "--since", "1.0.0")
+        self.run_tool("mark", "demo-tool", "rest", "irrelevant", "read")
+        self.ship("ext.ts", "demo-tool run\n")
+        self.assertIn("1 already settled, 0 identifier matches", self.run_tool(*look))  # a settled change stays settled
+        self.run_tool("close", "demo-tool")
+        self.assertIn("0 changes", self.run_tool(*look))  # nor does one from a closed round come back
+        shutil.rmtree(self.root / "state")
+        self.assertIn("0 already settled, 0 identifier matches", self.run_tool(*look, "--since", "1.0.0"))
 
     def test_a_line_between_breaking_and_its_list_does_not_take_the_mark_away(self):
         for notes in ("**Breaking:**\n\nYou must change these:\n\n- One\n- Two", "Breaking changes:\n\nYou must change these:\n- One\n- Two",
@@ -384,7 +411,7 @@ class Advantage(unittest.TestCase):
 
     def test_an_ordinary_entry_is_still_settled_with_the_rest(self):
         for notes in ("### Changed\n\n- The help text is shorter", "- Fixed the help breaking long lines", "### Non-breaking changes\n\n- Tidy the help text",
-                      "- A non-breaking change to the help", "**Breaking:**\n- Gone\n\n**Fixed:**\n- Tidy the help text", "**Breaking:**\n\nYou must change this:\n- Gone\n\n**Fixed:**\n- Tidy the help text", "Breaking changes:\n- Gone\n\nOther changes:\n- Tidy the help text", "The help text is shorter."):
+                      "- A non-breaking change to the help", "- Fixed a crash after a folder was removed", "- Fixed: the help is no longer available twice", "- Added a way to end the session", "**Breaking:**\n- Gone\n\n**Fixed:**\n- Tidy the help text", "**Breaking:**\n\nYou must change this:\n- Gone\n\n**Fixed:**\n- Tidy the help text", "Breaking changes:\n- Gone\n\nOther changes:\n- Tidy the help text", "The help text is shorter."):
             with self.subTest(notes):
                 left = [text for text in self.rest(notes) if text != "Gone"]
                 self.assertEqual(left, [])

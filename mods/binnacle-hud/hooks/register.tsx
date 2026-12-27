@@ -98,7 +98,7 @@ const HOW: Record<Note['how'], string> = {
 
 // Note text repeats whatever reached the session, files and web pages included, so it is cleaned before any sink:
 // hidden characters out, NFKC, hidden characters out again (one between a letter and its mark blocks NFKC), then cut.
-const HIDDEN = /[\u0000-\u001F\u007F-\u009F\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/gu
+const HIDDEN = /[\p{C}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\u2800]/gu
 export function clean(text: string, max: number): string {
   const once = text.replace(/\s/g, ' ').replace(HIDDEN, '')
   return Array.from(once.normalize('NFKC').replace(HIDDEN, '').trim()).slice(0, max).join('').trim()
@@ -197,7 +197,7 @@ async function hostSends($: EngineInterface): Promise<boolean> {
 // one note at most, the first listed with that line, and never for a later one. The current one also files each line with a space
 // after it, for a HUD that knows no keys: that copy is skipped here.
 type Tips = Record<string, 'handed' | 'dismissed' | undefined>
-const flat = (line: string) => line.replace(/\s+/g, ' ')
+const flat = (line: string) => line.replace(/\s+/g, '')
 async function inTips($: EngineInterface, ...coming: Pick<Note, 'key' | 'line'>[]): Promise<Tips> {
   const { value } = await $.state.get({ plugin: 'tips-anywhere', key: 'outcomes' } as const).catch(() => ({ value: undefined }))
   const did = Object.entries(value ?? {})
@@ -312,9 +312,13 @@ const entry = (text: string): Entry => ({ id: crypto.randomUUID(), text })
 // A bare string (4.1.0) has none until session.start mints one, and no key acts on it.
 const entries = (saved: readonly Saved[]): Row[] => saved.map(s => typeof s === 'string' ? { id: null, text: s } : s)
 const textOf = (s: Saved) => typeof s === 'string' ? s : s.text
+// Memory as the person can read it. Pasted text can hold characters no screen draws, and Claude reads them, so the
+// draft, the question and what Claude gets are all this form.
+export const visible = (text: string) => text.replace(/(?![\n\t])[\p{C}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\u2800]/gu, '').replace(/[^\S\n\t]/g, ' ')
+const legible = (saved: readonly Saved[]): Row[] => entries(saved).map(r => ({ ...r, text: visible(r.text) }))
 const minted = (saved: readonly Saved[]): Saved[] => saved.map(s => typeof s === 'string' ? entry(s) : s)
 
-const memoryText = (snap: Approved) => [`Memory the operator approved at ${hhmm(snap.at)}:`, ...snap.lines].join('\n')
+const memoryText = (snap: Approved) => [`Memory the operator approved at ${hhmm(snap.at)}:`, ...snap.lines.map(visible)].join('\n')
 
 // The label, its colour and the Send key come from one answer, so the
 // colour never says "Claude has them" beside words that do not. Only the
@@ -469,18 +473,20 @@ async function submit($: EngineInterface, text: string, byHost: boolean): Promis
 // Adds the field text the pane drew. A full Memory keeps the field's text.
 async function addLine($: EngineInterface, text: string): Promise<void> {
   const at = edits
-  if (!text.trim()) return
-  const line = entry(clip(text.trim()))
+  const said = visible(text).trim()
+  if (!said) return
+  const line = entry(clip(said))
   let added = false
   await update($, draft, lines => (added = lines.length < MEMORY_MAX) ? [...lines, line] : lines)
   if (!added) return
-  if (isLong(text.trim())) $.ui.toast(`binnacle-hud kept the first ${TEXT_MAX} characters. The rest was dropped.`)
+  if (isLong(said)) $.ui.toast(`binnacle-hud kept the first ${TEXT_MAX} characters. The rest was dropped.`)
   await clearDraft($, text, at)
 }
 
 async function promote($: EngineInterface, shown: string): Promise<void> {
-  const line = entry(clip(shown))
-  await update($, draft, saved => entries(saved).at(-1)?.text === line.text || saved.length >= MEMORY_MAX ? saved : [...saved, line])
+  const line = entry(clip(visible(shown)))
+  if (!line.text.trim()) return
+  await update($, draft, saved => legible(saved).at(-1)?.text === line.text || saved.length >= MEMORY_MAX ? saved : [...saved, line])
 }
 
 // Each caller names its atom at the update call, which the hooks scan requires.
@@ -490,7 +496,7 @@ const without = (ids: readonly string[]) => (saved: readonly Saved[]) => saved.f
 // carry that one value, whatever the draft becomes meanwhile. The prompt
 // section reads the snapshot, so writing it is the Send.
 async function send($: EngineInterface, withdraw = false): Promise<void> {
-  const lines = entries(await read($, draft)).map(l => l.text)
+  const lines = legible(await read($, draft)).map(l => l.text)
   const prior = withdraw ? await read($, approved) : null
   if (withdraw && !prior?.lines.length) return
   if (!withdraw && !lines.length) return
@@ -691,7 +697,7 @@ export const register: Register = (on, options) => {
     const now = await read($, typed)
     const unsaved = entries(await read($, failed))
     const thoughts = await read($, kept)
-    const rows = entries(await read($, draft))
+    const rows = legible(await read($, draft))
     const lines = rows.map(r => r.text)
     const last = rows.at(-1)?.id
     const snap = await read($, approved)
@@ -797,9 +803,9 @@ export const register: Register = (on, options) => {
     const moves: Act[] = click || ids.length < 2 ? [] : [{ k: 'k', label: 'Older', run: step(-1) }, { k: 'j', label: 'Newer', run: step(1) }]
     const say = (said: string, copy = false) => update($, view, v => ({ ...v, said, copy })).catch(() => undefined)
     const onThought = (t: Thought): Act[] => [
-      { k: 'c', label: 'Copy to prompt', run: async () => { const did = await toPrompt($, t.text); await say(did.said, did.copy) } },
+      { k: 'c', label: 'Copy to prompt', run: async () => { const did = await toPrompt($, visible(t.text)); await say(did.said, did.copy) } },
       ...(st.copy ? [{ k: 'y', label: 'Copy text', run: async () => {
-        const did = await $.ui.copy({ text: t.text, surface: e.surface }).catch(() => ({ isCopied: false }))
+        const did = await $.ui.copy({ text: visible(t.text), surface: e.surface }).catch(() => ({ isCopied: false }))
         await say(did.isCopied ? 'Copied. Paste it in your prompt.' : 'Could not copy it. Select the text here instead.', !did.isCopied)
       } }] : []),
       { k: 'x', label: t.done ? 'Undo handled' : 'Mark handled', run: () => void update($, kept, all => all.map(o => idOf(o) === idOf(t) ? { text: o.text, at: o.at, from: o.from, ...(t.done ? {} : { done: true }) } : o))
@@ -819,7 +825,7 @@ export const register: Register = (on, options) => {
     const actLog: Act | false = (inline || thoughts.length > 0) && toggle(2, 'l', reading ? 'Close' : click ? 'Review' : 'Review Log')
     const actNotes: Act | false = offered.length > 0 && toggle(4, 'h', click ? opened ? 'Close' : 'Open' : opened ? 'Close heads-ups' : 'Heads-ups')
     const actDraft: Act | false = writing && room && { k: 'a', label: 'Draft for Claude', run: () => addLine($, now).then(() => reading && !click ? shut() : undefined).catch(unadded) }
-    const actLast: Act | false = !writing && room && !!newest && lines.at(-1) !== newest && { k: 'p', label: 'Draft last thought', run: () => void promote($, newest).catch(unadded) }
+    const actLast: Act | false = !writing && room && !!newest && lines.at(-1) !== visible(newest) && { k: 'p', label: 'Draft last thought', run: () => void promote($, newest).catch(unadded) }
     const actSend: Act | false = showsMemory && lines.length > 0 && said.send && { k: 's', label: 'Send', run: () => press(), primary: true }
     const actWithdraw: Act | false = showsMemory && !!snap?.lines.length && { k: 'w', label: WITHDRAW, run: () => press(true) }
     const actHelp = toggle(5, 'i', help ? 'Close help' : 'Help')

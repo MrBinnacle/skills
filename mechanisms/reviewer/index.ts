@@ -151,9 +151,21 @@ const assistants = (messages: readonly unknown[]) =>
 const responderName = (m: Responder) => `${m.provider}/${m.responseModel || m.model}`;
 const samePath = (a: string, b: string) => realpathSync.native(a) === realpathSync.native(b);
 
+/** Whether the config file in `dir` may configure a reviewer: it does, or nothing certain can be read from it. */
+function mayNameReviewer(dir: string): boolean {
+  const path = join(dir, CONFIG_PATH);
+  if (inspectPolicy(path) !== "file") return true;
+  try {
+    return !namesNoReviewer(JSON.parse(readRegularFile(path)));
+  } catch {
+    return true;
+  }
+}
+
 /**
  * The reviewer policy for the repository being exported. It is read at the repository root and
- * used only when Pi runs at that root, so a subproject's policy never governs its siblings.
+ * used only when Pi runs at that root, so a subproject's policy never governs its siblings. A
+ * subproject that has one is refused, because the default reviewer would honour none of its limits.
  */
 function loadRole(ctx: ExtensionContext, root: string): { role?: ReviewerConfig; note?: string; refused?: string } {
   const entry = inspectPolicy(join(root, CONFIG_PATH));
@@ -161,6 +173,9 @@ function loadRole(ctx: ExtensionContext, root: string): { role?: ReviewerConfig;
     // Nothing is sent: the root policy may restrict who sees this repository, and it cannot be applied from here.
     if (entry !== "absent") {
       throw new Error(`${CONFIG_PATH} at the repository root cannot be applied: Pi runs in a subdirectory, and the review copies the whole repository. Start Pi at the root.`);
+    }
+    if (inspectPolicy(join(ctx.cwd, CONFIG_PATH)) !== "absent" && mayNameReviewer(ctx.cwd)) {
+      throw new Error(`${CONFIG_PATH} in this subdirectory may configure a reviewer, and it cannot be applied: the review copies the whole repository. Move its reviewer section to the file at the repository root and start Pi there.`);
     }
     return {};
   }
@@ -173,13 +188,7 @@ function loadRole(ctx: ExtensionContext, root: string): { role?: ReviewerConfig;
   if (loaded.ignored) {
     // The ignored file may restrict which models see this repository, and the default reviewer
     // honours none of its limits. Reading it can only make the review stricter, never looser.
-    let raw: unknown;
-    try {
-      raw = JSON.parse(readRegularFile(join(root, CONFIG_PATH)));
-    } catch {
-      raw = undefined;
-    }
-    return namesNoReviewer(raw) ? { note: loaded.ignored } : { refused: `${loaded.ignored} It may configure a reviewer, so no other reviewer stands in for it.` };
+    return !mayNameReviewer(root) ? { note: loaded.ignored } : { refused: `${loaded.ignored} It may configure a reviewer, so no other reviewer stands in for it.` };
   }
   if (loaded.config.reviewer === undefined) return {};
   const parsed = parseReviewerConfig(loaded.config.reviewer);

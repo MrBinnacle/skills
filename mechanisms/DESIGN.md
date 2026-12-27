@@ -53,7 +53,8 @@ saved trust decision of its own in Pi's `trust.json` (Pi 1.11.0, read from its s
 Trusting the root once with `/trust` saves it. `pi -a` in a subfolder does not, so the file is
 ignored there with a notice. A root without the file leaves the subfolder's own file in force, as
 before. When both have one, the root's applies and a notice names the other. The reviewer is
-stricter: with a file at the root, it refuses to run from a subfolder.
+stricter: with a file at the root, or one in the subfolder that may configure a reviewer, it refuses to
+run from a subfolder.
 
 A top-level key the extensions do not know, such as `check` or `Reviewer`, gets a notice that names
 it, because it may be a misspelled check. The gate goes on with the rest of the file. The packet
@@ -207,7 +208,8 @@ reason but a missing path counts as unreadable, not absent. The shared loader cl
 any open, so a FIFO or device is never opened and a broken link is an error, not an absent file; it
 then opens the file once and reads only if that descriptor is a regular file, so a path swapped
 in between cannot block the read. verify-gate and session-packet use the same loader. The file is read at the repository root, because the copy covers the whole
-repository. When Pi runs in a subdirectory and the root has the file, the review is refused
+repository. When Pi runs in a subdirectory and the root has the file, or the subdirectory's own file may
+configure a reviewer, the review is refused
 before anything is copied or sent. With a
 `reviewer` key, the key lists candidates in order. Each has a `model` (`<provider>/<id>`),
 `family`, `thinking`, `tools` and `dataScope`, and the key also sets a role-wide `maxCostUsd`

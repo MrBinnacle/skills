@@ -4,7 +4,7 @@
  * or a fake.
  */
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { type BigIntStats, existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { compareTree } from "./digest";
 import { checkMovedHead, type SquashMergeProbe } from "./head";
@@ -92,6 +92,16 @@ export async function repoIdentity(exec: Exec, cwd: string): Promise<RepoIdentit
  * (assume-unchanged, skip-worktree), each with its mode and a hash of its bytes.
  * The hash is what shows a second edit to a file that was already modified (MRB-372).
  */
+/** What stands at `path` itself, or nothing. A folder above it that became a file leaves nothing there, which Node reports as ENOTDIR. */
+export function standing(path: string | Buffer): BigIntStats | undefined {
+  try {
+    return lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOTDIR") return undefined;
+    throw e;
+  }
+}
+
 async function trackedChanges(exec: Exec, cwd: string): Promise<Map<string, string>> {
   const top = await git(exec, cwd, "rev-parse", "--show-toplevel");
   const diff = await exec("git", ["diff", "--name-only", "--no-relative", "--no-ext-diff", "-z", "HEAD"], { cwd });
@@ -102,7 +112,7 @@ async function trackedChanges(exec: Exec, cwd: string): Promise<Map<string, stri
   for (const name of [...diff.stdout.split("\0").filter(Boolean), ...hidden]) {
     const path = join(top, name);
     let held = "deleted";
-    const stat = lstatSync(path, { throwIfNoEntry: false });
+    const stat = standing(path);
     if (stat?.isDirectory()) held = `submodule ${(await exec("git", ["rev-parse", "HEAD"], { cwd: path })).stdout.trim()}`;
     else if (stat) {
       const bytes = stat.isSymbolicLink() ? readlinkSync(path) : readFileSync(path);
