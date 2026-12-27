@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { currentReceipt, type Snapshot, sameReceipt, takeSnapshot } from "./snapshot";
@@ -207,6 +207,26 @@ describe("takeSnapshot", () => {
     const tree = await currentTree(r);
     git(r, "-c", "advice.addEmbeddedRepo=false", "add", "-A");
     expect(tree).toBe(git(r, "write-tree"));
+  });
+
+  test.skipIf(process.platform === "win32")("a tracked folder that became a link is reviewed as the link", async () => {
+    for (const target of ["elsewhere", "missing"]) {
+      const r = repo();
+      for (const p of ["caf\u00e9/deep/keep", "caf\u00e9/top", "elsewhere/deep/keep", "file/deep/in"]) {
+        mkdirSync(join(r, p, ".."), { recursive: true });
+        writeFileSync(join(r, p), p);
+      }
+      git(r, "add", ".");
+      git(r, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "more");
+      rmSync(join(r, "caf\u00e9"), { recursive: true });
+      symlinkSync(target, join(r, "caf\u00e9"));
+      rmSync(join(r, "file"), { recursive: true });
+      writeFileSync(join(r, "file"), "now a file");
+      const s = await snap(r);
+      expect(readFileSync(join(s.dir, "caf\u00e9"), "utf-8")).toBe(target);
+      git(r, "add", "-A");
+      expect(s.receipt.tree).toBe(git(r, "write-tree"));
+    }
   });
 
   test("tracking follows the live index: an untracked-with-rm---cached file stays out, a force-added one stays in", async () => {

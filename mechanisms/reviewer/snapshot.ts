@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -109,6 +109,24 @@ async function refuseFiltered(root: string, env: Env, drivers: string[], paths: 
   }
 }
 
+/** Tracked paths whose folder is a link now, so the file git tracked is gone. `update-index` stops at such a path. */
+function behindLink(root: string, paths: Buffer): string[] {
+  const links = new Map<string, boolean>([["", false]]);
+  const isLink = (folder: string): boolean => {
+    const known = links.get(folder);
+    if (known !== undefined) return known;
+    let found = isLink(folder.slice(0, Math.max(folder.lastIndexOf("/"), 0)));
+    try {
+      found ||= lstatSync(Buffer.concat([Buffer.from(`${root}/`), Buffer.from(folder, "latin1")])).isSymbolicLink();
+    } catch (error) {
+      if (!["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error; // a folder that is gone is not a link
+    }
+    links.set(folder, found);
+    return found;
+  };
+  return paths.toString("latin1").split("\0").filter((path) => isLink(path.slice(0, Math.max(path.lastIndexOf("/"), 0))));
+}
+
 /**
  * The working tree's git tree. The private index starts with the live index's paths and modes,
  * so what is tracked is what the developer tracks (a `git rm --cached` file stays out, a
@@ -126,7 +144,10 @@ async function writeWorkingTree(root: string, env: Env, signal?: AbortSignal): P
   // submodule's own filters. A nested repository is listed with a trailing slash that update-index refuses.
   // Tracked paths go first, so a file that became a folder has left the index before the folder's files enter it.
   const unfiltered = { ...env, ...withoutFilters(drivers) };
-  await gitRaw(root, ["update-index", "-z", "--remove", "--stdin"], unfiltered, signal, tracked);
+  const gone = behindLink(root, tracked).map((path) => `${path}\0`).join("");
+  if (gone) await gitRaw(root, ["update-index", "-z", "--force-remove", "--stdin"], unfiltered, signal, Buffer.from(gone, "latin1"));
+  const present = gone ? await gitRaw(root, ["ls-files", "-z", "--cached"], env, signal) : tracked;
+  await gitRaw(root, ["update-index", "-z", "--remove", "--stdin"], unfiltered, signal, present);
   const added = Buffer.from(untracked.toString("latin1").replaceAll("/\0", "\0"), "latin1");
   await gitRaw(root, ["update-index", "-z", "--add", "--stdin"], unfiltered, signal, added);
   return (await git(root, ["write-tree"], env, signal)).trim();
