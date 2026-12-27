@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { grounded, newest, recordOf, OUTPUT_TOKENS, parseRecheck, parseReply, PROMPT_VERSION, quoted, RECHECK, recheckMessage, repeats, serialize, SYSTEM, TRANSCRIPT_CHARS, userMessage, Watch, type Msg } from "./observer";
+import { grounded, newest, recordOf, OUTPUT_TOKENS, parseRecheck, parseReply, PROMPT_VERSION, quoted, RECHECK, recheckMessage, repeats, serialize, settles, SYSTEM, TRANSCRIPT_CHARS, userMessage, Watch, type Msg } from "./observer";
 import { type Kit, openNotes, Panel, Question } from "./panel";
 import { type Approved, CLOSED, clip, fold, type How, isOpen, type Mark, MEMORY_MAX, memoryText, type Note, type Rec, requestText, SECTION, same, type State, statusOf, TYPE } from "./state";
 
@@ -369,7 +369,20 @@ export default function (pi: ExtensionAPI) {
     };
   }
 
+  function setMode(next: Mode) {
+    mode = next;
+    // A note still waiting for a message stays with the person once forwarding stops.
+    if (next !== "forward") for (const n of state.notes.filter((x) => x.how === "waits for your next message")) add({ k: "how", key: n.key, how: "for you only" });
+  }
+  /** The setting is shared by every open window, so read it again before each paid call and each forward. */
+  function syncMode(c: ExtensionContext) {
+    const saved = readMode();
+    if (!saved && mode !== "off") c.ui.notify(`Binnacle: the observer setting could not be read, so the observer is off. Nothing is sent for review. Set it again with /hud observer off, panel or forward. File: ${settingsPath()}`, "warning");
+    if ((saved ?? "off") !== mode) setMode(saved ?? "off");
+  }
+
   async function review(c: ExtensionContext) {
+    syncMode(c);
     if (looking || mode === "off" || !c.hasUI || !c.model) return;
     const branch = c.sessionManager.getBranch() as unknown as EntryLike[];
     const look = lookAt(branch);
@@ -403,23 +416,32 @@ export default function (pi: ExtensionAPI) {
 
   // The statechart in the README: the agent keeps working while the observer answers, so turns
   // that arrived meanwhile are read before a note is shown, and again if more arrive during that
-  // read. A note they settled is recorded as stale and never shown.
-  async function stillHolds(c: ExtensionContext, note: { line: string; details: string }, readUpTo: string, signal: AbortSignal): Promise<boolean> {
+  // read. A note is recorded as stale and never shown only when the answer quotes the later turns it
+  // was shown; any other answer keeps the note.
+  async function stillHolds(c: ExtensionContext, note: { line: string; details: string; evidence: string }, readUpTo: string, signal: AbortSignal): Promise<boolean> {
     for (let pass = 0; pass < RECHECKS_MAX; pass++) {
       const branch = c.sessionManager.getBranch() as unknown as EntryLike[];
       const turns = serialize(msgs(branch.slice(branch.findIndex((e) => e.id === readUpTo) + 1), branch), TYPE);
       if (!turns.trim()) return true;
+      syncMode(c);
+      if (mode === "off") return true; // turned off in another window: no more paid calls, and the grounded note is still shown
       readUpTo = branch.at(-1)!.id;
-      const reply = await c.modelRegistry.complete(
-        c.model!,
-        { systemPrompt: RECHECK, messages: [{ role: "user", content: [{ type: "text", text: recheckMessage(note, newest(turns, TRANSCRIPT_CHARS)) }], timestamp: Date.now() }] },
-        { signal, maxTokens: OUTPUT_TOKENS, cacheRetention: "none", sessionId: `${TYPE}-recheck-${Date.now()}` },
-      );
-      if (signal.aborted) return false;
-      if (reply.stopReason === "error" || reply.stopReason === "aborted") return true; // the note was grounded; a failed check keeps it
-      const v = parseRecheck(reply.content.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("\n"));
-      if (!v.holds) {
-        add({ k: "stale", line: note.line, why: v.why, version: PROMPT_VERSION });
+      const later = newest(turns, TRANSCRIPT_CHARS);
+      let v: ReturnType<typeof parseRecheck>;
+      try {
+        const reply = await c.modelRegistry.complete(
+          c.model!,
+          { systemPrompt: RECHECK, messages: [{ role: "user", content: [{ type: "text", text: recheckMessage(note, later) }], timestamp: Date.now() }] },
+          { signal, maxTokens: OUTPUT_TOKENS, cacheRetention: "none", sessionId: `${TYPE}-recheck-${Date.now()}` },
+        );
+        if (signal.aborted) return false;
+        if (reply.stopReason === "error" || reply.stopReason === "aborted") return true; // the note was grounded; a failed check keeps it
+        v = parseRecheck(reply.content.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("\n"));
+      } catch {
+        return true; // a check that throws keeps it too; review drops it if the look was cancelled
+      }
+      if (!v.holds && settles(v.evidence, note, later)) {
+        add({ k: "stale", line: note.line, why: v.why, evidence: v.evidence, version: PROMPT_VERSION });
         return false;
       }
     }
@@ -430,6 +452,7 @@ export default function (pi: ExtensionAPI) {
   // A note the agent already stated is for the person only. Otherwise a busy agent gets it
   // before its next model call; an idle one gets it with the person's next message.
   function deliver(c: ExtensionContext, note: Note) {
+    syncMode(c);
     const forward = !note.agentKnows && mode === "forward";
     const steer = forward && !c.isIdle();
     // Saved before Pi gets it, so a note Pi holds always has a record.
@@ -492,11 +515,10 @@ export default function (pi: ExtensionAPI) {
     leaveBranch();
     ctx = c;
     prompts = [];
-    const saved = readMode();
-    mode = saved ?? "off";
-    if (!saved) c.ui.notify(`Binnacle: the observer setting could not be read, so the observer is off. Nothing is sent for review. Set it again with /hud observer off, panel or forward. File: ${settingsPath()}`, "warning");
     permit = undefined;
     refold();
+    mode = DEFAULT_MODE;
+    syncMode(c);
     void loadKit();
   });
   pi.on("session_tree", async (_e, c) => {
@@ -518,6 +540,7 @@ export default function (pi: ExtensionAPI) {
     refold();
     if (event.messageType !== "user") return;
     prompts.push(Date.now());
+    syncMode(c);
     paint();
     const waiting = mode === "forward" ? state.notes.filter((n) => n.how === "waits for your next message" && !CLOSED.has(n.mark)) : [];
     const given = waiting.filter((n) => {
@@ -646,9 +669,7 @@ export default function (pi: ExtensionAPI) {
           return c.ui.notify(`Could not save observer settings. Still ${mode}.`, "error");
         }
         if (mode !== want) cancelReview();
-        mode = want;
-        // A note still waiting for a message stays with the person once forwarding stops.
-        if (want !== "forward") for (const n of state.notes.filter((x) => x.how === "waits for your next message")) add({ k: "how", key: n.key, how: "for you only" });
+        setMode(want);
         return c.ui.notify(`Observer ${want === "off" ? "off" : want === "panel" ? "on, no automatic forwarding" : "on, notes may go to the agent"}. This applies to every session.`, "info");
       }
       if (word === "add") {

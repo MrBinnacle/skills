@@ -286,9 +286,18 @@ the HUD could not read moves no cursor, so the next look reads those turns again
 The agent keeps working while the observer answers. On 2026-11-27 a note that a test file still
 named a county arrived two seconds after the agent's own edit had removed the name. So before a
 note is shown, the HUD sends the turns that came after the observer's read, with the note, in
-one more call: does it still hold? A note those turns settled is recorded as `stale` and never
-shown; an unreadable answer keeps the note, which already passed the quote check. If more turns
-arrive during that call it reads again, up to 3 times, then shows the note as last read.
+one more call: does it still hold? Raising a note takes a quote, and so does dropping one. The HUD
+drops the note only when the answer says that it no longer holds and quotes the later turns that
+the call was shown. The quote needs a part of at least 12 characters that does not only repeat the
+note or the note's own evidence. Speaker labels and other marks that the HUD adds do not count. A
+dropped note is never shown. It is recorded in the session file as `stale`, with the quote. Any
+other answer keeps the note: no quote, a quote that does not match, an unreadable answer or a
+failed call. If more turns arrive during that call it reads again, up to 3 times, then shows the
+note as last read.
+
+A matching quote shows that the words are in the later turns. It does not show that they settle the
+matter, so a note can still be dropped wrongly. A settled note can also still be shown, for example
+when the person's whole answer was "leave it", which is too short to check.
 
 [`model/HudNote.tla`](model/HudNote.tla) is the lifecycle as a TLA+ model, checked with TLC and
 drawn by pstack's `statechart` skill (0.9.147, 2026-11-27). It covers one problem and one note in
@@ -297,7 +306,9 @@ fixed the problem; the Send step happens at most once; a dropped note was really
 the recheck off (`off.cfg`) TLC breaks the first rule in 3 steps (the observer looks, the agent
 fixes it, the reply arrives), which is the county note. With it on (`on.cfg`) all three hold
 over 20 states. The model leaves out `forward` mode, the 3-read cap and more than one problem at
-a time. Its Send step counts the choice to send, not a request to the model. So it does not show
+a time. It also assumes that the reread judges correctly and quotes what settled the problem, so
+its three rules say nothing about a wrong answer or one whose quote does not match. The chart's
+"no quote from them matches" line is added by hand and is not in the model. Its Send step counts the choice to send, not a request to the model. So it does not show
 that a real note reached the agent, or that a real note cannot be out of date.
 `index.test.ts` replays each path on the real code.
 
@@ -325,7 +336,8 @@ stateDiagram-v2
     s3 --> s4: the reply arrives [when Problem open]
     s3 --> s8: the agent moved on [read the new turns]
     s8 --> s4: it still holds [when Problem open]
-    s8 --> s9: the new turns fixed it [when Agent fixed it]
+    s8 --> s4: no quote from them matches
+    s8 --> s9: the new turns fixed it, and a quote from them matches [when Agent fixed it]
     s4 --> s6: you open it
     s4 --> s7: you send it
     s4 --> s5: you mark it
@@ -335,13 +347,16 @@ stateDiagram-v2
 ```
 
 To draw it again: `node <statechart skill>/scripts/statechart.ts model/HudNote.tla --config
-model/on.cfg --view model/view.mjs --out <new dir>`, and `off.cfg` for the broken path.
+model/on.cfg --view model/view.mjs --out <new dir>`, and `off.cfg` for the broken path. Then add
+the "no quote from them matches" line again.
 
 ## What the observer prompt measures
 
-The prompt that ships is `observer-2026-11-30`. It is `observer-2026-11-28` without the lists of
-earlier notes. No model replay has measured that change, including how often it repeats a note in
-other words. `observer-2026-11-28` is `observer-2026-11-27` with two more
+The prompt that ships is `observer-2026-12-27`. It changes only the recheck, which now asks for a
+quote before it drops a note; the prompt that raises notes is the one in `observer-2026-11-30`.
+No model replay has measured the new recheck. `observer-2026-11-30` is `observer-2026-11-28`
+without the lists of earlier notes. No model replay has measured that change, including how often
+it repeats a note in other words. `observer-2026-11-28` is `observer-2026-11-27` with two more
 fields in each note, `stakes` (who it reaches or what it costs, with the facts that bound it)
 and `decision` (the call only you can make, or none). Both came from marks on two live notes on
 2026-11-27, not from a replay; the numbers below are for `observer-2026-11-27`, and live marks
@@ -398,5 +413,6 @@ The overlay and the menu were driven in a live terminal only on Windows with Pi 
 terminal multiplexer, with scripted model replies and made-up text. No real model was used. That run
 does not show that the notes are useful. `panel.test.ts` renders the panel with a stand-in kit and
 `index.test.ts` answers the menu with scripted picks. The recheck prompt
-was not measured on recorded sessions; one county note is its only evidence.
+was not measured on recorded sessions; one county note is its only evidence. How often a model
+returns a quote that matches has not been measured either, so settled notes may be shown more often.
 `bun test mechanisms` passed on Linux in a Debian container (`oven/bun:1`, bun 1.4.5, 2026-11-27): 350 pass, 0 fail; the consent test skips there because Pi's dist is not installed. Nothing ran on macOS.
