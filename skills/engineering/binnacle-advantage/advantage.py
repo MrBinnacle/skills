@@ -249,7 +249,7 @@ def parse(text: str) -> list[dict]:
     that number as "unsure". The ID depends on version and wording, not on position."""
     changes, version, trail, current, prose, gap, depth, led, level = [], None, [], None, False, False, 3, False, 0
     heads: dict[tuple, list[str]] = {}
-    maybe: list[tuple[str, int, bool]] = []  # the open headings that may be a later release, their level, and whether they read as its title
+    maybe: list[tuple[str, int]] = []  # the open headings that may be a later release, and their level
     unsure = None
     lines = text.splitlines()
     code, _ = code_lines(lines)
@@ -260,8 +260,8 @@ def parse(text: str) -> list[dict]:
         if n not in code and version and (late := number_in(line)) and key(late) > key(version):
             if re.match(r" {1,3}#+\s", line):
                 line = line.strip()
-            elif not re.match(r"\s*(?:[-*+]\s|#)|\s{4}", line) and ALONE.fullmatch(re.sub(r"<[^<>]*>|[^\w\s./,-]|_", " ", line).strip()) and not lines[n - 1].strip():
-                line, alone = f"{'#' * (level + 1)} {line.strip()}", True  # a version on a line of its own is a heading, whatever its style
+            elif not re.match(r"\s*(?:[-*+]\s|#)|\s{4}", line) and ALONE.fullmatch(re.sub(r"<[^<>]*>|[^\w\s./,-]|_", " ", line).strip()) and (not lines[n - 1].strip() or line.startswith(("**", "__", "<"))):
+                line, alone = f"{'#' * level} {line.strip()}", True  # a version on a line of its own is a heading, whatever its style
         leads = current and prose and not re.search("```|~~~", current["text"]) and re.search(r":[*_\s]*$|^\*\*[^*]+\*\*$", current["text"])
         heading, mark, indent = HEADING.match(line), re.match(r"(##+|#(?=\s))\s*(.*)", line), len(line) - len(line.lstrip())
         bullet = re.match(r"[-*+]\s+\S", line.strip()) and indent <= (depth if current and not prose else 3)  # deeper ones are parts of it
@@ -277,11 +277,11 @@ def parse(text: str) -> list[dict]:
             trail, current = [t for t in trail if t[0] < len(mark[1])] + [(len(mark[1]), mark[2].strip("# "))], None
             near = number_in(line)
             title = near and (not version or bool(re.search(re.escape(near) + r"(?:[ab]\d+|rc\d*)?(?:\W*$|\s*[^\w\s])", line)))
-            # Sections can stand at the level of their release, so only another title ends one that reads as a title. "Fixed since 4.9" is none.
+            # Sections can stand at the level of their release, so only a heading that reads as another release's title ends it. "Fixed since 4.9" is none.
             ends = title and not re.search(r"\b(?:since|from|before|after|than|until|for|with)\s+v?" + re.escape(near), line, re.I)
-            maybe = [m for m in maybe if m[1] < len(mark[1]) or m[1] == len(mark[1]) and m[2] and not ends]
+            maybe = [m for m in maybe if m[1] < len(mark[1]) or m[1] == len(mark[1]) and not ends]
             if near and (not version or key(near) > key(version)):
-                maybe.append((near, len(mark[1]), title))
+                maybe.append((near, len(mark[1])))
             unsure = max((number for number, *_ in maybe), key=key, default=None)
             if version or unsure:
                 heads.setdefault((version or unsure, unsure), []).append(trail[-1][1])

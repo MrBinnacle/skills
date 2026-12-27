@@ -472,10 +472,10 @@ class Advantage(unittest.TestCase):
 
     def test_a_settled_part_of_an_older_release_does_not_come_back(self):
         self.log.write_text("## 2.1.0\n- New\n## 2.0.0\n### 3.10 support\n- Runs on 3.10\n### Fixed\n- Old fix\n### 1.9 leftovers\n- Older fix\n", encoding="utf-8")
-        self.assertIn("1 changes, 0 already settled", self.delta("--since", "2.1.0"))
-        self.run_tool("mark", "demo", self.ids()["Runs on"], "irrelevant", "a Python version, not a release")
+        self.assertIn("3 changes, 0 already settled", self.delta("--since", "2.1.0"))  # nothing says that "### Fixed" is not part of a release 3.10
+        self.run_tool("mark", "demo", ",".join(self.ids().values()), "irrelevant", "a Python version, not a release")
         self.run_tool("close", "demo")
-        self.assertIn("latest 2.1.0, looking from 2.1.0\n1 changes, 1 already settled", self.delta())
+        self.assertIn("latest 2.1.0, looking from 2.1.0\n3 changes, 3 already settled", self.delta())
 
     def test_a_version_heading_that_is_not_taken_as_a_release_hides_nothing(self):
         for heading in ("## 5.3 – Faster", "## Version 5.3", "## Release 5.3.0", "#### 5.3.0"):
@@ -510,15 +510,18 @@ class Advantage(unittest.TestCase):
                     self.assertIn("the baseline stays at 5.0", self.run_tool("close", "demo", ok=False))
 
     def test_sections_at_the_level_of_a_nested_release_belong_to_it(self):
-        for heading, section in (("## 5.3", "## Removed"), ("## 5.3 – Faster", "## Fixed since 4.9"), ("## Tool 5.3", "## Removed"), ("**5.3**", "## Removed")):
+        for heading, section in (("## 5.3", "## Removed"), ("## 5.3 – Faster", "## Fixed since 4.9"), ("## Tool 5.3", "## Removed"),
+                                 ("## 5.3 beta", "## Removed"), ("## 5.3 LTS", "## Removed"), ("## Tool 5.3 release notes", "## Removed"), ("## 5.3 beta", "## 5.1 leftovers")):
             with self.subTest(heading):
                 (self.root / "state" / "demo.json").unlink(missing_ok=True)
                 self.log.write_text(f"# 5.0\n- One\n\n{heading}\n\n- Quick\n\n{section}\n- Removed `oldThing`\n\n## 5.2\n- Two\n\n## 4.8\n- Old\n", encoding="utf-8")
                 self.assertIn("\n3 changes", self.delta("--since", "5.0"))
                 listed = json.loads((self.root / "state" / "demo.json").read_text(encoding="utf-8"))["changes"].values()
                 self.assertEqual([c["unsure"] for c in listed if "Removed" in c["text"] or "Two" in c["text"]], ["5.3", "5.2"])
-        self.log.write_text("## 5.0\n### 5.3 support\n- Runs on 5.3\n### Fixed\n- Old\n", encoding="utf-8")
-        self.assertIn("\n1 changes", self.run_tool("delta", "plain", "--changelog", str(self.log), "--since", "5.0", "--against", "none"))
+        for notes in ("## 5.0\n### 5.3 support\n- Runs on 5.3\n### Fixed\n- Old\n", "## 5.0\n- One\n\n**5.3**\n\n- Quick\n\n## Removed\n- Gone\n", "# 5.0\n- One\n**5.3**\n- Quick\n- Gone\n"):
+            (self.root / "state" / "plain.json").unlink(missing_ok=True)
+            self.log.write_text(notes, encoding="utf-8")
+            self.assertIn("\n2 changes", self.run_tool("delta", "plain", "--changelog", str(self.log), "--since", "5.0", "--against", "none"))
         self.log.write_text("# Notes\n## 6.1 highlights\n- New\n## Removed\n- Gone\n\n# 5.0\n- One\n", encoding="utf-8")
         self.assertIn("\n2 changes", self.run_tool("delta", "first", "--changelog", str(self.log), "--since", "5.0", "--against", "none"))
 
