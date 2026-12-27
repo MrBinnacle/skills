@@ -4,6 +4,34 @@ All notable changes to the collection. A release is a delivery event: changed ca
 installed users when a version is released, not on every merge to `main`. See
 [ADR 0002](docs/adr/0002-a-release-is-a-delivery-event.md) for what a version promises.
 
+## v4.4.2 - 2026-12-27
+
+### Patch Changes
+
+- Security: `im-up`, `im-down` and the Pi `session-packet` mechanism now refuse a handoff packet that holds a fine-grained GitHub token, a newer GitHub installation token, an AWS access key id or a Slack token. Before this, such a packet was accepted, and with the branch store it was pushed to origin. If a packet you already pushed may hold one of these, revoke the token, because removing the packet does not make the token safe again. The scan looks for known token shapes only, so a password or a key with no fixed shape still passes.
+
+- Security: Claude could receive text that you were not shown when you approved it. This affects two features, in v4.4.0 and v4.4.1.
+
+  - Tips Anywhere, on Claude Code. A heads-up can repeat text from files or web pages. The mod strips invisible characters before it shows you the note, but it missed some kinds, Unicode variation selectors among them. A note that read "The tests look fine." could carry a hidden sentence, and "Hand to Claude" sent that sentence too.
+  - Memory in the Binnacle HUD, on Claude Code and on Pi. Text that you pasted into a Memory line kept its invisible characters. The question before Send did not show them, and Send gave them to Claude.
+
+  Tips Anywhere could also send words that it had not shown you yet. Details that you opened for one heads-up counted for a later one with the same headline and other details, and `/tips do` handed over a newer heads-up that had just taken the place of the one you were looking at. Now details go to Claude only when those same details were shown, and `/tips do` shows such a newer heads-up first.
+
+  Now the text is cleaned once, before you see it, and that same text is sent. Control characters, invisible and unassigned characters, private-use characters and unusual spaces are removed or become plain spaces. Tips Anywhere also takes a tag that could end the quoted note out before you read it, not after. It also adds a space or a blank line where an app that draws the question as formatted text would leave something out, such as a web comment or the address behind a link. We have not seen an app do this to a question. In three tries Claude did not act on a hidden sentence in a heads-up, and we know of no real note or Memory line that carried one. Memory lines that you drafted before the update are cleaned too. Some emoji can now look plainer, or show as two emoji.
+
+  Action for installed users on Claude Code: run the first command, then the update command for each of these mods that you have, then restart Claude Code. Do the same for our other plugins, such as `mrbinnacle-engineering`.
+
+  ```bash
+  claude plugin marketplace update mrbinnacle-skills
+  claude plugin update tips-anywhere@mrbinnacle-skills
+  claude plugin update binnacle-hud@mrbinnacle-skills
+  ```
+
+  Action for installed users on Pi: run the command that matches your install, then restart every open Pi window. If you have both, run both. `pi update` does not move a version you pinned, such as `@v4.4.1`, and still says that packages are up to date.
+
+  - Installed for all your projects: `pi install git:github.com/MrBinnacle/skills@v4.4.2`
+  - Installed for one project: in that project's folder, `pi install -l git:github.com/MrBinnacle/skills@v4.4.2`. If Pi says that the project is not trusted, add `--approve` only if you know and trust what is in that folder. It lets Pi load the project's own settings and run its extensions for that command.
+
 ## v4.4.1 - 2026-12-27
 
 ### Patch Changes
