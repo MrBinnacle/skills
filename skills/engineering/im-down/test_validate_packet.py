@@ -97,6 +97,32 @@ def secret_cases():
         assert "possible secret detected" not in validator.validate_structure(data, f"{text}\n{word}\n"), word
 
 
+def unknown_config_key_cases():
+    """A misspelled config key may be a check that never runs, so no tool goes on with it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        repo, packet, config = _prepared_repo(tmp, [{"name": "ran", "command": "git tag it-ran"}], None)
+        payload = json.loads(config.read_text(encoding="utf-8"))
+        payload["receiver_check"] = payload.pop("receiver_checks")
+        config.write_text(json.dumps(payload), encoding="utf-8")
+        head = validator.git(repo, "rev-parse", "HEAD")
+        before = sorted(str(path) for path in repo.rglob("*") if ".git" not in path.parts)
+        code, receipt = _receive_receipt(repo, config, packet)
+        assert code == 2 and receipt["verdict"] == "REJECTED", receipt
+        assert 'unknown key "receiver_check"' in receipt["errors"][0], receipt
+        for name in ("close_session.py", "snapshot_state.py"):
+            result = subprocess.run(
+                [sys.executable, str(_pair_script(name)), "--config", str(config), "--repo-root", str(repo),
+                 "--objective", "o", "--next-action", "n", "--purpose", "p"],
+                text=True, capture_output=True,
+            )
+            assert result.returncode == 1, (name, result.stdout, result.stderr)
+            assert "receiver_check" in result.stdout + result.stderr and "Traceback" not in result.stderr, (name, result.stderr)
+        after = sorted(str(path) for path in repo.rglob("*") if ".git" not in path.parts)
+        assert before == after and validator.git(repo, "rev-parse", "HEAD") == head, "a refused config changed the repository"
+    example = json.loads((HERE / "CONFIG.example.json").read_text(encoding="utf-8"))
+    validator.require_known_keys({**example, "receiver_check_cache": "x"})  # control: every documented key
+
+
 def check_timeout_cases():
     """A hung check ends at the limit with exit 124, and its child ends with it."""
     assert validator.CHECK_TIMEOUT_S == 600
@@ -2120,6 +2146,7 @@ if __name__ == "__main__":
     placeholder_cases()
     lint_cases()
     secret_cases()
+    unknown_config_key_cases()
     repository_cases()
     close_commit_cases()
     claimed_head_cases()
@@ -2164,7 +2191,7 @@ if __name__ == "__main__":
               "cache-close-shared, "
               "cache-atomic, cache-path-confined, utf8-output, utf8-git-output, "
               "utf8-snapshot, utf8-close-git, check-timeout, "
-              "revision-binding, cache-binding, cache-after-move, move-then-undo, cache-version, producer-revision")
+              "revision-binding, cache-binding, cache-after-move, move-then-undo, cache-version, producer-revision, unknown-config-key")
     # no-drift appears in the pass roster only when parity was actually
     # compared; a single-card install reports NOT VERIFIED above instead.
     print(roster + ", no-drift" if parity_verified else roster)

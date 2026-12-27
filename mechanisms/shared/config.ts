@@ -1,5 +1,6 @@
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 
 export const CONFIG_PATH = join(".pi", "engineering-env.json");
 
@@ -17,6 +18,9 @@ export const DEFAULT_CHECK_COMMANDS: readonly string[] = [
   "^(make|just) (test|check|lint)\\b",
   "^pre-commit run\\b",
 ];
+
+/** Every top-level key of the file. Another key is reported: it may be a misspelled check. */
+const KEYS: readonly string[] = ["checkCommands", "checks", "sessionPacket", "reviewer"];
 
 export interface Config {
   checkCommands: readonly string[];
@@ -67,16 +71,66 @@ export function inspectPolicy(path: string): "absent" | "file" | string {
 export type ConfigResult = { ok: true; config: Config; ignored?: string } | { ok: false; error: string };
 
 /**
+ * The directory whose config applies when Pi starts in `cwd`: the repository root. A root without
+ * the file leaves `cwd`'s own file in force.
+ */
+export function configRoot(cwd: string): string {
+  const start = resolve(cwd);
+  const has = (dir: string) => inspectPolicy(join(dir, CONFIG_PATH)) !== "absent";
+  for (let root = start; ; root = dirname(root)) {
+    if (existsSync(join(root, ".git"))) return !has(root) && has(start) ? start : root;
+    if (root === dirname(root)) return start;
+  }
+}
+
+/**
+ * Whether Pi has a saved decision to trust `root`: the nearest one at or above it, as Pi reads
+ * its own `trust.json` (Pi 1.11.0). A file that cannot be read holds no decision.
+ */
+function trustSaved(root: string): boolean {
+  const fold = (path: string) => (process.platform === "win32" ? path.toLowerCase() : path);
+  try {
+    const agentDir = process.env.PI_CODING_AGENT_DIR?.replace(/^~(?=$|[\\/])/, homedir()) || join(homedir(), ".pi", "agent");
+    const saved = Object.entries(JSON.parse(readRegularFile(join(agentDir, "trust.json"))));
+    for (let at = realpathSync.native(root); ; at = dirname(at)) {
+      const here = saved.filter(([path, decision]) => typeof decision === "boolean" && fold(path) === fold(at));
+      if (here.length > 0) return here.every(([, decision]) => decision);
+      if (at === dirname(at)) return false;
+    }
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a config that was not applied in full certainly names no reviewer. A key this file does
+ * not know may be a misspelled `reviewer`.
+ */
+export function namesNoReviewer(raw: unknown): boolean {
+  return typeof raw === "object" && raw !== null && !Array.isArray(raw) &&
+    Object.keys(raw).every((key) => key !== "reviewer" && KEYS.includes(key));
+}
+
+/**
+ * The config that applies when Pi starts in `cwd` (see `configRoot`). `ignored` says what was not
+ * applied: the whole file, or one key.
+ *
  * Pi reports a project trusted, without asking, when it holds nothing Pi gates (Pi 1.5.0).
  * Requiring `.pi/settings.json`, which Pi gates, means the trust covers a decision someone made.
+ * `piTrusted` speaks for `cwd` alone, so a root above it also needs its own saved decision.
  */
-export function loadConfig(projectRoot: string, piTrusted: boolean): ConfigResult {
-  const path = join(projectRoot, CONFIG_PATH);
+export function loadConfig(cwd: string, piTrusted: boolean): ConfigResult {
+  const root = configRoot(cwd);
+  const below = root !== resolve(cwd);
+  const path = join(root, CONFIG_PATH);
   const defaults = { checkCommands: DEFAULT_CHECK_COMMANDS };
   const entry = inspectPolicy(path);
   if (entry === "absent") return { ok: true, config: defaults };
-  if (!existsSync(join(projectRoot, ".pi", "settings.json"))) {
+  if (!existsSync(join(root, ".pi", "settings.json"))) {
     return { ok: true, config: defaults, ignored: `${CONFIG_PATH} ignored: the project has no .pi/settings.json. These mechanisms need it, because without a file Pi gates, Pi reports the project trusted without asking. Add .pi/settings.json ({} is enough), then trust the project with /trust and restart Pi, or run pi with -a.` };
+  }
+  if (below && !(piTrusted && trustSaved(root))) {
+    return { ok: true, config: defaults, ignored: `${CONFIG_PATH} ignored: Pi runs in a subfolder, and Pi has no saved decision to trust the repository root. Start Pi in ${root}, or trust the project there once with /trust and then restart Pi here.` };
   }
   if (!piTrusted) {
     return { ok: true, config: defaults, ignored: `${CONFIG_PATH} ignored: Pi does not trust this project. Trust it with /trust and restart Pi, or run pi with -a to trust it for one command.` };
@@ -133,5 +187,12 @@ export function loadConfig(projectRoot: string, piTrusted: boolean): ConfigResul
     config.sessionPacket = sp as Record<string, unknown>;
   }
   if (obj.reviewer !== undefined) config.reviewer = obj.reviewer;
-  return { ok: true, config };
+
+  const notes = Object.keys(obj).filter((key) => !KEYS.includes(key))
+    .map((key) => `${CONFIG_PATH}: unknown key ${JSON.stringify(key)} was not applied; known keys: ${KEYS.join(", ")}. Correct it or remove it.`);
+  const second = join(resolve(cwd), CONFIG_PATH);
+  if (below && inspectPolicy(second) !== "absent") {
+    notes.push(`${second} was not applied: the file at the repository root applies. Move what you need into ${path}, then delete this one.`);
+  }
+  return notes.length > 0 ? { ok: true, config, ignored: notes.join(" ") } : { ok: true, config };
 }

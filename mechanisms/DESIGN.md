@@ -47,6 +47,19 @@ extensions honour the file only when Pi trusts the project (`ctx.isProjectTruste
 holds only this file, `isProjectTrusted()` is `true` and
 nobody was asked (Pi 1.5.0, checked 2026-11-13 with `pi -p` and a probe extension).
 
+The file is read at the repository root (the nearest folder with a `.git`), also when Pi starts in a
+subfolder. There `isProjectTrusted()` speaks for the subfolder alone, so the root must also have a
+saved trust decision of its own in Pi's `trust.json` (Pi 1.11.0, read from its source 2026-12-27).
+Trusting the root once with `/trust` saves it. `pi -a` in a subfolder does not, so the file is
+ignored there with a notice. A root without the file leaves the subfolder's own file in force, as
+before. When both have one, the root's applies and a notice names the other. The reviewer is
+stricter: with a file at the root, it refuses to run from a subfolder.
+
+A top-level key the extensions do not know, such as `check` or `Reviewer`, gets a notice that names
+it, because it may be a misspelled check. The gate goes on with the rest of the file. The packet
+commands refuse, and so does the reviewer. An unknown key inside `sessionPacket` refuses the packet
+commands too.
+
 An ignored file gives the defaults and one notice naming the remedy: add `.pi/settings.json`
 (`{}` is enough), then trust the project with `/trust` and restart Pi, because Pi applies a saved
 trust decision to later processes, or run `pi -a` for one command. The gate
@@ -115,7 +128,8 @@ Declared checks also register the `run_check` tool. It takes a check name, runs 
 command through `ctx.executeTool("bash")`, and so goes through Pi's validation, `tool_call`
 hooks and permission checks. The gate credits the nested bash call, not `run_check`. Typing the
 exact command into the shell gets the same credit. Every other shell command still runs
-normally; it just does not count as a check. The one nudge per run is unchanged, and it names `run_check`
+normally; it just does not count as a check. When Pi starts in a subfolder, the declared command is
+`cd '<root>' && <command>`, because the check belongs to the repository root. The one nudge per run is unchanged, and it names `run_check`
 and the declared checks. A project without `checks` keeps the pattern behaviour above, limits included. `node mechanisms/verify-gate/host-check.mjs` runs these cases on Pi's
 real agent loop with scripted replies: pass, failure, timeout, an edit during and after
 the check, a hidden exit status, a rewritten command, a forged receipt, an unknown name, an

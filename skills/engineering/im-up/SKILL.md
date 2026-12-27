@@ -66,6 +66,7 @@ Reject when one condition is true:
 - A verified path or commit probe fails.
 - A verified claim carries a `command` probe the config does not authorise.
 - A trusted receiver check fails, or a weekly recheck disagrees with its cached verdict.
+- The config holds a key that no tool reads. It may be a misspelled check.
 - The packet contains an unfinished marker or possible secret.
 - The next action exceeds the declared scope.
 - The configured durable state file is missing or unreadable.

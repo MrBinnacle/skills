@@ -33,6 +33,10 @@ SECRET_PATTERNS = [
     re.compile(r"(?:xox[a-z]|xapp)-[0-9]+-[A-Za-z0-9-]{20,}"),
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
 ]
+CONFIG_KEYS = (
+    "packet_dir", "state_file", "receiver_checks", "trusted_probe_commands",
+    "close_commit", "wake_conditions", "receiver_check_cache",
+)
 SCAFFOLD_MARKER = "__REQUIRED__"
 PLACEHOLDER_TOKENS = ("TODO", "TBD")
 LIST_PREFIX = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+|>\s*)*")
@@ -235,6 +239,17 @@ def trusted_commands(config: dict | None) -> set[str]:
     }
     commands.update(config.get("trusted_probe_commands", []))
     return commands
+
+
+def require_known_keys(config: dict) -> None:
+    """Refuse a config with a key no tool reads: a misspelled check would never run."""
+    unknown = sorted(set(config) - set(CONFIG_KEYS))
+    if unknown:
+        names = ", ".join(json.dumps(key) for key in unknown)
+        raise PacketError(
+            f"config has the unknown key {names}; known keys: {', '.join(CONFIG_KEYS)}. "
+            "Correct it or remove it."
+        )
 
 
 def lint_receiver_checks(config: dict) -> list[str]:
@@ -903,6 +918,7 @@ def main() -> int:
             loaded = json.loads(args.config.read_text(encoding="utf-8"))
             if not isinstance(loaded, dict):
                 raise PacketError("config must be a JSON object")
+            require_known_keys(loaded)
             config = loaded
             notes.extend(lint_receiver_checks(config))
         if args.mode == "produce" and not container_errors(data):

@@ -109,6 +109,8 @@ export function createGate(
   checkCommands: readonly string[],
   projectRoot?: string,
   checks?: Readonly<Record<string, string>>,
+  /** Where a tool's relative path starts: the folder Pi runs in, which may lie below the root. */
+  cwd = projectRoot,
 ): Gate {
   const patterns = checkCommands.map((p) => new RegExp(p));
   const declared = checks ? new Set(Object.values(checks)) : undefined;
@@ -162,7 +164,7 @@ export function createGate(
       const receipt = toolName === "edit" || toolName === "write" ? fusionReceipt(details) : undefined;
       if ((toolName === "edit" || toolName === "write") && (!isError || receipt)) {
         const path = String(input.path);
-        if (projectRoot === undefined || underRoot(projectRoot, path)) {
+        if (projectRoot === undefined || underRoot(projectRoot, resolve(cwd!, path))) {
           const prior = unchecked.get(path);
           unchecked.set(path, ++seq);
           // SoL-Pi runs a fused follow-up after its mutation, inside the mutation's call. Its

@@ -1,9 +1,10 @@
 import { describe, expect } from "bun:test";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import extension from "./index";
-import { fillScaffold, git, GIT_TIMEOUT, makeRemote, makeRepo, nodeExec, test } from "./testkit";
+import { fillScaffold, git, GIT_TIMEOUT, makeRemote, makeRepo, nodeExec, ownTempDir, test } from "./testkit";
 
 type Handler = (...args: any[]) => any;
 
@@ -179,6 +180,46 @@ describe("session-packet adapter", () => {
     expect(existsSync(join(root, "planted-marker"))).toBe(false);
     expect(sent).toEqual([]);
     expect(notes).toEqual([{ level: "error", message: expect.stringContaining("Pi does not trust this project") }]);
+  }, GIT_TIMEOUT);
+
+  test("from a subfolder the root's receiverChecks are never skipped: they run when the root is trusted, else the close refuses", async () => {
+    const { root } = await makeRepo();
+    writeConfig(root, { receiverChecks: [{ name: "red", command: "exit 1" }] });
+    mkdirSync(join(root, "web"));
+    const agentDir = mkdtempSync(join(tmpdir(), "pi-agent-"));
+    ownTempDir(agentDir);
+    const before = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    try {
+      const { commands, sent } = fakePi();
+      const { ctx, notes } = fakeCtx(join(root, "web"));
+      await commands.get("packet-close")!("Ship", ctx);
+      expect(notes[0]?.message).toContain("Start Pi in");
+      writeFileSync(join(agentDir, "trust.json"), JSON.stringify({ [realpathSync.native(root)]: true }));
+      await commands.get("packet-close")!("Ship", ctx);
+      expect(notes[1]?.message).toContain("a receiver check is red");
+      expect(sent).toEqual([]);
+      expect(existsSync(join(root, ".pi", "session-packets"))).toBe(false);
+    } finally {
+      if (before === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = before;
+    }
+  }, GIT_TIMEOUT);
+
+  test("a misspelled key refuses the close and the open: the check it meant would not run", async () => {
+    const { root } = await makeRepo();
+    const { commands, sent } = fakePi();
+    const { ctx, notes } = fakeCtx(root);
+    for (const command of ["packet-close", "packet-open"]) {
+      writeConfig(root, { receiverCheck: [{ command: "exit 1" }] });
+      await commands.get(command)!("Ship", ctx);
+      expect(notes.at(-1)?.level).toBe("error");
+      expect(notes.at(-1)?.message).toContain('unknown key "receiverCheck"');
+      writeFileSync(join(root, ".pi", "engineering-env.json"), JSON.stringify({ sessionPackets: { receiverChecks: [] } }));
+      await commands.get(command)!("Ship", ctx);
+      expect(notes.at(-1)?.message).toContain('unknown key "sessionPackets"');
+    }
+    expect(sent).toEqual([]);
   }, GIT_TIMEOUT);
 
   test("in an untrusted project /packet-open runs no receiverCheck on an existing packet and refuses with the notice", async () => {

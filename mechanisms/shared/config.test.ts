@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_CHECK_COMMANDS, loadConfig, readRegularFile } from "./config";
+import { configRoot, DEFAULT_CHECK_COMMANDS, loadConfig, namesNoReviewer, readRegularFile } from "./config";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -128,3 +128,89 @@ describe("loadConfig", () => {
   });
 });
 
+/** Run `body` with Pi's saved trust decisions set to `saved`: a path to true, false or null. */
+function withSavedTrust<T>(saved: unknown, body: () => T): T {
+  const agentDir = mkdtempSync(join(tmpdir(), "pi-agent-"));
+  roots.push(agentDir);
+  if (saved !== undefined) writeFileSync(join(agentDir, "trust.json"), typeof saved === "string" ? saved : JSON.stringify(saved));
+  const before = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  try {
+    return body();
+  } finally {
+    if (before === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = before;
+  }
+}
+
+describe("Pi started in a subfolder of the repository", () => {
+  const packetOnly = JSON.stringify({ sessionPacket: { dir: "packets" } });
+  const applied = { ok: true, config: { checkCommands: DEFAULT_CHECK_COMMANDS, sessionPacket: { dir: "packets" } } };
+
+  function repository(config?: string, piSettings = true) {
+    const root = realpathSync.native(project(config, piSettings));
+    mkdirSync(join(root, ".git"));
+    const sub = join(root, "web", "src");
+    mkdirSync(sub, { recursive: true });
+    return { root, sub };
+  }
+
+  test("the root's file applies when the root itself has a saved trust decision", () => {
+    const { root, sub } = repository(packetOnly);
+    expect(withSavedTrust({ [root]: true }, () => loadConfig(sub, true))).toEqual(applied);
+    // As in Pi, the nearest decision at or above the root counts, and null is no decision.
+    expect(withSavedTrust({ [join(root, "..")]: true, [root]: null }, () => loadConfig(sub, true))).toEqual(applied);
+    expect(withSavedTrust({ [root]: true }, () => loadConfig(root, true))).toEqual(applied);
+  });
+
+  test("Pi's answer for the subfolder does not vouch for the root: without a saved decision the file is ignored, with a notice", () => {
+    const { root, sub } = repository(packetOnly);
+    const notes = [undefined, {}, { [root]: false }, { [sub]: true }, { [root]: "true" }, { [root]: false, [join(root, "..")]: true }, "{not json"]
+      .map((saved) => withSavedTrust(saved, () => loadConfig(sub, true)));
+    for (const result of notes) expect(result).toEqual({ ...defaults, ignored: expect.stringContaining(`Start Pi in ${root}`) });
+    // And a folder Pi does not trust is not trusted through its parent.
+    expect(withSavedTrust({ [root]: true }, () => loadConfig(sub, false))).toEqual({ ...defaults, ignored: expect.stringContaining("trust") });
+  });
+
+  test("the root still needs .pi/settings.json", () => {
+    const { root, sub } = repository(packetOnly, false);
+    expect(withSavedTrust({ [root]: true }, () => loadConfig(sub, true))).toEqual({ ...defaults, ignored: expect.stringContaining("no .pi/settings.json") });
+  });
+
+  test("a second file in the subfolder is reported, never silently dropped", () => {
+    const { root, sub } = repository(packetOnly);
+    mkdirSync(join(sub, ".pi"));
+    writeFileSync(join(sub, ".pi", "engineering-env.json"), JSON.stringify({ checks: { test: "npm test" } }));
+    expect(withSavedTrust({ [root]: true }, () => loadConfig(sub, true))).toEqual({ ...applied, ignored: expect.stringContaining(join(sub, ".pi", "engineering-env.json")) });
+  });
+
+  test("a subfolder's file still applies there when the root has none", () => {
+    const { root, sub } = repository();
+    mkdirSync(join(sub, ".pi"));
+    writeFileSync(join(sub, ".pi", "engineering-env.json"), packetOnly);
+    writeFileSync(join(sub, ".pi", "settings.json"), "{}");
+    expect(withSavedTrust(undefined, () => loadConfig(sub, true))).toEqual(applied);
+    expect(configRoot(sub)).toBe(sub);
+    expect(configRoot(root)).toBe(root);
+    expect(configRoot(join(root, "web"))).toBe(root);
+  });
+
+  test("a repository inside the repository is its own project", () => {
+    const { root, sub } = repository(packetOnly);
+    writeFileSync(join(sub, ".git"), "gitdir: elsewhere\n"); // a submodule or worktree has a file here
+    expect(withSavedTrust({ [root]: true }, () => loadConfig(sub, true))).toEqual(defaults);
+  });
+});
+
+describe("a key the file does not have", () => {
+  test.each(["check", "Reviewer", "sessionpacket"])("%s is reported by name, and the rest of the file still applies", (key) => {
+    const result = loadConfig(project(JSON.stringify({ checkCommands: ["^make verify$"], [key]: {} })), true);
+    expect(result).toEqual({ ok: true, config: { checkCommands: ["^make verify$"] }, ignored: expect.stringContaining(`unknown key "${key}"`) });
+  });
+
+  test("only a file made of known keys, none of them reviewer, certainly names no reviewer", () => {
+    expect(namesNoReviewer({ checks: {}, sessionPacket: {} })).toBe(true);
+    expect(namesNoReviewer({})).toBe(true);
+    for (const raw of [{ reviewer: {} }, { Reviewer: {} }, { checks: {}, reveiwer: {} }, [], null, undefined, "x"]) expect(namesNoReviewer(raw)).toBe(false);
+  });
+});

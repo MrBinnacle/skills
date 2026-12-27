@@ -29,6 +29,10 @@ export interface PacketConfig {
 
 export type PacketConfigResult = { ok: true; config: PacketConfig } | { ok: false; error: string };
 
+const KEYS: readonly string[] = [
+  "dir", "receiverChecks", "trustedProbeCommands", "closeCommit", "wakeConditions", "headPolicy", "chain", "store",
+];
+
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((v) => typeof v === "string");
 }
@@ -42,6 +46,11 @@ export function parseSessionPacketConfig(raw: Record<string, unknown> | undefine
   const section = raw ?? {};
   const config: PacketConfig = { dir: DEFAULT_DIR, receiverChecks: [], trustedProbeCommands: [], wakeConditions: [] };
 
+  // A misspelled key may be a check that then never runs, so it is refused.
+  const unknown = Object.keys(section).filter((key) => !KEYS.includes(key));
+  if (unknown.length > 0) {
+    return { ok: false, error: `sessionPacket has the unknown key ${unknown.map((key) => JSON.stringify(key)).join(", ")}; known keys: ${KEYS.join(", ")}. Correct it or remove it.` };
+  }
   if (section.dir !== undefined) {
     if (typeof section.dir !== "string" || section.dir === "") return fail("dir", "must be a non-empty string");
     config.dir = section.dir;

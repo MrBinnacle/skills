@@ -208,6 +208,11 @@ An unlisted command probe rejects the packet. An unexecuted probe cannot support
 the word `verified`, so the claim must move to `unverified` with a source, or the
 owner must authorise the command in the config.
 
+## Unknown config keys
+
+A key that no tool reads, such as `receiver_check` for `receiver_checks`, refuses
+the close and the open. The check it meant would never run.
+
 ## Receiver checks must be able to fail
 
 Each command in `receiver_checks` must return a non-zero exit code when the

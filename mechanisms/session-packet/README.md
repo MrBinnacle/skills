@@ -32,7 +32,9 @@ packet opened here) was not tested end to end; the Python fixtures pass the stru
    `sh` on PATH. Pi's `shellPath` setting is not read. Python's `shell=True` uses `cmd.exe`.
 6. **Receive mode needs a `sessionPacket` section** in `.pi/engineering-env.json`. This replaces
    Python's `--config`. The section may be empty (`{}`). The file is read only when Pi trusts the
-   project and `.pi/settings.json` exists; [DESIGN.md](../DESIGN.md), "Project config", says why. The unclaimed-HEAD check is on unless
+   project and `.pi/settings.json` exists; [DESIGN.md](../DESIGN.md), "Project config", says why, and
+   how it is found when Pi starts in a subfolder. Both commands refuse while the file is ignored or
+   holds an unknown key, because a check it declares would not run. The unclaimed-HEAD check is on unless
    `chain` is on, because the packet store always has a value (default: the directory
    `.pi/session-packets`).
 7. **An unreadable packet** (no markers, bad JSON, git failure) returns `{verdict, errors}` only.

@@ -235,6 +235,10 @@ def main() -> int:
             raise CloseError({"error": f"config unreadable: {exc}"}) from exc
         if not isinstance(config, dict):
             raise CloseError({"error": "config must be a JSON object"})
+        try:
+            validator.require_known_keys(config)
+        except validator.PacketError as exc:
+            raise CloseError({"error": str(exc)}) from exc
         if "packet_dir" not in config:
             raise CloseError({"error": "config lacks packet_dir key"})
 
