@@ -22,9 +22,14 @@ REQUIRED = [
     "skills_dispatched", "objective", "next_action", "scope", "blockers",
     "wake_conditions", "failed_approaches", "claims", "references",
 ]
+# Published token shapes. Keep the same list in mechanisms/session-packet/packet.ts.
 SECRET_PATTERNS = [
     re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}"),
     re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),
+    re.compile(r"github_pat_[A-Za-z0-9]{22}"),
+    re.compile(r"ghs_[0-9]+_eyJ[A-Za-z0-9_-]{10,}"),
+    re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])"),
+    re.compile(r"(?:xox[a-z]|xapp)-[0-9]+-[A-Za-z0-9-]{20,}"),
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
 ]
 SCAFFOLD_MARKER = "__REQUIRED__"

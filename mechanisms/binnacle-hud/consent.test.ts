@@ -408,6 +408,33 @@ async function carried(window: any, line: string) {
   return copies(agentCalls(from)[0]!, line);
 }
 
+test.skipIf(!found)("the agent gets exactly the Memory lines the question drew, whatever hidden characters the draft was pasted with", async () => {
+  const hidden = String.fromCodePoint(0xe0041, 0xe0141, 0xfe0f, 0x200b, 0x202e, 0x3164, 0x2800, 0xe000, 0x378, 0x2028);
+  const { first: window } = await opened("hidden");
+  await window.prompt(`/hud add HIDE-1 ship${hidden} it${hidden}`);
+  // A draft saved by an older version is read back from the file.
+  window.sessionManager.appendCustomEntry("binnacle-hud", { k: "draft", lines: [...hud(window).findLast((d: any) => d.k === "draft").lines, `HIDE-2 then${hidden} rest`, hidden] });
+  let drawn: string[] = [];
+  onQuestion = (open) => new Promise((done) => {
+    const question = open({ terminal: { rows: 60, columns: 100 } }, { fg: (_: string, t: string) => t, bold: (t: string) => t }, undefined, done);
+    question.focused = true;
+    drawn = question.render(100);
+    question.handleInput("\r");
+  });
+  try {
+    await window.prompt("/hud send");
+  } finally {
+    onQuestion = undefined;
+  }
+  const seen = drawn.map((l) => l.replace(/\x1b\[[0-9;]*m/g, "").match(/- HIDE-.*/)?.[0].trimEnd().replace(/\s*[│|]$/, "").trimEnd()).filter(Boolean);
+  expect(seen).toEqual(["- HIDE-1 ship it", "- HIDE-2 then rest"]);
+  const mark = calls.length;
+  agentScript = [say("Ok.")];
+  await window.prompt("What did I approve?");
+  expect(memoryIn(agentCalls(mark)[0]!).split("\n").filter((l) => l.startsWith("- "))).toEqual(seen as string[]);
+  window.dispose();
+});
+
 test.skipIf(!found)("a Send lasts until the window's session starts again: a reload, a reopened file, a copy and a resume each need a new Send", async () => {
   const line = "BOUND-a1 approved line";
   const { SessionManager, store, first } = await opened("bound");

@@ -78,11 +78,13 @@ export function fold(all: readonly EntryLike[], branch: readonly EntryLike[]): S
     else if (r.k === "mark") s.notes = s.notes.map((n) => (n.key === r.key ? { ...n, mark: r.mark } : n));
     else if (r.k === "reviewed") s.reviewedUpTo = r.upTo;
   }
-  for (const r of records(branch)) if (r.k === "draft") s.draft = r.lines.slice(0, MEMORY_MAX);
+  for (const r of records(branch)) if (r.k === "draft") s.draft = r.lines.map(visible).filter((l) => l.trim()).slice(0, MEMORY_MAX);
   return s;
 }
 
-export const clip = (text: string) => Array.from(text.trim()).slice(0, TEXT_MAX).join("");
+/** Memory as the person can read it. Pasted text can hold characters no screen draws, and the agent reads them, so the draft, the question and the request all hold this form. */
+export const visible = (text: string) => text.replace(/(?![\n\t])[\p{C}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\u2800]/gu, "").replace(/[^\S\n\t]/g, " ");
+export const clip = (text: string) => Array.from(visible(text).trim()).slice(0, TEXT_MAX).join("");
 export const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 const hhmm = (at: number) => new Date(at).toTimeString().slice(0, 5);

@@ -343,3 +343,8 @@ test('/clear then /resume with no prompt between claims nothing', async ($, on) 
   await $.session.end({ reason: 'resume', sessionId: 's', resume: { id: 's' } } as never)
   claimsNothing(JSON.stringify(await shown($)))
 })
+
+test('a line approved before this version reaches Claude without its hidden characters', async ($, on) => {
+  await start($, on, { approved: { lines: ['ship\u{e0141}\u200b it'], at: NOW } })
+  expect((await section($)).text).toMatch(/:\nship it(\n|$)/)
+})

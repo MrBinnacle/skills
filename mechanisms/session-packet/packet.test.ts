@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test";
-import { extract, lintReceiverChecks, validateRecordedChecks, validateStructure } from "./packet";
+import { extract, lintReceiverChecks, publishScan, validateRecordedChecks, validateStructure } from "./packet";
 import { fixture, renderPacket, test } from "./testkit";
 
 describe("extract", () => {
@@ -74,6 +74,33 @@ describe("validateStructure field rules", () => {
   test("a possible secret is rejected", () => {
     const text = fixture("fixture-clean.md") + "\nkey ghp_abcdefghijklmnopqrstuvwxyz0123\n";
     expect(validateStructure(extract(text), text)).toContain("possible secret detected");
+  });
+
+  // Built from pieces, so no token-shaped string is committed.
+  const letters = "Abcdefghij0123456789KLMNOPqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  test.each([
+    ["a fine-grained GitHub token", ["github", "pat", letters.slice(0, 22), letters.slice(0, 59)].join("_")],
+    ["a GitHub installation token that carries a JWT", ["ghs", "123456", "eyJ" + letters.slice(0, 30)].join("_")],
+    ["an AWS access key id", "AKIA" + "Q7ZX".repeat(4)],
+    ["an AWS temporary key id", "ASIA" + "Q7ZX".repeat(4)],
+    ["a Slack bot token", ["xoxb", "123456789012", "123456789012", letters.slice(0, 24)].join("-")],
+    ["a Slack user token", ["xoxp", "123456789012", "123456789012", "123456789012", "0a1b2c3d".repeat(4)].join("-")],
+    ["a Slack app token", ["xapp", "1", "A0123456789", "1234567890123", "0a1b2c3d".repeat(8)].join("-")],
+  ])("%s is a secret for the validator and for the store's scan", (_what, token) => {
+    const text = `${fixture("fixture-clean.md")}\nthe key is ${token}.\n`;
+    expect(validateStructure(extract(text), text)).toContain("possible secret detected");
+    expect(publishScan(`key=${token}\n`)).toContain("possible secret detected");
+  });
+
+  test("names, hashes and ids that only resemble a token are not secrets", () => {
+    const words = [
+      ["github", "pat", "rotation_schedule_for_the_release_job"].join("_"), "github_pat_", "ghs_123456_summary_of_the_run",
+      "0123456789abcdef".repeat(4), "0123456789ABCDEF".repeat(4), "AKIA is the prefix of an AWS key id", "X" + "AKIA" + "Q7ZX".repeat(4), "AKIA" + "Q7ZX".repeat(4) + "Z",
+      "arn:aws:iam::123456789012:role/release", "xoxb-token-rotation-runbook-for-the-team", "xapp-1-of-2", "20260101T000000Z-sound",
+    ];
+    const text = `${fixture("fixture-clean.md")}\n${words.join("\n")}\n`;
+    expect(validateStructure(extract(text), text)).not.toContain("possible secret detected");
+    expect(publishScan(words.join("\n"))).toEqual([]);
   });
 
   test("sk- inside a word is not a secret; a bare sk- key still is", () => {

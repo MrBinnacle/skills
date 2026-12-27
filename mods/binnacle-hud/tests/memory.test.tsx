@@ -1,5 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
+import { visible } from '../hooks/register'
+
 // Memory: the draft and the approved snapshot are two values, and only a
 // confirmed Send gives Claude the lines. Claude reads the snapshot.
 
@@ -342,3 +344,45 @@ for (const [label, change, isFocused, offered] of [
     expect((await shown(ui)).includes('"edit-log-0"')).toBe(offered)
   })
 }
+
+// Consent: the person approves the lines the question shows, so Claude must get those and no other text.
+const HIDDEN_KINDS: Record<string, string> = {
+  control: '\u0007\u001b\u007f\u0085', format: '\u200b\u200d\u2060\ufeff\u00ad\u202e\u2066', tag: String.fromCodePoint(0xe0041, 0xe007f),
+  selector: '\ufe0f' + String.fromCodePoint(0xe0141, 0xe01ef), filler: '\u115f\u3164\uffa0\u034f\u17b4', braille: '\u2800',
+  separator: '\u2028\u2029', private: '\ue000' + String.fromCodePoint(0xf0041, 0x10fffd), unassigned: '\u0378' + String.fromCodePoint(0xe0fff), surrogate: '\ud800',
+}
+for (const [kind, hidden] of Object.entries({ ...HIDDEN_KINDS, 'every kind': Object.values(HIDDEN_KINDS).join('x'), 'odd spaces': '\u00a0\u2003\u3000' })) {
+  test(`Claude gets exactly the Memory lines the question showed: ${kind}`, async ($, on) => {
+    // One line drafted by an older version, one by this one.
+    const store: Store = { memory: [`ship${hidden} it`, { id: 'b', text: `then${hidden} rest` }] }
+    const asked: string[] = []
+    await start($, on, store, () => 'Send', asked)
+    const ui = await $.ui.mount(pane())
+    await ui.press({ key: 'k-s' })
+    const seen = asked[0]!.split('\n').filter(l => l.startsWith('- ')).map(l => l.slice(2))
+    expect(seen.length).toBe(2)
+    expect(store.approved.lines).toEqual(seen)
+    expect(/[\p{C}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\u2800]|[^\S ]/u.test(seen.join(''))).toBe(false)
+  })
+}
+
+test('Memory keeps what a person can read: new lines, tabs, accents, other scripts and emoji', () => {
+  const text = 'caf\u00e9\n\t\u4f60\u597d  e\u0301 \u{1f600}'
+  expect(visible(text)).toBe(text)
+})
+
+test('a pasted line and a thought are drafted without their hidden characters, and one that is only hidden is not drafted', async ($, on) => {
+  const hidden = '\u{e0141}\u200b\u3164'
+  const store: Store = { memory: [], log: [thought(`thought${hidden}`)], typed: '' }
+  await start($, on, store)
+  const ui = await $.ui.mount(pane())
+  await ui.press({ key: 'k-p' })
+  let again = await redraw($, ui)
+  expect(await again.find({ key: 'k-p' })).toBeUndefined()
+  for (const text of [`pasted${hidden}`, hidden]) {
+    store.typed = text
+    again = await redraw($, again)
+    await again.press({ key: 'k-a' }).catch(() => undefined)
+  }
+  expect(store.memory.map((l: any) => l.text)).toEqual(['thought', 'pasted'])
+})
