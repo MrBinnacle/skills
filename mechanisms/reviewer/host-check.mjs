@@ -339,6 +339,13 @@ await scenario("untrusted project whose policy file configures no reviewer: defa
     (r) => want([one(r).status === "nominal", `all three refused (${one(r).status})`]));
 }
 
+for (const [name, attributes, status] of [["a text file git keeps out of the diff: degraded and named", "*.js -diff\n", "degraded"], ["control: the attribute is on another file type", "*.txt2 -diff\n", "nominal"]]) {
+  const p = repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) });
+  writeFileSync(join(p.cwd, ".gitattributes"), attributes);
+  await scenario(name, p, { "openai/rev": honest() }, {},
+    (r) => want([one(r).status === status, `${status} (${one(r).status})`], [!!one(r).statusReason?.includes("calc.js") === (status === "degraded"), `reason: ${one(r).statusReason}`]));
+}
+
 await scenario("ignored files are not in the reviewer's copy", repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) }),
   { "openai/rev": (c) => toolResults(c) === 0 ? call("read", { path: "secret.env" }) : submit([], lastToolText(c).includes("do-not-send") ? "degraded" : "nominal") }, {},
   (r) => want([one(r).status === "nominal", "secret not readable in the copy"]));
