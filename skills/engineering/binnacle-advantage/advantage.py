@@ -185,33 +185,79 @@ def read_changelog(source: str) -> str:
         sys.exit(f"Could not read the changelog at {source} ({reason}). {fix} Nothing was changed.")
 
 
+def code_lines(lines: list[str]) -> tuple[set[int], str]:
+    """The lines that stand in a code block, and what is unsure about them, or nothing. A block with no end is not one: its
+    lines are read as notes, so it cannot hide the releases after it."""
+    def walk(strict: bool) -> tuple[set[int], list[int], bool]:
+        inside, unclosed, at, ended = set(), [], 0, True
+        while at < len(lines):
+            opened = re.match(r"\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}|~{3,})(.*)", lines[at])
+            if opened and "`" not in opened[2]:
+                end, after = next(((n, m[3].strip()) for n in range(at + 1, len(lines))
+                                   if (m := FENCE.match(lines[n])) and m[2].startswith(opened[1])), (None, ""))
+                # Another block that opens inside this one shows that the end was left out.
+                if end and not after and not (strict and any(map(HEADING.match, lines[at + 1:end]))):
+                    inside.update(range(at + (FENCE.match(lines[at]) is None), end + 1))
+                    at = end
+                else:
+                    unclosed.append(at + 1)
+                    ended = ended and end is not None
+            at += 1
+        return inside, unclosed, ended
+
+    inside, unclosed, ended = walk(False)
+    if not ended:  # one end is missing somewhere, so a block that holds a release may be two halves of others
+        inside, unclosed, _ = walk(True)
+    hidden = [found[1] for n in sorted(inside) if (found := HEADING.match(lines[n]))]
+    said = [f"{', '.join(hidden[:3])} stands in a code block, so it was not read as a release"] if hidden else []
+    if unclosed:
+        said.append(f"the code block at line {unclosed[0]} has no end, so it was read as notes")
+    return inside, "; ".join(said)
+
+
 def parse(text: str) -> list[dict]:
     """One change per top-level bullet and per paragraph that is not in one, so notes written as prose are read too. A
-    paragraph that only introduces what follows, such as **Breaking:**, is a heading. A release with nothing under its
+    paragraph that only introduces what follows, such as **Breaking:**, is a heading. One that comes right after another adds
+    to it, and so does a plain one under a bold one: nothing shows that the first has ended. A code block is part of the
+    change it follows. A release with nothing under its
     heading is one change that says so. The ID depends on version and wording, not on position."""
-    changes, version, trail, current, prose, gap, depth = [], None, [], None, False, False, 3
+    changes, version, trail, current, prose, gap, depth, led = [], None, [], None, False, False, 3, False
     heads: dict[str, list[str]] = {}
-    for line in text.splitlines():
+    lines = text.splitlines()
+    code, _ = code_lines(lines)
+    for n, line in enumerate(lines):
+        if n in code and not line.strip():
+            continue
+        leads = current and prose and re.search(r":[*_\s]*$|^\*\*[^*]+\*\*$", current["text"])
         heading, mark, indent = HEADING.match(line), re.match(r"(##+|#(?=\s))\s*(.*)", line), len(line) - len(line.lstrip())
         bullet = re.match(r"[-*+]\s+\S", line.strip()) and indent <= (depth if current and not prose else 3)  # deeper ones are parts of it
-        if heading:
+        if n in code and version:
+            heading = mark = bullet = None
+        if n in code and (not version or current and not leads):
+            if current:
+                current["text"] += " " + line.strip()
+        elif heading:
             version, trail, current = heading.group(1), [], None
             heads.setdefault(version, [])
         elif mark:
             trail, current = [t for t in trail if t[0] < len(mark[1])] + [(len(mark[1]), mark[2].strip("# "))], None
             if version:
                 heads[version].append(trail[-1][1])
+            led = False
         elif not line.strip():
             gap = True
             continue
-        elif not version or not re.search(r"\w", re.sub(r"<[^>]*>|^\[[^\]]+\]:.*", "", line)):
+        elif not version or n not in code and not re.search(r"\w", re.sub(r"<[^>]*>|^\[[^\]]+\]:.*", "", line)):
             current = None  # a rule, a comment, an anchor or a link target
-        elif current and (indent and not bullet or not (gap or bullet or re.fullmatch(r"\*\*[^*]+\*\*:?", line.strip()))):
+        elif current and n not in code and (indent and not bullet or not (gap or bullet or re.fullmatch(r"\*\*[^*]+\*\*:?", line.strip()))):
             current["text"] += " " + line.strip()
         else:
-            if current and prose and re.search(r":[*_\s]*$|^\*\*[^*]+\*\*$", current["text"]):
-                trail = [t for t in trail if t[0] < 7] + [(7, current["text"].strip("*_: "))]
+            if leads:
+                kind = 7 if current["text"].endswith(("**", "**:")) else 8
+                last = max((at for at, t in enumerate(trail) if t[0] == kind or t[0] == 8 and not BREAKING.search(t[1])), default=len(trail))
+                trail = trail[:len(trail) if led else last] + [(kind, current["text"].strip("*_: "))]
                 changes.pop()
+            led = bool(leads)
             current = {"version": version, "section": " / ".join(title for _, title in trail), "text": line.strip()[1 if bullet else 0:].strip()}
             prose, depth = not bullet, indent
             changes.append(current)
@@ -274,7 +320,9 @@ def doubt(text: str) -> str:
     sign-in page as if all were well, and a web page can be an empty shell."""
     if FRONT.match(text) or PAGE.search(text):
         return ""
-    if re.search(r"<(?:!doctype html|html|head|body)\b", text[:2000], re.I):
+    lines = text.splitlines()
+    code, _ = code_lines(lines)
+    if re.search(r"<(?:!doctype html|html|head|body)\b", "\n".join(line for n, line in enumerate(lines) if n not in code)[:2000], re.I):
         return "is a web page, not a text file"
     if re.match(r'\s*\{\s*"', text):
         return "is data, not a text file"
@@ -508,7 +556,7 @@ def runs(subject: str) -> re.Pattern:
     word = rf"""(?:(?:[A-Za-z]:)?[^\s"'`=]{{0,300}}[\\/])?(?:{called(subject)})(?:\.exe|\.cmd|\.ps1)?(?:@[\w.-]+)?"""
     # In TOOL=claude other --flag, the program that starts is the other one.
     assigned = rf"""(?<=\w)=(?=["']?{word}["']?\s+[^\s-])"""
-    before = (r"(?:(?:^|[|;]|&&)\s*(?:(?:[-*$>&]|\d+\.)\s+)*|(?!" + assigned + r")[\[({=:`]\s*|\b(?:then|do|else|if|while|until|exec|sudo|env|time|nohup|command"
+    before = (r"(?:(?:^|[|;]|(?<![<>])&(?!>))\s*(?:(?:[-*$>&]|\d+\.)\s+)*|(?!" + assigned + r")[\[({=:`]\s*|\b(?:then|do|else|if|while|until|exec|sudo|env|time|nohup|command"
               r"|timeout(?:\s+-\S+(?:\s+\d\w*(?=\s+\d))?)*\s+\d\S*|xargs(?:\s+-\S+(?:\s+\d+)?)*|(?:npx|bunx|uvx|pnpx)(?:\s+-\S+)*|\w+=\S{0,300})\s+|!\s*)")
     return re.compile(rf"""{before}["']?{word}(?!["']\s*:)(?=["'\s,)\]]|$)""", re.I)
 
@@ -548,7 +596,7 @@ def given(flags: list[int], said: str, tool: re.Pattern) -> set[int]:
     and ends nothing. One pass over the line, however many flags and separators it holds."""
     inside = quotes(said)
     marks = [(name.end(), 0) for name in tool.finditer(said)] + [(at, 2) for at in flags]
-    marks += [(m.start(), 1) for m in re.finditer(r"""[|;]|&&|(?<!\S)--(?=\s)|(["'])--\1|(?<=\w)[.!?](?=\s+[A-Z])""", said)]
+    marks += [(m.start(), 1) for m in re.finditer(r"""[|;]|(?<![<>])&(?!>)|(?<!\S)--(?=\s)|(["'])--\1|(?<=\w)[.!?](?=\s+[A-Z])""", said)]
     passed, running = set(), {}  # the quotation each command that still runs was started in, and whether its name is quoted alone
     for at, kind in sorted(marks):
         if kind == 0:
@@ -835,7 +883,8 @@ def delta(args) -> int:
     source = args.changelog or record.get("changelog") or SUBJECTS.get(args.subject, (None, None))[1]
     if not source:
         sys.exit(f"No known changelog for {args.subject}. Pass --changelog with a file or an https URL.")
-    everything = parse(read_changelog(source))
+    notes_text = read_changelog(source)
+    everything = parse(notes_text)
     if not everything:
         sys.exit(f"No versioned changes found in {source}. Nothing was recorded.")
     latest = max((c["version"] for c in everything), key=key)
@@ -1037,7 +1086,8 @@ def delta(args) -> int:
     if silent:
         print(f"{', '.join(silent)}: the notes do not say what changed. That is not evidence that nothing did.")
     print("\nWHAT THIS RUN CHECKED")
-    print(f"  release notes   read, {len(releases)} release{'s' * (len(releases) != 1)}" + (f", {len(silent)} of them silent" if silent else ""))
+    print(f"  release notes   read, {len(releases)} release{'s' * (len(releases) != 1)}" + (f", {len(silent)} of them silent" if silent else "")
+          + (f"; NOT CHECKED: {unsure}" if (unsure := code_lines(notes_text.splitlines())[1]) else ""))
     print(f"  documentation   {documented}")
     print(f"  its wording     {compared}")
     print(f"  announcements   {announced}")

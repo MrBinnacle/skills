@@ -349,11 +349,43 @@ class Advantage(unittest.TestCase):
                 self.assertEqual(len(left), 1, left)
                 self.assertIn("default timeout", left[0])
 
+    def test_a_line_between_breaking_and_its_list_does_not_take_the_mark_away(self):
+        for notes in ("**Breaking:**\n\nYou must change these:\n\n- One\n- Two", "Breaking changes:\n\nYou must change these:\n- One\n- Two",
+                      "**Breaking:**\n- One\n\nAlso these:\n- Two", "**Breaking**\n\n**CLI**\n- One\n\n**API**\n- Two", "Breaking changes:\n- One\n\n**API**\n- Two",
+                      "**Breaking:**\n\n```sh\nrun --x\n```\n\n- One\n- Two"):
+            with self.subTest(notes):
+                self.assertLessEqual({"One", "Two"}, set(self.rest(notes + "\n\n### Fixed\n\n- Tidy the help text")))
+                self.assertIn("1 marked", self.run_tool("mark", "demo", self.ids()["One"], "irrelevant", "read"))
+
+    BLOCKS = ("```sh\n# 1.0.5 and later\n- not a bullet\n\n## Not a heading\n}}\n```", "~~~\n```\n# 1.0.5 and later\n- not a bullet\n~~~~",
+              "  ```sh\n  - not a bullet\n# 1.0.5 and later\n  ```", "- ```sh\n  - not a bullet\n# 1.0.5 and later\n  ```")
+
+    def test_nothing_in_a_code_block_is_a_release_a_heading_or_a_bullet(self):
+        for block in self.BLOCKS:
+            with self.subTest(block):
+                found = self.entries(f"## 1.1.0\n\n- Added a thing:\n\n{block}\n\n- Removed `--foo-bar`\n\n## 1.0.0\n\n- Initial\n")
+                self.assertEqual({(version, section) for version, section, _ in found}, {("1.1.0", "")})
+                texts = [text for _, _, text in found]
+                self.assertIn("Removed `--foo-bar`", texts)
+                self.assertIn("1.0.5 and later", " ".join(texts))  # the code stays with its change
+                self.assertEqual(len(texts), 3 if block.startswith("- ") else 2)
+                self.assertIn("NOT CHECKED: 1.0.5 stands in a code block", self.listed)
+        self.entries("## 1.1.0\n\n- Added a thing:\n\n  ```sh\n  run\n  ```\n")
+        self.assertNotIn("code block", self.listed)  # control: an ordinary block needs no remark
+
+    def test_a_code_block_with_no_end_hides_no_release(self):
+        for after in ("", "- Then\n\n```js\nrun()\n```\n", "- Then\n\n```\nrun()\n```\n"):
+            with self.subTest(after):
+                found = self.entries(f"## 1.2.0\n\n- Added a thing:\n\n```sh\nrun --x\n\n- Second\n\n## 1.1.0\n\n- Removed `--foo-bar`\n{after}")
+                self.assertIn(("1.1.0", "", "Removed `--foo-bar`"), found)
+                self.assertIn(("1.2.0", "", "Second"), found)
+                self.assertIn("NOT CHECKED: the code block at line 5 has no end", self.listed)
+
     def test_an_ordinary_entry_is_still_settled_with_the_rest(self):
         for notes in ("### Changed\n\n- The help text is shorter", "- Fixed the help breaking long lines", "### Non-breaking changes\n\n- Tidy the help text",
-                      "- A non-breaking change to the help", "**Breaking:**\n\n**Fixed:**\n- Tidy the help text", "The help text is shorter."):
+                      "- A non-breaking change to the help", "**Breaking:**\n- Gone\n\n**Fixed:**\n- Tidy the help text", "Breaking changes:\n- Gone\n\nOther changes:\n- Tidy the help text", "The help text is shorter."):
             with self.subTest(notes):
-                left = [text for text in self.rest(notes) if text != "**Breaking:**"]
+                left = [text for text in self.rest(notes) if text != "Gone"]
                 self.assertEqual(left, [])
 
     def test_what_your_files_name_is_never_settled_with_the_rest(self):
@@ -508,7 +540,7 @@ Source: https://code.claude.com/docs/en/changelog
                 out = self.real(docs=self.docs(good.replace("before", "after") + "\nNew setting `newApprovalGate` since 2.1.356.\n"), log=later)
                 self.assertIn("newApprovalGate", out[out.index("IN THE DOCUMENTATION"):out.index("REWORDED")])  # that release is still owed
                 self.assertIn("No longer says: Hooks run before", out)  # the good reading was kept
-        for page in (good, f"# Guide\n\n{words}"):
+        for page in (good, f"# Guide\n\n{words}", f"# Guide\n\n```html\n<html><body>\n```\n{words}"):
             self.assertIn("documentation   read, 1 page", self.real(docs=self.docs(page), log=later))
 
     def test_an_error_page_does_not_take_back_what_the_documentation_said(self):
@@ -840,6 +872,11 @@ Source: https://code.claude.com/docs/en/changelog
             ("run.py", "run(['claude', '-p', 'a; b', '--output-format', 'json'])\n"),
             ("run.sh", "claude -p \"Read it. Then don't stop\" --output-format json\n"),
             ("run.sh", "TOOL=other claude -p hi --output-format json\n"),
+            ("run.sh", "claude -p hi 2>&1 --output-format json\n"),
+            ("run.sh", "claude -p hi &> log --output-format json\n"),
+            ("run.sh", "claude -p hi >& log --output-format json\n"),
+            ("run.sh", "other & claude --output-format json\n"),
+            ("run.sh", "claude -p 'a & b' --output-format json &\n"),
             ("run.sh", "TOOL=claude claude -p hi --output-format json\n"),
             ("run.toml", "command=claude --output-format json\n"),
             ("run.py", "spawn(executable='claude', args=['--output-format', 'json'])\n"),
@@ -867,6 +904,8 @@ Source: https://code.claude.com/docs/en/changelog
             ("run.sh", "claude -p \"a; b\"; other --output-format json\n"),
             ("notes.md", "claude is a tool. Run other --output-format json.\n"),
             ("run.json", '{"claude": 1, "other": "other --output-format json"}\n'),
+            ("run.sh", "claude -p 'x' & other --output-format json\n"),
+            ("run.sh", "true &> claude --output-format json\n"),
             ("run.sh", "TOOL=claude other --output-format json\n"),
             ("run.sh", "TOOL='/usr/bin/claude' other --output-format json\n"),
             ("run.py", "run(['claude', 'mcp', 'add', 'x', '--', 'other', '--output-format'])\n"),
