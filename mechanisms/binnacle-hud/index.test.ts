@@ -455,6 +455,17 @@ describe("observer setting", () => {
     expect(h.requests).toHaveLength(0);
     expect(h.notes.filter((n) => n.includes("could not be read, so the observer is off"))).toHaveLength(1);
   });
+  test.each(["off", "forward"])("a settings file that goes away while a window is open leaves that window %s", async (mode) => {
+    const h = harness([NOTE()]);
+    await h.emit("session_start");
+    await h.run("hud", `observer ${mode}`);
+    rmSync(settingsPath());
+    await h.turns(REVIEW_EVERY);
+    expect(h.requests.length > 0).toBe(mode !== "off");
+    await h.run("hud", "observer");
+    expect(h.notes.at(-1)).toStartWith(`Observer is ${mode}.`);
+    await h.run("hud", "observer forward");
+  });
   test("a new install, with no settings file, starts in panel with no warning", async () => {
     rmSync(settingsPath(), { force: true });
     const h = harness([NOTE()]);

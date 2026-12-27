@@ -19,11 +19,11 @@ export const RECHECKS_MAX = 3;
 
 // One setting for every session (HAX guideline 17, global controls), beside Pi's own settings.
 export const settingsPath = () => join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "binnacle-hud.json");
-/** The saved setting. No file is a new install and gets the default. A file that is there but holds no setting this
+/** The saved setting. No file gives `unsaved`: the default at a session's start, as on a new install. A file that is there but holds no setting this
  *  version knows may have said off, so it is undefined: the caller makes no paid call and says so. */
-export function readMode(path = settingsPath()): Mode | undefined {
+export function readMode(path = settingsPath(), unsaved: Mode = DEFAULT_MODE): Mode | undefined {
   try {
-    if (!lstatSync(path, { throwIfNoEntry: false })) return DEFAULT_MODE;
+    if (!lstatSync(path, { throwIfNoEntry: false })) return unsaved;
     const v = (JSON.parse(readFileSync(path, "utf-8")) as { observer?: unknown }).observer;
     return MODES.find((m) => m === v);
   } catch {
@@ -374,9 +374,10 @@ export default function (pi: ExtensionAPI) {
     // A note still waiting for a message stays with the person once forwarding stops.
     if (next !== "forward") for (const n of state.notes.filter((x) => x.how === "waits for your next message")) add({ k: "how", key: n.key, how: "for you only" });
   }
-  /** The setting is shared by every open window, so read it again before each paid call and each forward. */
+  /** The setting is shared by every open window, so read it again before each paid call and each forward. A file
+   *  that has gone since says nothing new: the window keeps the mode it has, so off stays off. */
   function syncMode(c: ExtensionContext) {
-    const saved = readMode();
+    const saved = readMode(undefined, mode);
     if (!saved && mode !== "off") c.ui.notify(`Binnacle: the observer setting could not be read, so the observer is off. Nothing is sent for review. Set it again with /hud observer off, panel or forward. File: ${settingsPath()}`, "warning");
     if ((saved ?? "off") !== mode) setMode(saved ?? "off");
   }
