@@ -136,6 +136,14 @@ probed. A manifest without `parked` is not checked for it.
   `git worktree add --orphan`, so an older git is refused with a message naming git 2.42.
   A worktree inside the repository is added to `.git/info/exclude` and to the `status_porcelain`
   exclusion.
+- **Only this project's store.** Before the scaffold is written, before the commit and before each
+  push, the worktree is checked. It must be registered in this repository, on the store branch,
+  share this repository's git directory, and push to the same `origin` as the project. Another
+  project's store, a clone or a copied directory is refused, even when its branch has the same
+  name. Up to v4.4.0 only the branch name was checked, so a `worktree` path that held another
+  project's store sent the packet to that project's origin. A relative `origin` URL is refused too,
+  because git resolves it against the store's own directory. Give the store's `worktree` a path that
+  no other project uses. The default is inside the repository.
 - **Publish.** When the fill is `ACCEPTED`, the packet is committed to the store branch as
   `<UTC stamp>-<id8>.md` and pushed to origin. A failed push is a warning, not a refusal. A
   non-fast-forward is resolved by fetch and rebase. The rebase cannot conflict, because every file
