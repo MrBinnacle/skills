@@ -1,5 +1,5 @@
 ---
-"mrbinnacle-skills": patch
+"mrbinnacle-skills": minor
 ---
 
 Pi started in a subfolder now uses the `.pi/engineering-env.json` at the repository root. Run `/trust` once at the root; until then the packet commands refuse and `verify-gate` shows a notice.

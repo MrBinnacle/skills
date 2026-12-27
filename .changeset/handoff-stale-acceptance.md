@@ -1,5 +1,5 @@
 ---
-"mrbinnacle-skills": patch
+"mrbinnacle-skills": minor
 ---
 
 `im-up`, `im-down` and the Pi `session-packet` mechanism no longer accept a handoff on stale or skipped checks. Four cases passed before, in v4.4.0 too, and are now refused or checked again. The last two are about the saved results that `im-up` and `im-down` keep; the Pi mechanism keeps none.
