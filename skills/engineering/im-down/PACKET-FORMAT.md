@@ -213,7 +213,8 @@ owner must authorise the command in the config.
 ## Unknown config keys
 
 A key that no tool reads, such as `receiver_check` for `receiver_checks`, refuses
-the close and the open. The check it meant would never run.
+the close and the open. The check it meant would never run. The same holds for a
+key given twice, and for a `receiver_checks` entry with no command.
 
 ## Receiver checks must be able to fail
 

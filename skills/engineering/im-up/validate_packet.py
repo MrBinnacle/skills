@@ -175,6 +175,18 @@ def identity_drift(entry: RepoIdentity, final: RepoIdentity) -> list[str]:
     ]
 
 
+def load_json(text: str):
+    """Parse JSON, refusing a key given twice: the parser keeps the last one, which would hide the first."""
+    def once(pairs: list[tuple]) -> dict:
+        data: dict = {}
+        for key, value in pairs:
+            if key in data:
+                raise PacketError(f"the JSON gives the key {json.dumps(key)} twice. Keep one.")
+            data[key] = value
+        return data
+    return json.loads(text, object_pairs_hook=once)
+
+
 def extract(path: Path) -> tuple[dict, str]:
     text = path.read_text(encoding="utf-8")
     start = text.find(START)
@@ -183,7 +195,7 @@ def extract(path: Path) -> tuple[dict, str]:
         raise PacketError("packet markers are absent or out of order")
     raw = text[start + len(START):end].strip()
     try:
-        data = json.loads(raw)
+        data = load_json(raw)
     except json.JSONDecodeError as exc:
         raise PacketError(f"manifest is not valid JSON: {exc}") from exc
     return data, text
@@ -243,8 +255,19 @@ def trusted_commands(config: dict | None) -> set[str]:
     return commands
 
 
-def require_known_keys(config: dict) -> None:
-    """Refuse a config with a key no tool reads: a misspelled check would never run."""
+def load_config(path: Path) -> dict:
+    """Read the boundary config, or refuse it with a reason."""
+    config = load_json(path.read_text(encoding="utf-8"))
+    if not isinstance(config, dict):
+        raise PacketError("config must be a JSON object")
+    require_readable_config(config)
+    for check in config.get("receiver_checks", []):
+        check["name"] = check.get("name") or check["command"]
+    return config
+
+
+def require_readable_config(config: dict) -> None:
+    """Refuse a config that could skip a check: a key no tool reads, or a check that names no command."""
     unknown = sorted(set(config) - set(CONFIG_KEYS))
     if unknown:
         names = ", ".join(json.dumps(key) for key in unknown)
@@ -252,6 +275,15 @@ def require_known_keys(config: dict) -> None:
             f"config has the unknown key {names}; known keys: {', '.join(CONFIG_KEYS)}. "
             "Correct it or remove it."
         )
+    checks = config.get("receiver_checks", [])
+    if not isinstance(checks, list):
+        raise PacketError("config receiver_checks must be a list")
+    for index, check in enumerate(checks):
+        command = check.get("command") if isinstance(check, dict) else None
+        if not isinstance(command, str) or not command.strip():
+            raise PacketError(f"config receiver_checks[{index}] must be an object with a non-empty command")
+        if not isinstance(check.get("name", ""), str):
+            raise PacketError(f"config receiver_checks[{index}] has a name that is not text")
 
 
 def lint_receiver_checks(config: dict) -> list[str]:
@@ -936,11 +968,7 @@ def main() -> int:
         checks: list[dict] = []
         config: dict | None = None
         if args.config:
-            loaded = json.loads(args.config.read_text(encoding="utf-8"))
-            if not isinstance(loaded, dict):
-                raise PacketError("config must be a JSON object")
-            require_known_keys(loaded)
-            config = loaded
+            config = load_config(args.config)
             notes.extend(lint_receiver_checks(config))
         if args.mode == "produce" and not container_errors(data):
             errors.extend(validate_recorded_checks(data))

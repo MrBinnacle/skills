@@ -58,7 +58,7 @@ export function parseSessionPacketConfig(raw: Record<string, unknown> | undefine
   if (section.receiverChecks !== undefined) {
     if (!Array.isArray(section.receiverChecks)) return fail("receiverChecks", "must be an array");
     for (const [i, check] of section.receiverChecks.entries()) {
-      if (!isRecord(check) || typeof check.command !== "string" || check.command === "") {
+      if (!isRecord(check) || typeof check.command !== "string" || check.command.trim() === "") {
         return fail(`receiverChecks[${i}].command`, "must be a non-empty string");
       }
       if (check.name !== undefined && typeof check.name !== "string") return fail(`receiverChecks[${i}].name`, "must be a string");

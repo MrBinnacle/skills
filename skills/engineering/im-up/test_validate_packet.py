@@ -97,6 +97,54 @@ def secret_cases():
         assert "possible secret detected" not in validator.validate_structure(data, f"{text}\n{word}\n"), word
 
 
+def unreadable_check_cases():
+    """A receiver check that names no command cannot have passed, so no tool goes on with it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        repo, packet, config = _prepared_repo(tmp, [{"command": "git tag it-ran"}], None)
+        code, receipt = _receive_receipt(repo, config, packet)
+        assert code == 0 and receipt["verdict"] == "ACCEPTED", receipt  # control: a name is optional
+        assert receipt["checks"][0]["name"] == "git tag it-ran", receipt
+        validator.git(repo, "tag", "-d", "it-ran")
+        payload = json.loads(config.read_text(encoding="utf-8"))
+        head = validator.git(repo, "rev-parse", "HEAD")
+        good = {"name": "ran", "command": "git tag it-ran"}
+        for value, why in (
+            (None, "receiver_checks must be a list"), (good, "receiver_checks must be a list"), ("exit 1", "receiver_checks must be a list"),
+            (["exit 1"], "receiver_checks[0]"), ([None], "receiver_checks[0]"), ([good, {"name": "x"}], "receiver_checks[1]"),
+            ([{"command": ["exit 1"]}], "receiver_checks[0]"), ([{"command": ""}], "receiver_checks[0]"), ([{"command": " \n"}], "receiver_checks[0]"),
+            ([{**good, "name": 1}], "receiver_checks[0]"),
+        ):
+            config.write_text(json.dumps({**payload, "receiver_checks": value}), encoding="utf-8")
+            code, receipt = _receive_receipt(repo, config, packet)
+            assert code == 2 and receipt["verdict"] == "REJECTED" and why in receipt["errors"][0], (value, receipt)
+            for name in ("close_session.py", "snapshot_state.py"):
+                result = subprocess.run(
+                    [sys.executable, str(_pair_script(name)), "--config", str(config), "--repo-root", str(repo),
+                     "--objective", "o", "--next-action", "n", "--purpose", "p"],
+                    text=True, capture_output=True,
+                )
+                assert result.returncode == 1 and why in result.stdout + result.stderr, (name, value, result.stdout, result.stderr)
+                assert "Traceback" not in result.stderr, (name, value, result.stderr)
+        assert not validator.git(repo, "tag") and validator.git(repo, "rev-parse", "HEAD") == head, "a refused config was acted on"
+
+
+def repeated_key_cases():
+    """JSON keeps the last of two equal keys, so an empty second list would hide the first."""
+    with tempfile.TemporaryDirectory() as tmp:
+        repo, packet, config = _prepared_repo(tmp, [{"name": "red", "command": "exit 1"}], None)
+        text = config.read_text(encoding="utf-8").rstrip()
+        config.write_text(text[:-1] + ', "receiver_checks": []}', encoding="utf-8")
+        code, receipt = _receive_receipt(repo, config, packet)
+        assert code == 2 and 'the key "receiver_checks" twice' in receipt["errors"][0], receipt
+        config.write_text(text.replace("exit 1", "exit 0"), encoding="utf-8")
+        body = packet.read_text(encoding="utf-8")
+        at = body.index(validator.END)
+        cut = body.rindex("}", 0, at)
+        packet.write_text(body[:cut] + ', "claims": []}\n' + body[at:], encoding="utf-8")
+        code, receipt = _receive_receipt(repo, config, packet)
+        assert code == 2 and 'the key "claims" twice' in receipt["errors"][0], receipt
+
+
 def unknown_config_key_cases():
     """A misspelled config key may be a check that never runs, so no tool goes on with it."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -120,7 +168,7 @@ def unknown_config_key_cases():
         after = sorted(str(path) for path in repo.rglob("*") if ".git" not in path.parts)
         assert before == after and validator.git(repo, "rev-parse", "HEAD") == head, "a refused config changed the repository"
     example = json.loads((HERE / "CONFIG.example.json").read_text(encoding="utf-8"))
-    validator.require_known_keys({**example, "receiver_check_cache": "x"})  # control: every documented key
+    validator.require_readable_config({**example, "receiver_check_cache": "x"})  # control: every documented key
 
 
 def check_timeout_cases():
@@ -2183,6 +2231,8 @@ if __name__ == "__main__":
     lint_cases()
     secret_cases()
     unknown_config_key_cases()
+    unreadable_check_cases()
+    repeated_key_cases()
     repository_cases()
     fixed_probe_cases()
     close_commit_cases()
@@ -2228,7 +2278,7 @@ if __name__ == "__main__":
               "cache-close-shared, "
               "cache-atomic, cache-path-confined, utf8-output, utf8-git-output, "
               "utf8-snapshot, utf8-close-git, check-timeout, "
-              "revision-binding, cache-binding, cache-after-move, move-then-undo, cache-version, producer-revision, unknown-config-key, fixed-probe")
+              "revision-binding, cache-binding, cache-after-move, move-then-undo, cache-version, producer-revision, unknown-config-key, unreadable-check, repeated-key, fixed-probe")
     # no-drift appears in the pass roster only when parity was actually
     # compared; a single-card install reports NOT VERIFIED above instead.
     print(roster + ", no-drift" if parity_verified else roster)

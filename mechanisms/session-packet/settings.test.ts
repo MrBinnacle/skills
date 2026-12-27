@@ -32,6 +32,7 @@ describe("parseSessionPacketConfig", () => {
   test.each([
     [{ dir: 3 }, "sessionPacket.dir"],
     [{ receiverChecks: [{ name: "x" }] }, "sessionPacket.receiverChecks[0].command"],
+    [{ receiverChecks: [{ command: "true" }, { command: " " }] }, "sessionPacket.receiverChecks[1].command"],
     [{ trustedProbeCommands: "bun test" }, "sessionPacket.trustedProbeCommands"],
     [{ closeCommit: { contains: "" } }, "sessionPacket.closeCommit.contains"],
     [{ wakeConditions: [1] }, "sessionPacket.wakeConditions"],

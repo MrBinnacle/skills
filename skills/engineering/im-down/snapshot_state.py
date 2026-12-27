@@ -82,9 +82,8 @@ def main() -> int:
     parser.add_argument("--repo-root", type=Path, default=Path.cwd())
     args = parser.parse_args()
     root = args.repo_root.resolve()
-    config = json.loads(args.config.read_text(encoding="utf-8"))
     try:
-        validator.require_known_keys(config)
+        config = validator.load_config(args.config)
     except validator.PacketError as exc:
         print(f"refusing to write a packet: {exc}", file=sys.stderr)
         return 1

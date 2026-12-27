@@ -10,3 +10,4 @@ The Pi mechanisms, `im-up` and `im-down` no longer report a handoff or an edit a
 - `verify-gate` no longer counts a check that sits behind a command that ends the shell inside an `if` or a loop, such as `if true; then exit 0; fi; npm test`.
 - A handoff claim proved by a path must name one inside the repository, and one proved by a commit must give the commit's id, not `HEAD`, a branch or a tag. A packet that breaks this is refused, so correct the claim or mark it `unverified`.
 - `/packet-open` no longer takes a README in the packet folder for the latest packet, and it refuses a packet whose set-aside worktree was deleted from disk.
+- `im-up` and `im-down` refuse a `receiver_checks` entry with no command, which counted as passed when the command was empty. They also refuse a config or packet that gives the same key twice, because the second value hid the first.
