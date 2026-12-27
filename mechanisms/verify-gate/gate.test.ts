@@ -76,6 +76,59 @@ describe("a shell command that exits 0 clears the gate only when a check ran and
     expect(satisfiedBy(command)).toBe(true);
   });
 
+  // Real bash runs none of these checks to a result this gate could trust, and every one exits 0.
+  test.each([
+    "echo skipped # ; npm test",
+    "true # && npm test",
+    "echo fine # don't && npm test 'x'",
+    "exit 0; npm test",
+    "exit 0 && npm test",
+    "\\exit 0 && npm test",
+    "e\\xit 0 && npm test",
+    "exec true && npm test",
+    "return 0; npm test",
+    "time \\exit 0; npm test",
+    "npm test\\ # | wait",
+    "eval 'exit 0' && npm test",
+    "set -n; npm test",
+    "set -o noexec; npm test",
+    "trap 'exit 0' EXIT; npm test",
+    "source ./setup.sh && npm test",
+    ">/dev/null exit 0 && npm test",
+    "$STOP 0; npm test",
+    "echo $(true; npm test)",
+    "echo \"$(true; echo \"a; npm test && b\")\"",
+    "echo `true; npm test`",
+    "npm() { true; }; npm test",
+    "cat <<END\nfoo && npm test",
+    "echo \\; npm test",
+    "echo $'a\\' && npm test \\''",
+    "echo hi <# && npm test #>",
+  ])("%j does not prove a check ran, so the gate still asks", (command) => {
+    expect(satisfiedBy(command)).toBe(false);
+  });
+
+  test("a check that is only negated proves nothing, whatever the pattern", () => {
+    expect(satisfiedBy("! ./run-checks.sh", ["run-checks\\.sh"])).toBe(false);
+  });
+
+  test.each([
+    "npm test # the whole suite",
+    "# run it\nnpm test",
+    'cd "$(git rev-parse --show-toplevel)" && npm test',
+    "cd ${REPO} && npm test",
+    'cd "my dir" && npm test',
+    "set -euo pipefail; npm test",
+    "source .venv/bin/activate && pytest",
+    "[ -f package.json ] && npm test",
+    "echo '# not a comment' && npm test",
+    "echo issue#12; npm test",
+    "export CI=1 && npm test",
+    "cd C:\\repo; npm test",
+  ])("%j still counts: the check ran", (command) => {
+    expect(satisfiedBy(command)).toBe(true);
+  });
+
   test("a configured pattern is matched against each command segment", () => {
     expect(satisfiedBy("cd pkg && ./run-checks.sh", ["run-checks\\.sh"])).toBe(true);
     expect(satisfiedBy("./run-checks.sh | tee log", ["run-checks\\.sh"])).toBe(false);

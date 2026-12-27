@@ -50,16 +50,40 @@ export function underRoot(root: string, path: string): boolean {
 
 // `&` inside a redirection such as `2>&1` or `&>` is not an operator.
 const OPERATOR = /(&&|\|\||\|&?|(?<![<>])&(?!>)|;|\n)/;
-const QUOTED = /'[^']*'|"(?:[^"\\]|\\.)*"/g;
+// Leftmost wins, as in the shell: a quote inside a comment is text, and so is a `#` inside quotes. A `#` opens a
+// comment only where a word starts. A plain `$(...)` or `${NAME}` runs apart from the command around it.
+const PLAIN_SUB = String.raw`\$\([^()'"\\${"`"}#<]*\)`;
+const INERT = new RegExp(String.raw`'[^']*'|"(?:[^"\\$${"`"}]|\\[^]|\$(?!\()|${PLAIN_SUB})*"|${PLAIN_SUB}|\$\{\w+\}|(^|(?<!\\)[\s;&|])#[^\n]*`, "g");
+const WORD = "\0";
+// Shell text this file does not read: an open quote, a group, function or substitution, a here-document, `$'...'`,
+// an escaped operator, a continued line, a PowerShell block comment or here-string.
+const UNREAD = /['"`(){}]|<<|<#|[$@]\0|\\[^\w\s.]|\\\r?\n/;
+// A command that can end the shell, stop it running or change its exit status, so what follows may never run.
+const DIVERTS = new Set(["exit", "return", "exec", "eval", "source", ".", "set", "trap", "command", "builtin", "enable", "logout", "suspend", "alias", "function", "shopt", "hash", "kill", "time", "coproc"]);
+const HARMLESS = /^(?:set(?:\s+-(?:[eux]+|[eux]*o\s+pipefail))+|(?:source|\.)\s+(?:[\w./~:\\-]*[/\\])?activate)$/;
 const ASSIGNMENTS = /^(?:\w+=\S*\s+)*/;
 
-/** Bash runs without pipefail, so a pipe, `;`, `||` or `&` after the check hides a failure. */
+/** True when the shell certainly goes on past this command: a plain command word, none that diverts it. */
+function carriesOn(segment: string): boolean {
+  const word = segment.split(/\s/, 1)[0];
+  return segment === "" || HARMLESS.test(segment)
+    || (/^(?:[\w./~:@%+\\-]+|\[\[?)$/.test(word) && !DIVERTS.has(word.replaceAll("\\", "").toLowerCase()));
+}
+
+/**
+ * True when a check certainly ran and its failure would have reached the result. Text that does
+ * not prove it earns nothing, so the gate asks. Bash runs without pipefail, so a pipe, `;`, `||`
+ * or `&` after the check hides a failure.
+ */
 function ranCheck(command: string, patterns: readonly RegExp[]): boolean {
-  const parts = command.trim().replace(QUOTED, "''").split(OPERATOR);
+  const text = command.replace(INERT, (_, before?: string) => before ?? WORD).trim();
+  if (UNREAD.test(text)) return false;
+  const parts = text.split(OPERATOR);
   const segments = parts.filter((_, i) => i % 2 === 0).map((s) => s.trim().replace(ASSIGNMENTS, ""));
   const operators = parts.filter((_, i) => i % 2 === 1);
   return segments.some((segment, k) =>
-    patterns.some((p) => p.test(segment)) &&
+    !segment.startsWith("!") && patterns.some((p) => p.test(segment.replaceAll(WORD, "''"))) &&
+    segments.slice(0, k).every(carriesOn) &&
     !operators.slice(0, k).includes("||") &&
     operators.slice(k).every((op) => op === "&&"));
 }
