@@ -321,3 +321,5 @@ If your agent keeps making a mistake that nothing here covers, [open an issue](h
 ## License
 
 [MIT](LICENSE).
+
+Independent project, not affiliated with or endorsed by Anthropic. Claude and Claude Code are Anthropic's trademarks.
