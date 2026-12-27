@@ -100,20 +100,27 @@ mode also carries:
 - `failed_receiver_checks`: the failing checks by name.
 - `summary`: the same finding in plain words, last in the receipt.
 
-A verdict binds to one revision. HEAD and branch are read before the first
-claim probe, after each command probe, after each receiver check, and after
-the last one, in both modes. At the first read that differs from the first,
-no later probe or check runs and nothing more is cached. The packet is
-rejected, and `packet_assertions_held` is `false`. A later probe or check
-therefore cannot move HEAD or branch back and hide the move. The producer
+A verdict binds to one state of the tree. HEAD, the branch and the content of
+every tracked file that differs from HEAD are read before the first claim
+probe, after each command probe, after each receiver check, and after the
+last one, in both modes. At the first read that differs from the first, no
+later probe or check runs and nothing more is cached. The packet is rejected,
+and `packet_assertions_held` is `false`. A later probe or check therefore
+cannot put the tree back and hide the change. Keep a check that rewrites
+tracked files, such as a formatter, in its read-only mode. The producer
 scripts apply the same reads to their checks and refuse to write a packet
-when one differs. Identity is the current checkout's HEAD and branch only.
-These reads do not detect a move made and undone inside one probe or one
-check, a content change at the same HEAD, a branch or tag created without
-switching to it, or a move of another worktree's branch. A cached pass is
+when one differs.
+
+A check may create or change files that git does not track. So each verified
+claim is probed again after the last check: command probes first, when
+another command ran after them, then paths and commits. A claim that no longer
+holds rejects the packet.
+
+This does not detect a change made and undone inside one probe or one check,
+a change to an untracked file that no claim names, a branch or tag created
+without switching to it, or a move of another worktree's branch. A cached pass is
 not bound to the HEAD and branch it was stored at: it is served wherever its
-key matches, until its inputs change or the weekly run re-checks it. A weekly
-run cut short by a move does not count as the weekly run.
+key matches, until its inputs change or it is a week old.
 
 The verdict stays `REJECTED` either way. A defective receiver check is repaired
 by an ordinary reviewed commit to the gate; the receiver never edits the check
@@ -128,22 +135,27 @@ Every entry in the receipt's `checks` array also carries `status` (`passed`,
 
 A `receiver_checks` entry may carry an optional `cache_inputs` list of paths.
 `~` expands, and a relative path resolves against the repository root. A
-directory means every file on disk under it, at any depth.
+directory means every entry on disk under it, at any depth: files, links and
+directories.
 
-The cache key is a sha256 over six things: a key version (`key-v3`), the
+The cache key is a sha256 over six things: a key version (`key-v4`), the
 resolved repository root, the command string, the Python version
-(`sys.version`), the output of `git --version`, and, for each input file, its resolved path with the sha256 of its bytes as they are on disk. A
-missing input counts as `missing`. The bytes are the working file, not a git
+(`sys.version`), the output of `git --version`, and, for each input entry, its name as a check sees it (the path as declared, then
+the place under it), its link target if it is a link, its resolved path, its
+mode and the sha256 of its bytes as they are on disk. So renaming a link, or
+pointing it elsewhere, changes the key even when the bytes behind it do not. A
+missing input counts as `missing`. A directory that holds a link to another
+directory is never cached: what lies behind that link is not read. The bytes are the working file, not a git
 blob, so an uncommitted edit changes the key. A directory input covers every
-file under it on disk, untracked and ignored files included, so a build
+entry under it on disk, untracked and ignored files included, so a build
 output or a cache directory beneath it changes the key too. Because the path
 is part of the key, the same tree checked out at another path keys apart.
 Because the root is part of the key, two repositories that declare the same
 absolute input never share a pass. The key version makes every key written
 before it unreachable.
 
-A pass is stored only when HEAD and branch after the run still equal the
-first read. A run that ended away from it stores nothing and removes its
+A pass is stored only when HEAD, branch and tracked files after the run still
+equal the first read. A run that ended away from it stores nothing and removes its
 entry, and no later check runs, so no check that started on a moved revision
 can store a pass.
 
@@ -165,9 +177,10 @@ unchanged tree. The close records each check's `status` in the packet's
 `tests[]`. A `cached` entry there also carries `cache_key` and `cached_at`, and
 its `observed_at` is the time of the cached run, not of the close.
 
-Once a week, at an open or a close, every check runs uncached and is compared
-with its cached verdict. A disagreement fails that open or close and clears
-the check's cache entry.
+A cached pass that is a week old is not served. At the next open or close the
+check runs and is compared with it. A disagreement fails that open or close and
+clears the check's cache entry. Each pass has its own age, so a run in another
+repository that shares the cache file does not put the recheck off.
 
 The cache file persists across sessions on one machine. Config key
 `receiver_check_cache` names an explicit path; otherwise the default is
@@ -182,7 +195,7 @@ written does not fail the open or the close.
 What `cached` promises: the check was not re-executed on this open, and its
 verdict is the last passing run under the same key. It does not promise that
 the check would still pass on a fresh execution outside that key — the weekly
-full run is the audit that keeps a stale cache from admitting a moved tree.
+recheck is the audit that keeps a stale cache from admitting a moved tree.
 
 ## Probe execution
 

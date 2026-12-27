@@ -3,7 +3,8 @@
  * process execution is injected as `Exec` (same shape as Pi's `pi.exec`) so tests run real git
  * or a fake.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { checkMovedHead, type SquashMergeProbe } from "./head";
 import { extract, type Manifest } from "./packet";
@@ -75,18 +76,55 @@ export async function git(exec: Exec, cwd: string, ...args: string[]): Promise<s
   return result.stdout.trim();
 }
 
-/** HEAD and branch: the revision a verdict binds to. */
-export async function repoIdentity(exec: Exec, cwd: string): Promise<readonly [string, string]> {
-  return [await git(exec, cwd, "rev-parse", "HEAD"), await git(exec, cwd, "branch", "--show-current")];
+/** HEAD, branch, and each tracked file that differs from HEAD with what it holds. */
+export type RepoIdentity = readonly [head: string, branch: string, changes: ReadonlyMap<string, string>];
+
+/** The revision and tracked content a verdict binds to. */
+export async function repoIdentity(exec: Exec, cwd: string): Promise<RepoIdentity> {
+  return [
+    await git(exec, cwd, "rev-parse", "HEAD"), await git(exec, cwd, "branch", "--show-current"), await trackedChanges(exec, cwd),
+  ];
 }
 
 /**
- * Refuse a verdict whose probes or checks moved HEAD or branch (MRB-350). Read before the first
- * probe, after each command probe and check, and after the last one, a change means the passes belong to no single revision. This
- * sees a persistent move, not an ABA move or content changed at the same HEAD.
+ * Tracked files whose working copy differs from HEAD, each with its mode and a hash of its bytes.
+ * The hash is what shows a second edit to a file that was already modified (MRB-372).
  */
-export function identityDrift(entry: readonly [string, string], final: readonly [string, string]): string[] {
-  if (entry[0] === final[0] && entry[1] === final[1]) return [];
+async function trackedChanges(exec: Exec, cwd: string): Promise<Map<string, string>> {
+  const top = await git(exec, cwd, "rev-parse", "--show-toplevel");
+  const diff = await exec("git", ["diff", "--name-only", "--no-relative", "--no-ext-diff", "-z", "HEAD"], { cwd });
+  if (diff.code !== 0) throw new Error(diff.stderr.trim() || "git diff failed");
+  const changes = new Map<string, string>();
+  for (const name of diff.stdout.split("\0").filter(Boolean)) {
+    const path = join(top, name);
+    let held = "deleted";
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (stat?.isDirectory()) held = `submodule ${(await exec("git", ["rev-parse", "HEAD"], { cwd: path })).stdout.trim()}`;
+    else if (stat) {
+      const bytes = stat.isSymbolicLink() ? readlinkSync(path) : readFileSync(path);
+      held = `${stat.mode.toString(8)} ${createHash("sha256").update(bytes).digest("hex")}`;
+    }
+    changes.set(name, held);
+  }
+  return changes;
+}
+
+/**
+ * Refuse a verdict whose probes or checks moved HEAD or branch (MRB-350) or changed a tracked file
+ * (MRB-372). Read before the first probe, after each command probe and check, and after the last
+ * one, a change means the passes belong to no single state of the tree. This sees a change that is
+ * still there at a read, not one made and undone between two reads.
+ */
+export function identityDrift(entry: RepoIdentity, final: RepoIdentity): string[] {
+  if (entry[0] === final[0] && entry[1] === final[1]) {
+    const names = [...new Set([...entry[2].keys(), ...final[2].keys()])].filter((n) => entry[2].get(n) !== final[2].get(n)).sort();
+    if (!names.length) return [];
+    const more = names.length > 5 ? ` and ${names.length - 5} more` : "";
+    return [
+      `tracked files changed during validation: ${names.slice(0, 5).join(", ")}${more}. A probe or check changed them, ` +
+        "so no verdict binds to one state of the tree.",
+    ];
+  }
   return [
     `repository moved during validation: HEAD ${entry[0]} -> ${final[0]}, branch ${JSON.stringify(entry[1])} -> ` +
       `${JSON.stringify(final[1])}. A probe or check changed it, so no verdict binds to one revision.`,
@@ -139,8 +177,8 @@ export async function validateRepository(args: {
   headPolicy?: HeadPolicy;
   /** Consulted by the ancestor policy only. */
   squashMerged?: SquashMergeProbe;
-  /** Probing stops at the first command probe that ends away from it (MRB-350). */
-  entryIdentity?: readonly [string, string];
+  /** Probing stops at the first command probe that ends away from it (MRB-350, MRB-372). */
+  entryIdentity?: RepoIdentity;
 }): Promise<RepositoryResult> {
   const { data, repoRoot, exec } = args;
   const allowed = new Set(args.allowedCommands ?? []);
@@ -177,36 +215,74 @@ export async function validateRepository(args: {
     if (recorded !== status) errors.push(`status drift: packet='${recorded}' current='${status}'`);
   }
   for (const raw of Array.isArray(data.claims) ? data.claims : []) {
-    const claim = isRecord(raw) ? raw : {};
-    if (claim.status !== "verified") continue;
-    const probe = isRecord(claim.probe) ? claim.probe : {};
-    const value = String(probe.value);
-    if (probe.kind === "path") {
-      if (!existsSync(resolve(repoRoot, value))) errors.push(`claim ${claim.id} path probe failed: ${value}`);
-    } else if (probe.kind === "commit") {
-      const result = await exec("git", ["cat-file", "-e", `${value}^{commit}`], { cwd: repoRoot });
-      if (result.code !== 0) errors.push(`claim ${claim.id} commit probe failed: ${value}`);
-    } else if (probe.kind === "command") {
+    const claim = verifiedClaim(raw);
+    if (!claim) continue;
+    if (claim.kind === "command" && !allowed.has(claim.value)) {
       // A command supplied only by the packet is never executed. An unexecuted probe cannot
       // support "verified", so the claim is rejected rather than passed on an advisory note.
-      if (!allowed.has(value)) {
-        errors.push(
-          `claim ${claim.id} command probe is absent from the trusted config allowlist, ` +
-            `so a verified status is unsupported: ${value}`,
-        );
-        continue;
-      }
-      const result = await shell(exec, repoRoot, value);
-      if (result.code !== 0) errors.push(`claim ${claim.id} command probe failed (exit ${result.code}): ${value}`);
-      else notes.push(`claim ${claim.id} command probe passed: ${value}`);
-      if (args.entryIdentity && identityDrift(args.entryIdentity, await repoIdentity(exec, repoRoot)).length) {
-        // A later probe or check could move HEAD or branch back and hide the move.
-        errors.push(`claim ${claim.id} command probe moved HEAD or branch; no later probe or check runs: ${value}`);
-        break;
-      }
+      errors.push(
+        `claim ${claim.id} command probe is absent from the trusted config allowlist, ` +
+          `so a verified status is unsupported: ${claim.value}`,
+      );
+      continue;
+    }
+    const failure = await probeFailure(claim, repoRoot, exec);
+    if (failure) errors.push(failure);
+    if (claim.kind !== "command") continue;
+    if (!failure) notes.push(`claim ${claim.id} command probe passed: ${claim.value}`);
+    if (args.entryIdentity && identityDrift(args.entryIdentity, await repoIdentity(exec, repoRoot)).length) {
+      // A later probe or check could put it back and hide the change.
+      errors.push(`claim ${claim.id} command probe moved HEAD or branch, or changed a tracked file; no later probe or check runs: ${claim.value}`);
+      break;
     }
   }
   return { errors, notes };
+}
+
+interface VerifiedClaim {
+  id: unknown;
+  kind: unknown;
+  value: string;
+}
+
+/** The claim's probe when the packet says it is verified. */
+function verifiedClaim(raw: unknown): VerifiedClaim | undefined {
+  if (!isRecord(raw) || raw.status !== "verified") return undefined;
+  const probe = isRecord(raw.probe) ? raw.probe : {};
+  return { id: raw.id, kind: probe.kind, value: String(probe.value) };
+}
+
+/** Run one claim's probe: why it failed, or `undefined`. The caller has checked that a command is allowed. */
+async function probeFailure(claim: VerifiedClaim, repoRoot: string, exec: Exec): Promise<string | undefined> {
+  const { id, kind, value } = claim;
+  if (kind === "path") return existsSync(resolve(repoRoot, value)) ? undefined : `claim ${id} path probe failed: ${value}`;
+  if (kind === "commit") {
+    const result = await exec("git", ["cat-file", "-e", `${value}^{commit}`], { cwd: repoRoot });
+    return result.code === 0 ? undefined : `claim ${id} commit probe failed: ${value}`;
+  }
+  if (kind === "command") {
+    const result = await shell(exec, repoRoot, value);
+    return result.code === 0 ? undefined : `claim ${id} command probe failed (exit ${result.code}): ${value}`;
+  }
+  return undefined;
+}
+
+/**
+ * Probe the verified claims again once every command has run (MRB-372). A receiver check or a
+ * later probe can undo what a claim says in a file git does not track, and leave HEAD, branch and
+ * every tracked file as they were. A command probe runs again only when another command ran after
+ * it; path and commit probes come last, so no command runs after them.
+ */
+export async function reverifyClaims(args: { data: Manifest; repoRoot: string; exec: Exec; checksRan: boolean }): Promise<string[]> {
+  const claims = (Array.isArray(args.data.claims) ? args.data.claims : []).map(verifiedClaim).filter((c) => c !== undefined);
+  const commands = claims.filter((c) => c.kind === "command");
+  const again = [...(args.checksRan ? commands : commands.slice(0, -1)), ...claims.filter((c) => c.kind !== "command")];
+  const errors: string[] = [];
+  for (const claim of again) {
+    const failure = await probeFailure(claim, args.repoRoot, args.exec);
+    if (failure) errors.push(`${failure}. It held before the other probes and checks ran, so one of them undid it.`);
+  }
+  return errors;
 }
 
 /**

@@ -55,8 +55,8 @@ def run_checks(root: Path, config: dict) -> list[dict]:
 
     The checks run through the validator's runner, so a passing check is
     cached under the same key the open computes, and an open on the unchanged
-    tree serves it as `cached` instead of running it again. The weekly full
-    run applies here too: a cached pass the fresh run contradicts is red.
+    tree serves it as `cached` instead of running it again. The weekly
+    recheck applies here too: a cached pass the fresh run contradicts is red.
 
     The receiver will re-run these and reject the packet on a red one. That
     is known here, one session earlier, while the cause is still in context,

@@ -8,6 +8,7 @@ import json
 import os
 import re
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -33,10 +34,10 @@ LIST_PREFIX = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+|>\s*)*")
 # A receiver check signals through stdout and always exits zero, so it cannot
 # fail and cannot gate anything. Name the known instance rather than guess.
 UNFAILABLE_CHECK = re.compile(r"^\s*git\s+status(\s+--porcelain(=\S+)?)*\s*$")
-# Receiver-check cache: once a week every cached check runs uncached and is
-# compared with its cached verdict. A disagreement fails the open.
+# Receiver-check cache: a cached pass this old is not served. The check runs
+# and is compared with it. A disagreement fails the open.
 CACHE_WEEKLY_DAYS = 7
-CACHE_KEY_VERSION = "key-v3"
+CACHE_KEY_VERSION = "key-v4"
 # Long enough for a test suite, not for a hang on a lock or a prompt.
 CHECK_TIMEOUT_S = 600
 KILL_GRACE_S = 5
@@ -96,22 +97,66 @@ def git(cwd: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-def repo_identity(repo_root: Path) -> tuple[str, str]:
-    """HEAD and branch: the revision a verdict binds to."""
-    return git(repo_root, "rev-parse", "HEAD"), git(repo_root, "branch", "--show-current")
+# HEAD, branch, and each tracked file that differs from HEAD with what it holds.
+RepoIdentity = tuple[str, str, dict[str, str]]
 
 
-def identity_drift(entry: tuple[str, str], final: tuple[str, str]) -> list[str]:
-    """Refuse a verdict whose probes or checks moved HEAD or branch (MRB-350).
+def repo_identity(repo_root: Path) -> RepoIdentity:
+    """The revision and tracked content a verdict binds to."""
+    return (
+        git(repo_root, "rev-parse", "HEAD"),
+        git(repo_root, "branch", "--show-current"),
+        tracked_changes(repo_root),
+    )
 
-    HEAD and branch are read before the first probe, after each command probe
-    and receiver check, and after the last one. A probe or check that commits or switches branch passes against a revision
-    the packet never named, so the verdict binds to no single revision. This
-    detects a persistent move across the run, not every change: an ABA move,
-    or content changed at the same HEAD, is not seen.
+
+def tracked_changes(repo_root: Path) -> dict[str, str]:
+    """Tracked files whose working copy differs from HEAD, each with its mode and a hash of its bytes.
+
+    The hash is what shows a second edit to a file that was already modified
+    (MRB-372).
+    """
+    top = Path(git(repo_root, "rev-parse", "--show-toplevel"))
+    diff = subprocess.run(
+        ["git", "diff", "--name-only", "--no-relative", "--no-ext-diff", "-z", "HEAD"],
+        cwd=repo_root, capture_output=True,
+    )
+    if diff.returncode != 0:
+        raise PacketError(diff.stderr.decode("utf-8", "replace").strip() or "git diff failed")
+    changes: dict[str, str] = {}
+    for name in filter(None, os.fsdecode(diff.stdout).split("\0")):
+        path = top / name
+        try:
+            mode = path.lstat().st_mode
+            if stat.S_ISDIR(mode):
+                changes[name] = "submodule " + git(path, "rev-parse", "HEAD")
+                continue
+            held = os.fsencode(os.readlink(path)) if stat.S_ISLNK(mode) else path.read_bytes()
+            changes[name] = f"{mode:o} {hashlib.sha256(held).hexdigest()}"
+        except (FileNotFoundError, NotADirectoryError):
+            changes[name] = "deleted"
+    return changes
+
+
+def identity_drift(entry: RepoIdentity, final: RepoIdentity) -> list[str]:
+    """Refuse a verdict whose probes or checks changed the tree they passed on.
+
+    A probe or check that commits or switches branch (MRB-350), or changes a
+    tracked file (MRB-372), passes against a state the packet never named, so
+    the verdict binds to no single one. The identity is read before the first
+    probe, after each command probe and receiver check, and after the last
+    one. This sees a change that is still there at a read, not one made and
+    undone between two reads.
     """
     if entry == final:
         return []
+    if entry[:2] == final[:2]:
+        names = sorted(n for n in entry[2].keys() | final[2].keys() if entry[2].get(n) != final[2].get(n))
+        more = f" and {len(names) - 5} more" if len(names) > 5 else ""
+        return [
+            f"tracked files changed during validation: {', '.join(names[:5])}{more}. "
+            "A probe or check changed them, so no verdict binds to one state of the tree."
+        ]
     return [
         f"repository moved during validation: HEAD {entry[0]} -> {final[0]}, "
         f"branch {entry[1]!r} -> {final[1]!r}. A probe or check changed it, so "
@@ -310,8 +355,34 @@ def validate_unclaimed_head(
     return []
 
 
+OBJECT_FIELDS = ("repository", "skills_dispatched", "next_action", "scope")
+ARRAY_FIELDS = ("tests", "blockers", "wake_conditions", "failed_approaches", "claims", "references")
+
+
+def container_errors(data) -> list[str]:
+    """Fields of the wrong JSON type.
+
+    A claim or test in the wrong container is one that no later rule reads, so
+    a packet with such a field is refused before anything else is checked
+    (MRB-372). An empty array or object is sound, and an absent field is
+    reported by the required-field rule.
+    """
+    if not isinstance(data, dict):
+        return ["manifest must be a JSON object"]
+    errors = [f"{key} must be an object" for key in OBJECT_FIELDS if not isinstance(data.get(key, {}), dict)]
+    errors += [f"{key} must be an array" for key in ARRAY_FIELDS if not isinstance(data.get(key, []), list)]
+    for key in ("tests", "claims"):
+        items = data.get(key)
+        for index, item in enumerate(items if isinstance(items, list) else []):
+            if not isinstance(item, dict):
+                errors.append(f"{key}[{index}] must be an object")
+    return errors
+
+
 def validate_structure(data: dict, text: str) -> list[str]:
-    errors: list[str] = []
+    errors = container_errors(data)
+    if errors:
+        return errors
     for key in REQUIRED:
         if key not in data:
             errors.append(f"missing field: {key}")
@@ -341,7 +412,7 @@ def validate_structure(data: dict, text: str) -> list[str]:
         for key in ("command", "exit_code", "observed_at", "head"):
             if key not in test:
                 errors.append(f"tests[{index}] lacks {key}")
-        if not isinstance(test.get("exit_code"), int):
+        if type(test.get("exit_code")) is not int:  # bool is an int to isinstance
             errors.append(f"tests[{index}].exit_code must be an integer")
     for index, claim in enumerate(data.get("claims", [])):
         status = claim.get("status")
@@ -350,8 +421,9 @@ def validate_structure(data: dict, text: str) -> list[str]:
         if not nonempty(claim.get("id")) or not nonempty(claim.get("text")):
             errors.append(f"claims[{index}] lacks id or text")
         if status == "verified":
-            probe = claim.get("probe", {})
-            if probe.get("kind") not in {"path", "commit", "command"} or not nonempty(probe.get("value")):
+            probe = claim.get("probe")
+            if (not isinstance(probe, dict) or probe.get("kind") not in ("path", "commit", "command")
+                    or not isinstance(probe.get("value"), str) or not probe["value"]):
                 errors.append(f"claims[{index}] lacks a typed probe")
             if not nonempty(claim.get("evidence")):
                 errors.append(f"claims[{index}] lacks evidence")
@@ -394,13 +466,13 @@ def validate_recorded_checks(data: dict) -> list[str]:
 
 def validate_repository(
     data: dict, repo_root: Path, allowed_commands: set[str] | None = None,
-    entry_identity: tuple[str, str] | None = None,
+    entry_identity: RepoIdentity | None = None,
 ) -> tuple[list[str], list[str]]:
     """Check the packet's branch, HEAD and claim probes against the tree.
 
     With `entry_identity`, probing stops at the first command probe that ends
-    away from it (MRB-350): a later probe could move HEAD or branch back and
-    hide the move, and the caller's next identity read then sees it.
+    away from it (MRB-350, MRB-372): a later probe could put the tree back and
+    hide the change, and the caller's next identity read then sees it.
     """
     errors: list[str] = []
     notes: list[str] = []
@@ -415,39 +487,71 @@ def validate_repository(
     for claim in data.get("claims", []):
         if claim.get("status") != "verified":
             continue
-        probe = claim.get("probe", {})
-        kind, value = probe.get("kind"), probe.get("value")
-        if kind == "path" and not (repo_root / value).exists():
-            errors.append(f"claim {claim.get('id')} path probe failed: {value}")
-        elif kind == "commit":
-            result = subprocess.run(["git", "cat-file", "-e", f"{value}^{{commit}}"], cwd=repo_root)
-            if result.returncode != 0:
-                errors.append(f"claim {claim.get('id')} commit probe failed: {value}")
-        elif kind == "command":
+        kind, value = _probe(claim)
+        if kind == "command" and value not in allowed:
             # A command supplied only by the packet is never executed. But an
             # unexecuted probe cannot support the word "verified", so the claim
             # is rejected rather than passed through on an advisory note.
-            if str(value) not in allowed:
-                errors.append(
-                    f"claim {claim.get('id')} command probe is absent from the trusted "
-                    f"config allowlist, so a verified status is unsupported: {value}"
-                )
-                continue
-            result = run(str(value), repo_root)
-            if result.returncode != 0:
-                errors.append(
-                    f"claim {claim.get('id')} command probe failed "
-                    f"(exit {result.returncode}): {value}"
-                )
-            else:
-                notes.append(f"claim {claim.get('id')} command probe passed: {value}")
-            if entry_identity is not None and repo_identity(repo_root) != entry_identity:
-                errors.append(
-                    f"claim {claim.get('id')} command probe moved HEAD or branch; "
-                    f"no later probe or check runs: {value}"
-                )
-                break
+            errors.append(
+                f"claim {claim.get('id')} command probe is absent from the trusted "
+                f"config allowlist, so a verified status is unsupported: {value}"
+            )
+            continue
+        failure = probe_failure(claim, repo_root)
+        if failure:
+            errors.append(failure)
+        if kind != "command":
+            continue
+        if not failure:
+            notes.append(f"claim {claim.get('id')} command probe passed: {value}")
+        if entry_identity is not None and repo_identity(repo_root) != entry_identity:
+            errors.append(
+                f"claim {claim.get('id')} command probe moved HEAD or branch, or changed a "
+                f"tracked file; no later probe or check runs: {value}"
+            )
+            break
     return errors, notes
+
+
+def _probe(claim: dict) -> tuple[object, str]:
+    probe = claim.get("probe")
+    probe = probe if isinstance(probe, dict) else {}
+    return probe.get("kind"), str(probe.get("value"))
+
+
+def probe_failure(claim: dict, repo_root: Path) -> str | None:
+    """Run one claim's probe: why it failed, or None. The caller has checked that a command is allowed."""
+    kind, value = _probe(claim)
+    if kind == "path" and not (repo_root / value).exists():
+        return f"claim {claim.get('id')} path probe failed: {value}"
+    if kind == "commit":
+        result = subprocess.run(["git", "cat-file", "-e", f"{value}^{{commit}}"], cwd=repo_root)
+        if result.returncode != 0:
+            return f"claim {claim.get('id')} commit probe failed: {value}"
+    if kind == "command":
+        result = run(value, repo_root)
+        if result.returncode != 0:
+            return f"claim {claim.get('id')} command probe failed (exit {result.returncode}): {value}"
+    return None
+
+
+def reverify_claims(data: dict, repo_root: Path, checks_ran: bool) -> list[str]:
+    """Probe the verified claims again once every command has run (MRB-372).
+
+    A receiver check or a later probe can undo what a claim says in a file git
+    does not track, and leave HEAD, branch and every tracked file as they
+    were. A command probe runs again only when another command ran after it;
+    path and commit probes come last, so no command runs after them.
+    """
+    claims = [c for c in data.get("claims", []) if c.get("status") == "verified"]
+    commands = [c for c in claims if _probe(c)[0] == "command"]
+    again = commands if checks_ran else commands[:-1]
+    again = again + [c for c in claims if _probe(c)[0] != "command"]
+    failures = [failure for claim in again if (failure := probe_failure(claim, repo_root))]
+    return [
+        f"{failure}. It held before the other probes and checks ran, so one of them undid it."
+        for failure in failures
+    ]
 
 
 def default_cache_path() -> Path:
@@ -483,27 +587,45 @@ def resolve_cache_path(config: dict, repo_root: Path) -> Path:
     return confined
 
 
-def expand_cache_inputs(paths: list, repo_root: Path) -> list[Path]:
-    """Expand cache_inputs: `~` expands; a directory means every file under it."""
-    files: list[Path] = []
+def expand_cache_inputs(paths: list, repo_root: Path) -> list[tuple[str, Path]]:
+    """Expand cache_inputs: `~` expands; a directory means every entry under it.
+
+    Each path comes with the name a check sees it by: the entry as declared,
+    then the place under it. That name holds whatever a link there points to,
+    and however the repository root is spelled.
+    """
+    files: list[tuple[str, Path]] = []
     for raw in paths:
         path = Path(str(raw)).expanduser()
+        name = path.as_posix()
         if not path.is_absolute():
             path = repo_root / path
         if path.is_dir():
-            files.extend(sorted(p for p in path.rglob("*") if p.is_file()))
-        elif path.is_file():
-            files.append(path)
+            files.append((name, path))
+            files.extend((f"{name}/{p.relative_to(path).as_posix()}", p) for p in sorted(path.rglob("*")))
         else:
-            files.append(path)  # missing path participates in the key
+            files.append((name, path))  # a missing path participates in the key
     return files
 
 
 def _content_hash(path: Path) -> str:
+    if path.is_dir():
+        return "directory"
     try:
         return hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError:
         return "missing"
+
+
+def _input_identity(name: str, path: Path) -> list:
+    """What a check can tell about one input: its name, where it leads, its mode and its bytes."""
+    try:
+        mode = path.stat().st_mode
+    except OSError:
+        mode = None
+    # Resolved, so one input keys the same however the root was spelled:
+    # a Windows 8.3 short name (RUNNER~1) and its long form are one path.
+    return [name, os.readlink(path) if path.is_symlink() else None, os.path.realpath(path), mode, _content_hash(path)]
 
 
 def check_cache_key(check: dict, repo_root: Path) -> str | None:
@@ -511,10 +633,13 @@ def check_cache_key(check: dict, repo_root: Path) -> str | None:
 
     The key is a sha256 over the key version, the resolved repository root,
     the command string, `sys.version`, the output of `git --version`, and,
-    for each expanded input, its resolved path with the sha256 of its bytes
-    on disk (or `missing`). The bytes are the working file, not a git blob: a
-    directory input covers every file on disk under it, untracked and ignored
-    files included. Only a matching key may serve a cached verdict. The root
+    for each expanded input, its name as declared, its link target if it is a
+    link, its resolved path, its mode and the sha256 of its bytes on disk (or
+    `missing`). The bytes are the working file, not a git blob: a directory
+    input covers every entry on disk under it, untracked and ignored ones
+    included. A directory input that holds a link to another directory is not
+    cached, because what lies behind that link is not read. Only a matching
+    key may serve a cached verdict. The root
     keeps one repository's pass from serving another that declares the same
     absolute input; the version makes keys from before it unreachable.
     """
@@ -528,22 +653,23 @@ def check_cache_key(check: dict, repo_root: Path) -> str | None:
             f"receiver check {check.get('command', '')!r}: cache_inputs must be "
             f"a list of path strings, got {inputs!r}"
         )
-    parts: list[str] = [
+    parts: list = [
         CACHE_KEY_VERSION, str(repo_root.resolve()), str(check.get("command", "")), sys.version,
     ]
     git_version = subprocess.run(
         ["git", "--version"], text=True, capture_output=True
     )
     parts.append(git_version.stdout.strip() or git_version.stderr.strip())
-    # Resolved, so one input keys the same however the root was spelled:
-    # a Windows 8.3 short name (RUNNER~1) and its long form are one path.
-    for path in expand_cache_inputs(inputs, repo_root):
-        parts.append(f"{path.resolve()}:{_content_hash(path)}")
-    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
+    declared = {Path(i).expanduser().as_posix() for i in inputs}
+    for name, path in expand_cache_inputs(inputs, repo_root):
+        if name not in declared and path.is_symlink() and path.is_dir():
+            return None
+        parts.append(_input_identity(name, path))
+    return hashlib.sha256(json.dumps(parts).encode("utf-8")).hexdigest()
 
 
 def load_cache(path: Path) -> dict:
-    empty = {"checks": {}, "last_full_run_at": None}
+    empty = {"checks": {}}
     if not path.is_file():
         return empty
     try:
@@ -554,7 +680,6 @@ def load_cache(path: Path) -> dict:
         return empty
     checks = data.get("checks")
     data["checks"] = checks if isinstance(checks, dict) else {}
-    data.setdefault("last_full_run_at", None)
     return data
 
 
@@ -581,18 +706,21 @@ def save_cache(path: Path, data: dict) -> None:
         raise
 
 
-def weekly_full_due(cache: dict) -> bool:
-    """True when every cached check must run uncached and be compared."""
-    last = cache.get("last_full_run_at")
-    if not last:
-        return True
+def recheck_due(cached_entry: dict) -> bool:
+    """True when a cached pass is a week old, or its age cannot be told.
+
+    The age is the entry's own. The cache is shared by every repository on the
+    machine, so one shared timer let a run in one repository put off the
+    recheck in another without end (MRB-372).
+    """
     try:
-        last_dt = datetime.fromisoformat(str(last).replace("Z", "+00:00"))
+        ran = datetime.fromisoformat(str(cached_entry.get("cached_at")).replace("Z", "+00:00"))
     except ValueError:
         return True
-    if last_dt.tzinfo is None:
+    if ran.tzinfo is None:
         return True
-    return datetime.now(timezone.utc) - last_dt >= timedelta(days=CACHE_WEEKLY_DAYS)
+    age = datetime.now(timezone.utc) - ran
+    return not timedelta(0) <= age < timedelta(days=CACHE_WEEKLY_DAYS)
 
 
 def _utc_now_iso() -> str:
@@ -603,16 +731,15 @@ def _run_one_check(
     check: dict,
     repo_root: Path,
     cache: dict | None,
-    force_run: bool,
-    entry_identity: tuple[str, str],
+    entry_identity: RepoIdentity,
 ) -> tuple[dict, str | None]:
     """Run one receiver check. Returns (receipt entry, error or None).
 
-    `entry_identity` is HEAD and branch as the caller read them before its
-    first probe or check. A run that ends away from it, because this check or
-    an earlier one moved HEAD or branch, passed on a revision the packet never
-    named: its pass is not stored, and it is an error, even when a later check
-    moves HEAD and branch back (MRB-350).
+    `entry_identity` is the repository identity as the caller read it before
+    its first probe or check. A run that ends away from it, because this check
+    or an earlier one moved HEAD or branch or changed a tracked file, passed on
+    a state the packet never named: its pass is not stored, and it is an error,
+    even when a later check puts the tree back (MRB-350, MRB-372).
     """
     started = time.perf_counter()
     key = check_cache_key(check, repo_root)
@@ -620,7 +747,9 @@ def _run_one_check(
     cached_entry = None
     if cacheable and cache is not None:
         cached_entry = (cache.get("checks") or {}).get(key)
-        if not force_run and cached_entry is not None and cached_entry.get("exit_code") == 0:
+        if not isinstance(cached_entry, dict) or cached_entry.get("exit_code") != 0:
+            cached_entry = None
+        if cached_entry is not None and not recheck_due(cached_entry):
             duration_ms = int((time.perf_counter() - started) * 1000)
             entry = {
                 "name": check["name"],
@@ -655,9 +784,9 @@ def _run_one_check(
         if cacheable and cache is not None and key:
             (cache.get("checks") or {}).pop(key, None)
         return entry, (
-            f"receiver check '{check.get('name')}' ended with HEAD and branch "
-            f"{final_identity} instead of {entry_identity}, so its result "
-            "binds to no revision the packet named"
+            f"receiver check '{check.get('name')}' did not end on the tree it was "
+            "asked about, so its result binds to nothing the packet named: "
+            + identity_drift(entry_identity, final_identity)[0]
         )
     if cacheable and cache is not None and key:
         checks_map = cache.setdefault("checks", {})
@@ -669,15 +798,10 @@ def _run_one_check(
             checks_map.pop(key, None)
             entry["uncached_reason"] = "cache_inputs changed while the check ran"
             return entry, None
-        if (
-            force_run
-            and cached_entry is not None
-            and cached_entry.get("exit_code") == 0
-            and result.returncode != 0
-        ):
+        if cached_entry is not None and result.returncode != 0:
             disagreement = (
                 f"receiver check cache disagreement: '{check.get('name')}' was "
-                f"cached as passing under key {key}, but the weekly full run "
+                f"cached as passing under key {key}, but the weekly recheck "
                 f"measured exit {result.returncode}. The cache entry has been "
                 "cleared."
             )
@@ -692,7 +816,7 @@ def _run_one_check(
 
 
 def rerun_checks(
-    config: dict, repo_root: Path, entry_identity: tuple[str, str] | None = None,
+    config: dict, repo_root: Path, entry_identity: RepoIdentity | None = None,
 ) -> tuple[list[dict], list[str]]:
     """Run each configured receiver check, with an optional machine-level cache.
 
@@ -711,14 +835,14 @@ def rerun_checks(
     `cache_inputs` is keyed by check_cache_key: the key version, the
     resolved repository root, the command string, Python version,
     `git --version` and the sha256 of those inputs' bytes on disk. A pass is
-    stored only when its key and the repository's HEAD and branch are the
-    same after the run as before it. The open and the close both run checks here, so they share one
+    stored only when its key, the repository's HEAD and branch and its tracked
+    files are the same after the run as before it. The open and the close both run checks here, so they share one
     cache under one key rule. A key that matches its last passing run
     is not re-run; the entry is reported `cached` with the key and the time of
     the run that produced it. Only passing runs are cached. Checks with no
-    `cache_inputs` always run. Once a week every check runs uncached and is
-    compared with its cached verdict; a disagreement fails the open and clears
-    that check's cache entry. The cache file lives outside the tree.
+    `cache_inputs` always run. A cached pass a week old is not served: the
+    check runs and is compared with it; a disagreement fails the open and
+    clears that check's cache entry. The cache file lives outside the tree.
     """
     checks = config.get("receiver_checks", [])
     if entry_identity is None:
@@ -727,32 +851,24 @@ def rerun_checks(
         isinstance(check, dict) and check.get("cache_inputs") for check in checks
     )
     cache: dict | None = None
-    force_run = False
     cache_path: Path | None = None
     if cacheable or config.get("receiver_check_cache"):
         cache_path = resolve_cache_path(config, repo_root)
         cache = load_cache(cache_path)
-        force_run = weekly_full_due(cache)
 
     results: list[dict] = []
     errors: list[str] = []
-    stopped = False
     for check in checks:
-        entry, disagreement = _run_one_check(check, repo_root, cache, force_run, entry_identity)
+        entry, disagreement = _run_one_check(check, repo_root, cache, entry_identity)
         results.append(entry)
         if disagreement:
             errors.append(disagreement)
             if repo_identity(repo_root) != entry_identity:
-                # Every later check would start on a revision the packet never
-                # named, and could move back and hide the move (MRB-350).
-                stopped = True
+                # Every later check would start on a tree the packet never
+                # named, and could put it back and hide the change (MRB-350).
                 break
 
     if cache is not None and cache_path is not None:
-        # A weekly run that stopped at a move compared no later check with its
-        # cached verdict, so it does not count as the weekly run.
-        if force_run and not stopped:
-            cache["last_full_run_at"] = _utc_now_iso()
         try:
             save_cache(cache_path, cache)
         except OSError:
@@ -784,11 +900,14 @@ def main() -> int:
                 raise PacketError("config must be a JSON object")
             config = loaded
             notes.extend(lint_receiver_checks(config))
-        if args.mode == "produce":
+        if args.mode == "produce" and not container_errors(data):
             errors.extend(validate_recorded_checks(data))
         assertions_verified = False
         entry_identity = repo_identity(args.repo_root.resolve()) if args.repo_root else None
-        if args.repo_root:
+        malformed = bool(container_errors(data))
+        if malformed:
+            pass  # claims and tests in the wrong container cannot be read, so nothing could check them
+        elif args.repo_root:
             repo_errors, repo_notes = validate_repository(
                 data, args.repo_root.resolve(), trusted_commands(config), entry_identity
             )
@@ -817,8 +936,10 @@ def main() -> int:
             # switched off by omitting an argument is not a verification.
             if config is None or args.repo_root is None:
                 errors.append("receive mode requires --config and --repo-root")
+            elif malformed:
+                pass
             elif repo_identity(args.repo_root.resolve()) != entry_identity:
-                pass  # a probe moved HEAD or branch; the drift read below rejects
+                pass  # a probe changed the tree; the drift read below rejects
             else:
                 checks, check_errors = rerun_checks(
                     config, args.repo_root.resolve(), entry_identity
@@ -828,13 +949,17 @@ def main() -> int:
                     if check["exit_code"] != 0:
                         failed_receiver_checks.append(check["name"])
                         errors.append(f"receiver check failed: {check['name']}")
-        drift: list[str] = []
-        if entry_identity is not None:
-            drift = identity_drift(entry_identity, repo_identity(args.repo_root.resolve()))
-            errors.extend(drift)
+        undone: list[str] = []
+        if entry_identity is not None and not malformed:
+            root = args.repo_root.resolve()
+            if not packet_errors and repo_identity(root) == entry_identity:
+                ran = any(check["status"] != "cached" for check in checks)
+                undone.extend(reverify_claims(data, root, ran))
+            undone.extend(identity_drift(entry_identity, repo_identity(root)))
+            errors.extend(undone)
         receipt = {
             "verdict": "REJECTED" if errors else "ACCEPTED",
-            "packet_id": data.get("packet_id"),
+            "packet_id": data.get("packet_id") if isinstance(data, dict) else None,
             "errors": errors,
             "notes": notes,
             "checks": checks,
@@ -846,7 +971,7 @@ def main() -> int:
             # verdict stays REJECTED either way. The repair for a defective
             # check is an ordinary reviewed commit to the gate, never a
             # receiver that edits the check it is running or accepts past it.
-            held = assertions_verified and not packet_errors and not drift
+            held = assertions_verified and not packet_errors and not undone
             receipt["packet_assertions_held"] = held
             receipt["failed_receiver_checks"] = failed_receiver_checks
             if held:

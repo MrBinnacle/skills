@@ -60,6 +60,30 @@ describe("validateStructure field rules", () => {
     expect(validateStructure(m, text)).toContain(expected);
   });
 
+  test("a field in the wrong container is refused, and named; empty ones are sound (MRB-372)", () => {
+    const wrong: Record<string, unknown[]> = {
+      repository: [[], null, "x"], next_action: [[], null], skills_dispatched: [[], null], scope: [[], null],
+      claims: [{}, null, "x", 0, ["x"], [null], [[]]], tests: [{}, null, "x", ["x"], [null]],
+      blockers: [{}, null], wake_conditions: [{}, null], failed_approaches: ["x"], references: [{}],
+    };
+    const text = fixture("fixture-clean.md");
+    const data = extract(text);
+    for (const [field, values] of Object.entries(wrong)) {
+      for (const value of values) {
+        const errors = validateStructure({ ...data, [field]: value }, text);
+        expect(errors.length).toBeGreaterThan(0);
+        for (const error of errors) expect(error).toMatch(new RegExp(`^${field}(\\[0\\])? must be an (object|array)$`));
+      }
+    }
+    expect(validateStructure({ ...data, claims: [], tests: [], blockers: [] }, text)).toEqual([]);
+  });
+
+  test("a verified claim's probe value must be text", () => {
+    const text = fixture("fixture-clean.md");
+    const claim = { id: "c", text: "x", status: "verified", evidence: "x", probe: { kind: "path", value: 1 } };
+    expect(validateStructure({ ...extract(text), claims: [claim] }, text)).toContain("claims[0] lacks a typed probe");
+  });
+
   test("an unverified claim with a source passes", () => {
     const m = clean();
     claim({ status: "unverified", probe: undefined, evidence: "operator said so" })(m);

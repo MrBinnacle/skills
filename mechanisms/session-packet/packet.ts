@@ -100,6 +100,27 @@ function list(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
+const OBJECT_FIELDS = ["repository", "skills_dispatched", "next_action", "scope"];
+const ARRAY_FIELDS = ["tests", "blockers", "wake_conditions", "failed_approaches", "claims", "references"];
+
+/**
+ * Fields of the wrong JSON type. A claim or test in the wrong container is one that no later rule
+ * reads, so a packet with such a field is refused before anything else is checked (MRB-372). An
+ * empty array or object is sound, and an absent field is reported by the required-field rule.
+ */
+export function containerErrors(data: Manifest): string[] {
+  const errors: string[] = [];
+  const isObject = (value: unknown) => typeof value === "object" && value !== null && !Array.isArray(value);
+  for (const key of OBJECT_FIELDS) if (key in data && !isObject(data[key])) errors.push(`${key} must be an object`);
+  for (const key of ARRAY_FIELDS) if (key in data && !Array.isArray(data[key])) errors.push(`${key} must be an array`);
+  for (const key of ["tests", "claims"]) {
+    list(data[key]).forEach((item, i) => {
+      if (!isObject(item)) errors.push(`${key}[${i}] must be an object`);
+    });
+  }
+  return errors;
+}
+
 export const SCAFFOLD_MARKER = "__REQUIRED__";
 const PLACEHOLDER_TOKENS = ["TODO", "TBD"];
 const LIST_PREFIX = /^\s*(?:[-*+]\s+|\d+[.)]\s+|>\s*)*/;
@@ -145,7 +166,8 @@ export function placeholderTokens(data: Manifest, text: string): Set<string> {
 }
 
 export function validateStructure(data: Manifest, text: string): string[] {
-  const errors: string[] = [];
+  const errors = containerErrors(data);
+  if (errors.length) return errors;
   for (const key of REQUIRED) if (!(key in data)) errors.push(`missing field: ${key}`);
   for (const key of ["packet_id", "created_at", "objective"]) {
     if (key in data && !nonempty(data[key])) errors.push(`empty field: ${key}`);
@@ -180,7 +202,8 @@ export function validateStructure(data: Manifest, text: string): string[] {
     if (!nonempty(claim.id) || !nonempty(claim.text)) errors.push(`claims[${i}] lacks id or text`);
     if (status === "verified") {
       const probe = obj(claim.probe);
-      if (typeof probe.kind !== "string" || !["path", "commit", "command"].includes(probe.kind) || !nonempty(probe.value)) {
+      if (typeof probe.kind !== "string" || !["path", "commit", "command"].includes(probe.kind) ||
+        typeof probe.value !== "string" || !nonempty(probe.value)) {
         errors.push(`claims[${i}] lacks a typed probe`);
       }
       if (!nonempty(claim.evidence)) errors.push(`claims[${i}] lacks evidence`);

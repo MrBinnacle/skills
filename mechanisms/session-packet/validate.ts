@@ -1,10 +1,10 @@
 /** The validator entrypoint: one packet in, one receipt out (PACKET-FORMAT.md "Receipt"). */
 import { chainNotes } from "./chain";
 import { ghSquashMergeProbe, type SquashMergeProbe } from "./head";
-import { extract, lintReceiverChecks, publishScan, validateRecordedChecks, validateStructure, type ReceiverCheck } from "./packet";
+import { containerErrors, extract, lintReceiverChecks, publishScan, validateRecordedChecks, validateStructure, type ReceiverCheck } from "./packet";
 import { verifyParked } from "./parked";
 import {
-  type Exec, identityDrift, repoIdentity, shell, type StoredPacket, unclaimedHeadErrors, validateCloseCommit, validateRepository, validateUnclaimedHead,
+  type Exec, identityDrift, type RepoIdentity, repoIdentity, reverifyClaims, shell, type StoredPacket, unclaimedHeadErrors, validateCloseCommit, validateRepository, validateUnclaimedHead,
 } from "./repo";
 import type { PacketConfig } from "./settings";
 import { listPackets, type PacketListing, resolveStore, statusExcludes } from "./store";
@@ -49,7 +49,7 @@ const PASSED_OUTPUT = "omitted: check passed, exit code is the verdict";
  * stays visible to the caller's final identity read.
  */
 export async function rerunChecks(
-  checks: readonly ReceiverCheck[], repoRoot: string, exec: Exec, entryIdentity: readonly [string, string],
+  checks: readonly ReceiverCheck[], repoRoot: string, exec: Exec, entryIdentity: RepoIdentity,
 ): Promise<CheckResult[]> {
   const results: CheckResult[] = [];
   for (const check of checks) {
@@ -62,10 +62,28 @@ export async function rerunChecks(
         ? { ...base, status: "passed", duration_ms, output: PASSED_OUTPUT }
         : { ...base, status: "failed", duration_ms, stdout: result.stdout.slice(-2000), stderr: result.stderr.slice(-2000) },
     );
-    // Every later check would start on a revision the packet never named, and could move back.
+    // Every later check would start on a tree the packet never named, and could put it back.
     if (identityDrift(entryIdentity, await repoIdentity(exec, repoRoot)).length) break;
   }
   return results;
+}
+
+/** A REJECTED receipt. In receive mode it also says whether the packet's own assertions held. */
+function rejected(args: {
+  mode: Mode; packetId: unknown; errors: string[]; notes: string[]; checks: CheckResult[]; held: boolean; failedReceiverChecks: string[];
+}): Receipt {
+  const { errors, notes, checks, held, failedReceiverChecks } = args;
+  const receipt: Receipt = { verdict: "REJECTED", packet_id: args.packetId, errors, notes, checks };
+  if (args.mode === "receive") {
+    receipt.packet_assertions_held = held;
+    receipt.failed_receiver_checks = failedReceiverChecks;
+    receipt.summary = held
+      ? "Every assertion the packet made was verified against this tree: structure, branch, HEAD and every " +
+        `claim probe held. The rejection rests on the named receiver checks alone: ${failedReceiverChecks.join(", ")}.`
+      : "The packet's own assertions did not all hold, or were not verified; the rejection is not " +
+        "attributable to the receiver checks alone.";
+  }
+  return receipt;
 }
 
 export async function validatePacket(args: {
@@ -87,6 +105,10 @@ export async function validatePacket(args: {
     const errors = validateStructure(data, text);
     const notes: string[] = [];
     let checks: CheckResult[] = [];
+    if (containerErrors(data).length) {
+      // Claims and tests in the wrong container cannot be read, so nothing below could check them.
+      return rejected({ mode, packetId: data.packet_id, errors, notes, checks, held: false, failedReceiverChecks: [] });
+    }
     if (config) notes.push(...lintReceiverChecks(config.receiverChecks));
     if (mode === "produce") errors.push(...validateRecordedChecks(data));
 
@@ -144,7 +166,7 @@ export async function validatePacket(args: {
         // A verification that omitting the config switches off is not a verification.
         errors.push("receive mode requires a sessionPacket config");
       } else if (!identityDrift(entryIdentity, await repoIdentity(exec, repoRoot)).length) {
-        // Skipped when a probe moved HEAD or branch; the final identity read below rejects.
+        // Skipped when a probe changed the tree; the final identity read below rejects.
         checks = await rerunChecks(config.receiverChecks, repoRoot, exec, entryIdentity);
         for (const check of checks) {
           if (check.exit_code !== 0) {
@@ -154,28 +176,20 @@ export async function validatePacket(args: {
         }
       }
     }
-    // A probe or check that moved HEAD or branch invalidates the packet's assertions, not a check.
-    const drift = identityDrift(entryIdentity, await repoIdentity(exec, repoRoot));
-    errors.push(...drift);
-
-    const receipt: Receipt = {
-      verdict: errors.length ? "REJECTED" : "ACCEPTED",
-      packet_id: data.packet_id,
-      errors,
-      notes,
-      checks,
-    };
-    if (errors.length && mode === "receive") {
-      const held = packetErrors === 0 && drift.length === 0;
-      receipt.packet_assertions_held = held;
-      receipt.failed_receiver_checks = failedReceiverChecks;
-      receipt.summary = held
-        ? "Every assertion the packet made was verified against this tree: structure, branch, HEAD and every " +
-          `claim probe held. The rejection rests on the named receiver checks alone: ${failedReceiverChecks.join(", ")}.`
-        : "The packet's own assertions did not all hold, or were not verified; the rejection is not " +
-          "attributable to the receiver checks alone.";
+    // A probe or check that changed the tree invalidates the packet's assertions, not a check.
+    const undone: string[] = [];
+    if (packetErrors === 0 && !identityDrift(entryIdentity, await repoIdentity(exec, repoRoot)).length) {
+      undone.push(...(await reverifyClaims({ data, repoRoot, exec, checksRan: checks.length > 0 })));
+      if (checks.length > 0) undone.push(...(await verifyParked({ data, repoRoot, exec })).errors);
     }
-    return receipt;
+    undone.push(...identityDrift(entryIdentity, await repoIdentity(exec, repoRoot)));
+    errors.push(...undone);
+
+    if (errors.length) {
+      const held = packetErrors === 0 && undone.length === 0;
+      return rejected({ mode, packetId: data.packet_id, errors, notes, checks, held, failedReceiverChecks });
+    }
+    return { verdict: "ACCEPTED", packet_id: data.packet_id, errors, notes, checks };
   } catch (e) {
     return { verdict: "REJECTED", errors: [e instanceof Error ? e.message : String(e)] };
   }

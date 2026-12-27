@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import subprocess
 import sys
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+_spec = importlib.util.spec_from_file_location("validate_packet", HERE / "validate_packet.py")
+assert _spec and _spec.loader
+validator = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(validator)
 
 
 # Every subprocess output is decoded as UTF-8 with replacement, never the
@@ -36,10 +43,6 @@ def run_check(root: Path, check: dict) -> tuple[dict, str]:
     return entry, (result.stdout + result.stderr)[-2000:]
 
 
-def identity(root: Path) -> tuple[str, str]:
-    return git(root, "rev-parse", "HEAD"), git(root, "branch", "--show-current")
-
-
 def run_checks(root: Path, config: dict) -> tuple[list[dict], list[str]]:
     """Run every receiver check. Returns the manifest entries and the red ones' reports.
 
@@ -51,19 +54,16 @@ def run_checks(root: Path, config: dict) -> tuple[list[dict], list[str]]:
     """
     entries: list[dict] = []
     reports: list[str] = []
-    before = identity(root)
+    before = validator.repo_identity(root)
     for check in config.get("receiver_checks", []):
         entry, output = run_check(root, check)
         entries.append(entry)
-        after = identity(root)
-        if after != before:
-            # A check committed or switched branch, so its pass and the HEAD
-            # this packet would record belong to different revisions, even if
-            # a later check moves back (MRB-350).
-            reports.append(
-                f"repository moved during validation: receiver check "
-                f"'{check.get('name', check['command'])}' left {before} as {after}"
-            )
+        drift = validator.identity_drift(before, validator.repo_identity(root))
+        if drift:
+            # A check committed, switched branch or changed a tracked file, so
+            # its pass and the state this packet would record are different
+            # ones, even if a later check moves back (MRB-350, MRB-372).
+            reports.append(f"receiver check '{check.get('name', check['command'])}': {drift[0]}")
             break
         if entry["exit_code"] != 0:
             reports.append(

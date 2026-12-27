@@ -606,7 +606,8 @@ def _count_runs(repo: Path) -> int:
 def _age_cache(cache_path: Path, days: int = 8) -> None:
     data = json.loads(cache_path.read_text(encoding="utf-8"))
     then = datetime.now(timezone.utc) - timedelta(days=days)
-    data["last_full_run_at"] = then.isoformat().replace("+00:00", "Z")
+    for entry in data["checks"].values():
+        entry["cached_at"] = then.isoformat().replace("+00:00", "Z")
     cache_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
@@ -911,8 +912,7 @@ def cache_atomic_write_cases():
     import io
     with tempfile.TemporaryDirectory() as tmp:
         cache_path = Path(tmp) / "cache-dir" / "check-cache.json"
-        good = {"checks": {"k1": {"exit_code": 0, "cached_at": "t", "command": "c"}},
-                "last_full_run_at": "2026-01-01T00:00:00Z"}
+        good = {"checks": {"k1": {"exit_code": 0, "cached_at": "t", "command": "c"}}}
         validator.save_cache(cache_path, good)
         assert validator.load_cache(cache_path) == good
 
@@ -922,8 +922,7 @@ def cache_atomic_write_cases():
             handle = real_open(file, mode, *args, **kwargs)
             return _TornFile(handle) if any(m in mode for m in "wax+") else handle
 
-        newer = {"checks": {"k2": {"exit_code": 0, "cached_at": "u", "command": "d"}},
-                 "last_full_run_at": "2026-02-01T00:00:00Z"}
+        newer = {"checks": {"k2": {"exit_code": 0, "cached_at": "u", "command": "d"}}}
         io.open = torn_open
         try:
             try:
@@ -1039,7 +1038,12 @@ def cache_expand_cases():
         finally:
             home_file.unlink(missing_ok=True)
 
-        assert validator.weekly_full_due({"last_full_run_at": "2026-10-01T00:00:00"})
+        now = datetime.now(timezone.utc)
+        for cached_at, due in ((now - timedelta(days=6), False), (now - timedelta(days=7), True),
+                               (now + timedelta(days=1), True)):
+            assert validator.recheck_due({"cached_at": cached_at.isoformat()}) is due, (cached_at, due)
+        for unreadable in ({}, {"cached_at": "soon"}, {"cached_at": now.replace(tzinfo=None).isoformat()}):
+            assert validator.recheck_due(unreadable), unreadable
 
         (repo / "inputs").mkdir()
         (repo / "inputs" / "a.txt").write_text("a\n", encoding="utf-8")
@@ -1087,8 +1091,8 @@ def cache_inputs_type_cases():
         target = repo / "README.md"
         git_v = _s.run(["git", "--version"], text=True, capture_output=True)
         parts = [validator.CACHE_KEY_VERSION, str(repo.resolve()), "true", sys.version, git_v.stdout.strip() or git_v.stderr.strip(),
-                 f"{target.resolve()}:{_h.sha256(target.read_bytes()).hexdigest()}"]
-        want = _h.sha256("|".join(parts).encode("utf-8")).hexdigest()
+                 ["README.md", None, str(target.resolve()), target.stat().st_mode, _h.sha256(target.read_bytes()).hexdigest()]]
+        want = _h.sha256(json.dumps(parts).encode("utf-8")).hexdigest()
         got = validator.check_cache_key(
             {"command": "true", "cache_inputs": ["README.md"]}, repo
         )
@@ -1518,6 +1522,7 @@ def open_session_cases():
 
 MOVE_HEAD = "git commit --allow-empty -q -m moved"
 SWITCH_BRANCH = "git checkout -q -b drifted"
+EDIT_TRACKED = "python -c \"open('README.md', 'w').write('edited during validation')\""
 
 
 def _moving_claim_packet(packet: Path, command: str) -> None:
@@ -1578,6 +1583,113 @@ def revision_binding_cases():
             tmp, [{"name": "reader", "command": "git rev-parse HEAD"}], None)
         code, receipt = run(packet, config, repo, "receive")
         assert code == 0, receipt
+
+
+def _set_manifest(packet: Path, **fields) -> None:
+    """Overwrite top-level fields of the packet's manifest."""
+    manifest, text = validator.extract(packet)
+    manifest.update(fields)
+    start = text.index(validator.START) + len(validator.START)
+    packet.write_text(
+        text[:start] + "\n" + json.dumps(manifest) + "\n" + text[text.index(validator.END):], encoding="utf-8")
+
+
+def _claim(kind: str, value: str, ident: str = "c") -> dict:
+    return {"id": ident, "text": "x", "status": "verified", "evidence": "x", "probe": {"kind": kind, "value": value}}
+
+
+def container_cases():
+    """A claim or test in the wrong container is refused, not read as none (MRB-372)."""
+    wrong = {
+        "repository": [[], None, "x"], "next_action": [[], None], "skills_dispatched": [[], None], "scope": [[], None],
+        "claims": [{}, None, "x", 0, ["x"], [None], [[]]], "tests": [{}, None, "x", ["x"], [None]],
+        "blockers": [{}, None], "wake_conditions": [{}, None], "failed_approaches": ["x"], "references": [{}],
+    }
+    for field, values in wrong.items():
+        for value in values:
+            data, text = validator.extract(HERE / "fixture-clean.md")
+            errors = validator.validate_structure({**data, field: value}, text)
+            assert errors and all(error.startswith(field) and " must be an " in error for error in errors), (field, value, errors)
+    data, text = validator.extract(HERE / "fixture-clean.md")  # control: empty is sound
+    assert not validator.validate_structure({**data, "claims": [], "tests": [], "blockers": []}, text)
+    for probe in (None, [], {"kind": "path"}, {"kind": "path", "value": 1}, {"kind": [], "value": "x"}):
+        errors = validator.validate_structure({**data, "claims": [{**_claim("path", "x"), "probe": probe}]}, text)
+        assert any("typed probe" in error for error in errors), (probe, errors)
+    test = {"command": "x", "exit_code": True, "observed_at": "x", "head": "x"}
+    assert any("exit_code" in e for e in validator.validate_structure({**data, "tests": [test]}, text)), "true is no exit code"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        repo, packet, config = _prepared_repo(tmp, [{"name": "ran", "command": "git tag it-ran"}], None)
+        for field, value in (("claims", {"id": "c"}), ("tests", None), ("repository", [])):
+            before = packet.read_text(encoding="utf-8")
+            _set_manifest(packet, **{field: value})
+            code, receipt = _receive_receipt(repo, config, packet)
+            assert code == 2 and receipt["verdict"] == "REJECTED", receipt
+            assert receipt["packet_assertions_held"] is False and receipt["checks"] == [], receipt
+            packet.write_text(before, encoding="utf-8")
+        assert not validator.git(repo, "tag"), "a check ran for a packet that cannot be read"
+        packet.write_text(f"{validator.START}\n[]\n{validator.END}\n", encoding="utf-8")
+        code, receipt = _receive_receipt(repo, config, packet)
+        assert code == 2 and "manifest must be a JSON object" in receipt["errors"], receipt
+
+
+def same_head_change_cases():
+    """An acceptance doesn't outlive what a check or probe does to the tree at the same HEAD (MRB-372)."""
+    remove = "python -c \"import os; os.remove('{}')\""
+    write = "python -c \"open('{}', 'w').write('{}')\""
+
+    def receive(check: str | None, claims: list, dirty: bool = False, trusted: tuple = (), notes: bool = False):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, packet, config = _prepared_repo(tmp, [{"name": "check", "command": check}] if check else [], None)
+            (repo / "tracked.txt").write_text("one\n", encoding="utf-8")
+            validator.git(repo, "add", "tracked.txt")
+            validator.git(repo, "commit", "-qm", "tracked")
+            (repo / "notes.txt").write_text("untracked\n", encoding="utf-8")
+            if dirty:
+                (repo / "tracked.txt").write_text("two\n", encoding="utf-8")
+            head = validator.git(repo, "rev-parse", "HEAD")
+            manifest, _ = validator.extract(packet)
+            _set_manifest(packet, claims=claims, repository={**manifest["repository"], "head": head})
+            payload = json.loads(config.read_text(encoding="utf-8"))
+            payload["trusted_probe_commands"] = list(trusted)
+            config.write_text(json.dumps(payload), encoding="utf-8")
+            code, receipt = _receive_receipt(repo, config, packet)
+            assert validator.git(repo, "rev-parse", "HEAD") == head
+            return code, receipt
+
+    tracked, untracked = _claim("path", "tracked.txt"), _claim("path", "notes.txt")
+    for label, check, claims, dirty in (
+        ("deletes a claimed file", remove.format("tracked.txt"), [tracked], False),
+        ("edits a tracked file no claim names", write.format("tracked.txt", "three"), [], False),
+        ("edits a file that was already modified", write.format("tracked.txt", "three"), [], True),
+        ("restores a file that was modified", "git checkout -q tracked.txt", [], True),
+    ):
+        code, receipt = receive(check, claims, dirty)
+        assert code == 2, f"accepted after a check that {label}: {receipt}"
+        assert any("tracked files changed during validation: tracked.txt" in e for e in receipt["errors"]), receipt
+        assert receipt["packet_assertions_held"] is False and receipt["checks"][0]["exit_code"] == 0, receipt
+
+    code, receipt = receive(remove.format("notes.txt"), [untracked])
+    assert code == 2 and any("notes.txt" in e and "It held before" in e for e in receipt["errors"]), receipt
+    assert receipt["packet_assertions_held"] is False, receipt
+
+    present = "git ls-files --others --error-unmatch notes.txt"
+    code, receipt = receive(remove.format("notes.txt"), [_claim("command", present)], trusted=(present,))
+    assert code == 2 and any("command probe failed" in e and "It held before" in e for e in receipt["errors"]), receipt
+    drop = remove.format("notes.txt")
+    code, receipt = receive(None, [_claim("command", present), _claim("command", drop, "d")], trusted=(present, drop))
+    assert code == 2 and any("It held before" in e for e in receipt["errors"]), receipt
+
+    for label, check, claims, dirty in (  # controls
+        ("a check that changes nothing", "git status", [tracked, untracked], False),
+        ("a modified file that stays as it was", "git status", [tracked], True),
+        ("a check that writes a file git does not track", write.format("report.txt", "x"), [tracked, untracked], False),
+    ):
+        code, receipt = receive(check, claims, dirty)
+        assert code == 0, f"refused {label}: {receipt}"
+    once = "git tag ran-once"  # a second run fails: a probe with no command after it runs once
+    code, receipt = receive(None, [_claim("command", once), tracked], trusted=(once,))
+    assert code == 0, receipt
 
 
 def _flip_script(tmp: str) -> Path:
@@ -1775,7 +1887,7 @@ def move_then_undo_cases():
         assert receipt["checks"][0]["status"] != "cached", (
             f"a check that began on a moved branch cached its pass: {receipt}")
 
-    with tempfile.TemporaryDirectory() as tmp:  # a weekly run cut short by a move
+    with tempfile.TemporaryDirectory() as tmp:  # a recheck cut short by a move
         stale = {"name": "stale", "command": "git ls-files --error-unmatch result.txt",
                  "cache_inputs": ["inputs"]}
         repo, packet, config = _branch_result_repo(tmp, [stale])
@@ -1789,8 +1901,6 @@ def move_then_undo_cases():
         config.write_text(json.dumps(payload), encoding="utf-8")
         _receive_receipt(repo, config, packet)
         subprocess.run(["git", "checkout", "-q", "main"], cwd=repo, check=True)
-        assert validator.weekly_full_due(json.loads(cache_path.read_text(encoding="utf-8"))), (
-            "a weekly run that stopped at a move was recorded as the weekly run")
         payload["receiver_checks"] = [stale]
         config.write_text(json.dumps(payload), encoding="utf-8")
         code, receipt = _receive_receipt(repo, config, packet)
@@ -1807,15 +1917,115 @@ def move_then_undo_cases():
         assert [c["name"] for c in receipt["checks"]] == ["away"], receipt
 
 
+def cache_input_identity_cases():
+    """A pass is never served after an input a check can see has changed (MRB-372).
+
+    Through the real receive path: open once to store the pass, change one
+    thing that leaves every byte alone, open again. The control changes
+    nothing and is served from the cache.
+    """
+    def links_work() -> bool:
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                (Path(tmp) / "l").symlink_to("x")
+                return True
+            except OSError:  # Windows without the right to make links
+                return False
+    changes = {
+        "nothing": (lambda i: None, 0),
+        "a renamed file": (lambda i: (i / "a").rename(i / "b"), 2),
+        "a removed empty folder": (lambda i: (i / "empty").rmdir(), 2),
+    }
+    if links_work():
+        changes["a renamed link"] = (lambda i: (i / "link").rename(i / "link2"), 2)  # keeps its place in the order
+        changes["a dead link removed"] = (lambda i: (i / "dead").unlink(), 2)
+    if os.name == "posix":
+        changes["a mode change"] = (lambda i: (i / "a").chmod(0o600), 2)
+    for what, (change, code_after) in changes.items():
+        with tempfile.TemporaryDirectory() as tmp:
+            script = ("import os,sys; d='inputs/'; ok=os.path.isfile(d+'a') and os.path.isdir(d+'empty') and "
+                      "(not os.path.exists(d+'haslinks') or (os.path.isfile(d+'link') and os.path.lexists(d+'dead'))) "
+                      "and (os.name!='posix' or os.stat(d+'a').st_mode & 0o100 != 0); sys.exit(0 if ok else 1)")
+            check = {"name": "sees-it", "command": f'python -c "{script}"', "cache_inputs": ["inputs"]}
+            repo, packet, config = _branch_result_repo(tmp, [check])
+            inputs = repo / "inputs"
+            inputs.mkdir(exist_ok=True)
+            (repo / ".git" / "info" / "exclude").write_text("inputs/\n", encoding="utf-8")
+            target = Path(tmp) / "target.txt"
+            target.write_text("same bytes\n", encoding="utf-8")
+            (inputs / "a").write_text("a\n", encoding="utf-8")
+            (inputs / "a").chmod(0o700)
+            (inputs / "empty").mkdir()
+            if links_work():
+                (inputs / "haslinks").write_text("", encoding="utf-8")
+                (inputs / "link").symlink_to(target)
+                (inputs / "dead").symlink_to(Path(tmp) / "nowhere")
+            code, receipt = _receive_receipt(repo, config, packet)
+            assert code == 0 and receipt["checks"][0]["status"] == "passed", (what, receipt)
+            change(inputs)
+            code, receipt = _receive_receipt(repo, config, packet)
+            want = "cached" if what == "nothing" else "failed"
+            assert (receipt["checks"][0]["status"], code) == (want, code_after), (what, receipt)
+    if links_work():
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            (repo / "inputs").mkdir(parents=True)
+            (Path(tmp) / "far").mkdir()
+            (repo / "inputs" / "sub").symlink_to(Path(tmp) / "far", target_is_directory=True)
+            check = {"command": "true", "cache_inputs": ["inputs"]}
+            assert validator.check_cache_key(check, repo) is None, "a linked folder is not read, so it cannot be cached"
+            check = {"command": "true", "cache_inputs": ["inputs/sub"]}
+            assert validator.check_cache_key(check, repo), "a link declared by name is read through, so it can be"
+            for name in ("f", "g"):
+                (repo / name).write_text("same bytes\n", encoding="utf-8")
+            check = {"command": "true", "cache_inputs": ["l"]}
+            keys = []
+            for link, middle in (("f", "f"), ("mid", "f"), ("mid", "g")):
+                (repo / "l").symlink_to(link)
+                (repo / "mid").symlink_to(middle)
+                keys.append(validator.check_cache_key(check, repo))
+                (repo / "l").unlink()
+                (repo / "mid").unlink()
+            assert len(set(keys)) == 3, "a check can see where a link points and where it ends"
+
+
+def cache_shared_weekly_cases():
+    """A run in one repository never puts off the recheck in another (MRB-372).
+
+    Both share one cache file. B's pass is eight days old and its check now
+    fails. A stores fresh passes, twice, and B must still be rechecked. The
+    control is B's own pass while it is young, which is served.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        shared = Path(tmp) / "shared.json"
+        flag = Path(tmp) / "b-is-broken"
+        ok = f"python -c \"import os,sys; sys.exit(os.path.exists(r'{flag}'))\""
+        repo_b, packet_b, config_b = _prepared_repo(
+            str(Path(tmp) / "b"), [{"name": "b", "command": ok, "cache_inputs": ["inputs"]}], shared)
+        assert _receive_receipt(repo_b, config_b, packet_b)[0] == 0
+        flag.write_text("", encoding="utf-8")
+        code, receipt = _receive_receipt(repo_b, config_b, packet_b)
+        assert code == 0 and receipt["checks"][0]["status"] == "cached", f"control: {receipt}"
+        _age_cache(shared)
+        repo_a, packet_a, config_a = _prepared_repo(
+            str(Path(tmp) / "a"), [{"name": "a", "command": PASSING_COMMAND, "cache_inputs": ["inputs"]}], shared)
+        for _ in range(2):
+            assert _receive_receipt(repo_a, config_a, packet_a)[0] == 0
+        code, receipt = _receive_receipt(repo_b, config_b, packet_b)
+        assert code == 2 and receipt["checks"][0]["status"] == "failed", receipt
+        assert any("disagreement" in e for e in receipt["errors"]), receipt
+
+
 def cache_version_cases():
     """A pass stored under an earlier key version is never served (MRB-350).
 
     Candidates 1af9d8d and b22e58d stored passes from runs that moved HEAD or
-    branch, under key-v2. key-v3 makes those entries unreachable. The control
-    stores the same entry under the current version and is served it, so the
+    branch, under key-v2, and key-v3 did not hold an input's own name, so a
+    renamed link kept its pass (MRB-372). key-v4 makes both unreachable. The
+    control stores the same entry under the current version and is served it, so the
     test proves the version, not a broken entry, decides.
     """
-    for version, served in (("key-v2", False), (validator.CACHE_KEY_VERSION, True)):
+    for version, served in (("key-v2", False), ("key-v3", False), (validator.CACHE_KEY_VERSION, True)):
         with tempfile.TemporaryDirectory() as tmp:
             check = {"name": "red-here", "command": "git ls-files --error-unmatch result.txt",
                      "cache_inputs": ["inputs"]}
@@ -1828,7 +2038,6 @@ def cache_version_cases():
                 validator.CACHE_KEY_VERSION = current
             cache_path = Path(json.loads(config.read_text(encoding="utf-8"))["receiver_check_cache"])
             cache_path.write_text(json.dumps({
-                "last_full_run_at": validator._utc_now_iso(),
                 "checks": {key: {"exit_code": 0, "cached_at": validator._utc_now_iso(),
                                  "command": check["command"]}},
             }), encoding="utf-8")
@@ -1842,7 +2051,7 @@ def cache_version_cases():
 
 
 def producer_revision_cases():
-    """A producer refuses to record checks that moved HEAD or branch (MRB-350).
+    """A producer refuses to record checks that moved HEAD or branch (MRB-350) or changed a tracked file (MRB-372).
 
     close_session.py stamped every tests[] entry with the HEAD read after the
     checks and the manifest with the HEAD read before them; snapshot_state.py
@@ -1854,7 +2063,8 @@ def producer_revision_cases():
     away_and_back = [{"name": "away", "command": SWITCH_BRANCH},
                      {"name": "back", "command": "git checkout -q main"}]
     for checks in ([{"name": "mover", "command": MOVE_HEAD}],
-                   [{"name": "mover", "command": SWITCH_BRANCH}], away_and_back):
+                   [{"name": "mover", "command": SWITCH_BRANCH}],
+                   [{"name": "editor", "command": EDIT_TRACKED}], away_and_back):
         for script in (close_py, snapshot_py):
             with tempfile.TemporaryDirectory() as tmp:
                 repo = Path(tmp)
@@ -1880,6 +2090,8 @@ def producer_revision_cases():
 
 
 if __name__ == "__main__":
+    container_cases()
+    same_head_change_cases()
     expect_structure("fixture-clean.md", True)
     expect_structure("fixture-missing-field.md", False)
     expect_structure("fixture-stale.md", True)
@@ -1916,6 +2128,8 @@ if __name__ == "__main__":
     cache_binding_cases()
     cache_after_move_cases()
     move_then_undo_cases()
+    cache_input_identity_cases()
+    cache_shared_weekly_cases()
     cache_version_cases()
     producer_revision_cases()
     parity_verified, parity_message = duplication_case()
