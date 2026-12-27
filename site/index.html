@@ -164,10 +164,10 @@
 <p class="fine">One Python file · Python 3.10+ · Internet required<br>No Binnacle installation, account or AI model required.</p>
 </div>
 <article aria-label="Recorded result">
-<div class="eyebrow">Binnacle Advantage · Recorded Dec 23, 2026</div>
-<div class="counts"><div><b>1,756</b>changelog entries</div><span>→</span><div><b>10</b>entries with matching code identifiers</div></div>
-<p class="fine">Claude Code 2.1.332–2.1.351 · Two released Binnacle mods<br>198 additional entries related to mods or plugins.<br><a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/binnacle-advantage/EVIDENCE.md#recorded-runs-shown-on-the-site">How to reproduce these counts</a></p>
-<div class="paper"><div class="eyebrow">2.1.334 &nbsp; / &nbsp; a20ad72</div>
+<div class="eyebrow">Binnacle Advantage · Recorded Dec 27, 2026</div>
+<div class="counts"><div><b>1,756</b>changelog entries</div><span>→</span><div><b>20</b>entries that name something in these files</div></div>
+<p class="fine">Claude Code 2.1.332–2.1.351 · Two released Binnacle mods<br>193 additional entries related to mods or plugins.<br><a href="https://github.com/MrBinnacle/skills/blob/main/skills/engineering/binnacle-advantage/EVIDENCE.md#recorded-runs-shown-on-the-site">How to reproduce these counts</a></p>
+<div class="paper"><div class="eyebrow">2.1.334 &nbsp; / &nbsp; a20ad72aefc1</div>
 <h3><code>autoFocus</code> is in the notes, and in this code</h3>
 The release notes mention it in a change to <code>Client</code>. Where does your code use it?
 <div class="file">mods/binnacle-hud/hooks/register.tsx</div>
@@ -180,7 +180,7 @@ The release notes mention it in a change to <code>Client</code>. Where does your
 <details><summary>Read the recorded Claude Code output</summary><pre>$ python3 advantage.py delta claude-code --since 2.1.332 --against mods --changelog cl-to-2.1.351.md --installed 2.1.351 --docs none --news none
 
 claude-code: installed 2.1.351, latest 2.1.351, looking from 2.1.332
-1756 changes, 0 already settled, 10 touch your code, 198 more about what you build (mod, plugin)
+1756 changes, 0 already settled, 20 touch your code, 193 more about what you build (mod, plugin)
 2.1.351, 2.1.350: the notes do not say what changed. That is not evidence that nothing did.
 
 WHAT THIS RUN CHECKED
@@ -188,12 +188,12 @@ WHAT THIS RUN CHECKED
   documentation   NOT CHECKED: turned off with --docs none
   its wording     NOT CHECKED: no documentation read
   announcements   NOT CHECKED: turned off with --news none
-  your code       searched for shared names under mods
+  your code       36 files read, searched for shared names under mods; NOT CHECKED: 2 files not opened (.png 2)
   the software    NOT CHECKED: notes and documentation are what the maker says. Only running old and new shows what it does
 
 TOUCHES YOUR CODE
-  a20ad72  2.1.334  Added `placement: &quot;full&quot;` and `Client` `autoFocus` so a mod&#x27;s pane can fill the terminal in fullscreen mode until you press Esc, with its `Client` taking keys from the start
-           touches autoFocus: mods/binnacle-hud/hooks/register.tsx:496, mods/binnacle-hud/hooks/register.tsx:513 (+1 more)</pre>Excerpt: one of ten entries. Folder paths are shortened. This run read release notes only, so that anyone can repeat it and get the same counts.</details>
+  a20ad72aefc1  2.1.334  Added `placement: &quot;full&quot;` and `Client` `autoFocus` so a mod&#x27;s pane can fill the terminal in fullscreen mode until you press Esc, with its `Client` taking keys from the start
+           touches autoFocus: mods/binnacle-hud/hooks/register.tsx:496, mods/binnacle-hud/hooks/register.tsx:513 (+1 more)</pre>Excerpt: one of 20 entries. Folder paths are shortened. This run read release notes only, so that anyone can repeat it and get the same counts.</details>
 <details><summary>See a one-line Pi example</summary><pre>$ cat mine/brief.ts
 export default (pi) =&gt; { pi.on(&quot;before_agent_start&quot;, async (e, ctx) =&gt; ({ systemPrompt: ctx.getSystemPrompt() + &quot;\nBe brief.&quot; })) }
 
@@ -206,11 +206,11 @@ WHAT THIS RUN CHECKED
   documentation   NOT CHECKED: turned off with --docs none
   its wording     NOT CHECKED: no documentation read
   announcements   NOT CHECKED: turned off with --news none
-  your code       searched for shared names under mine
+  your code       1 file read, searched for shared names under mine
   the software    NOT CHECKED: notes and documentation are what the maker says. Only running old and new shows what it does
 
 TOUCHES YOUR CODE
-  c5120ec  1.10.0  [Fixed] Fixed the system prompt&#x27;s `model` section naming the previous model after a model swi...
+  c5120ec692f9  1.10.0  [Fixed] Fixed the system prompt&#x27;s `model` section naming the previous model after a model swi...
            touches before_agent_start: mine/brief.ts:1
            touches getSystemPrompt: mine/brief.ts:1
            touches systemPrompt: mine/brief.ts:1</pre>Recorded excerpt. The ellipsis marks a cut, and folder paths are shortened.</details>

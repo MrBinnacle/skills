@@ -23,19 +23,19 @@ On 2026-12-25, six runs of the skill's `just look` on two unusually well-documen
 
 ## Recorded runs shown on the site
 
-The two runs on `site/index.html` reproduce from public inputs. Recorded 2026-12-23 on Linux, Python 3.13, with `advantage.py` from commit be8b17abe19ccbbcbf46396329e4e733415a706e (sha256 `fe9947b6d8feffe3c202897c436346e74a42a17a2888459e1008cefc195fd534`) and an empty state folder.
+The two runs on `site/index.html` reproduce from public inputs. Recorded 2026-12-27 on Linux, Python 3.13, with the `advantage.py` of v4.5.0 (sha256 `13d413650c73a9510e16ed25a09910b3ba6c165f07989b2047fe46b322921c4b`) and an empty state folder.
 
 **Claude Code, 2.1.332 to 2.1.351, against this repository's `mods/` at c403ed6.** Changelog: `https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md`, cut to its title line plus the headings at or below 2.1.351, and saved as `cl-to-2.1.351.md` (sha256 `5c4992c8ef47c4075d9abef75ed2fd8e79183cc8d22696c8226fb6811dbaea4c`).
 
     python3 advantage.py delta claude-code --since 2.1.332 --against mods --changelog cl-to-2.1.351.md --installed 2.1.351 --docs none --news none
 
-Result: 1756 changes, 0 already settled, 10 touch your code, 198 more about what you build (mod, plugin). The 2.1.334 `autoFocus` change (a20ad72) is among the 10, as the page shows.
+Result: 1756 changes, 0 already settled, 20 touch your code, 193 more about what you build (mod, plugin). The 2.1.334 `autoFocus` change (a20ad72aefc1) is among the 20, as the page shows. Ten of the 20 match a command-line flag such as `--plugin-dir`, which the version recorded on 2026-12-23 did not search for; it gave 10 and 198.
 
 **Pi, 1.9.1 to 1.10.0, against the one-line `mine/brief.ts` the page prints.** Changelog: `https://raw.githubusercontent.com/earendil-works/pi/main/packages/coding-agent/CHANGELOG.md`, cut to its title line plus the headings at or below 1.10.0, and saved as `pi-to-1.10.0.md` (sha256 `869707e598b066f8c6d195333582b29a2e73ef224c8f12cac998ab54c30a2570`).
 
     python3 advantage.py delta pi --since 1.9.1 --against mine --changelog pi-to-1.10.0.md --installed 1.10.0 --docs none --news none
 
-Result: 15 changes, 0 already settled, 1 touches your code (c5120ec: `before_agent_start`, `getSystemPrompt`, `systemPrompt`, each at `mine/brief.ts:1`).
+Result: 15 changes, 0 already settled, 1 touches your code (c5120ec692f9: `before_agent_start`, `getSystemPrompt`, `systemPrompt`, each at `mine/brief.ts:1`).
 
 `--docs none --news none` keeps the runs repeatable: the documentation and announcements change from day to day. An ordinary run reads them too, and prints NOT CHECKED for each one it does not read. The tool prints full paths; the page shortens them.
 
