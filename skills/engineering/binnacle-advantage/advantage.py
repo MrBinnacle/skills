@@ -211,8 +211,7 @@ def parse(text: str) -> list[dict]:
         else:
             if current and prose and re.search(r":[*_\s]*$|^\*\*[^*]+\*\*$", current["text"]):
                 trail = [t for t in trail if t[0] < 7] + [(7, current["text"].strip("*_: "))]
-                if len(current["text"]) <= 80 and "`" not in current["text"]:
-                    changes.pop()
+                changes.pop()
             current = {"version": version, "section": " / ".join(title for _, title in trail), "text": line.strip()[1 if bullet else 0:].strip()}
             prose, depth = not bullet, indent
             changes.append(current)
@@ -846,7 +845,7 @@ def delta(args) -> int:
     window = [c for c in everything if key(c["version"]) > key(start)]
     notes = [c for c in everything if key(c["version"]) > key(start)]
     for change in everything:
-        if day := due(change["text"]):
+        if day := due(f"{change['section']} {change['text']}"):
             change["due"] = day
     # A day still ahead matters whichever release announced it.
     window += [c for c in everything if c.get("due") and key(c["version"]) <= key(start)]

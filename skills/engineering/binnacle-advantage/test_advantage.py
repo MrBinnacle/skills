@@ -342,7 +342,8 @@ class Advantage(unittest.TestCase):
     def test_whatever_says_it_breaks_something_needs_its_own_reason(self):
         for notes in ("### BREAKING CHANGES\n\n- {}", "### \u26a0 BREAKING CHANGES\n\n* {}", "### Breaking\n\n#### Core\n\n- {}", "**Breaking:**\n- {}",
                       "**Breaking changes**\n\n  - {}", "- Small\n**Breaking:**\n- {}", "Breaking changes:\n\n{}", "- **Breaking:** {}", "- Breaking: {}", "- Core: breaking: {}",
-                      "- [breaking] {}", "- {}. This is a breaking change.", "- {} (backwards-incompatible)", "### Removed\n\n- {}", "- **Removed** {}"):
+                      "- [breaking] {}", "- {}. This is a breaking change.", "- {} (backwards-incompatible)", "### Removed\n\n- {}", "- **Removed** {}",
+                      "# Breaking\n\n- {}\n\n# Other", "- API breaking: {}", "- {} (breaking, see 12)", "- Breaking {}", "- Core: breaking {}", "- {}, BREAKING for old callers"):
             with self.subTest(notes):
                 left = self.rest(notes.format("the default timeout is 5 seconds") + "\n\n### Fixed\n\n- Tidy the help text")
                 self.assertEqual(len(left), 1, left)
@@ -379,6 +380,17 @@ class Advantage(unittest.TestCase):
         self.assertIn("1 touch your code", self.listed)
         self.assertEqual(self.entries("## 1.1.0\n\n### `oldThing`\n\nIt needs a key.\n"), [("1.1.0", "`oldThing`", "It needs a key.")])
         self.assertIn("1 touch your code", self.listed)  # the name stands only in the heading
+
+    def test_a_paragraph_that_introduces_a_list_speaks_for_each_entry(self):
+        self.ship("ext.ts", "oldThing()\n")
+        found = self.entries(f"## 1.1.0\n\nBecause of `oldThing`, these end on {self.ahead()}:\n\n- One\n- Two\n\n**Fixed**\n- Three\n")
+        self.assertEqual([text for _, _, text in found], ["One", "Two", "Three"])
+        self.assertIn("2 touch your code", self.listed)
+        self.assertEqual(sum("due" in c for c in self.record()["changes"].values()), 2)
+
+    def test_a_heading_that_is_not_about_removal_leaves_the_order_as_it_was(self):
+        self.entries("## 1.1.0\n\n### Fixed\n\n- Fixed one\n- Tidy two\n")
+        self.assertLess(self.listed.index("Tidy two"), self.listed.index("Fixed one"))
 
     def test_a_release_with_nothing_under_its_heading_is_named(self):
         self.assertEqual(self.entries("## 1.2.0\n\n### Removed `oldThing`\n\n## 1.1.0\n\n- Small\n"),
@@ -493,7 +505,8 @@ Source: https://code.claude.com/docs/en/changelog
                 self.assertRegex(out, r"documentation   NOT CHECKED: \S+docs\.txt (?:is|holds) .*may be an error or sign-in page")
                 self.assertRegex(out, r"its wording     NOT CHECKED")
                 self.assertIn("docs.txt", self.settle_all())
-                out = self.real(docs=self.docs(good.replace("before", "after")), log=later)
+                out = self.real(docs=self.docs(good.replace("before", "after") + "\nNew setting `newApprovalGate` since 2.1.356.\n"), log=later)
+                self.assertIn("newApprovalGate", out[out.index("IN THE DOCUMENTATION"):out.index("REWORDED")])  # that release is still owed
                 self.assertIn("No longer says: Hooks run before", out)  # the good reading was kept
         for page in (good, f"# Guide\n\n{words}"):
             self.assertIn("documentation   read, 1 page", self.real(docs=self.docs(page), log=later))
