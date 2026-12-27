@@ -217,14 +217,14 @@ def status_porcelain(repo_root: Path, excludes: list[str] = []) -> str:
 
 
 def _git_lines(top: Path, *args: str) -> list[bytes]:
-    result = subprocess.run([*QUIET_GIT, "-c", "core.quotePath=true", *args], cwd=top, capture_output=True)
+    result = subprocess.run([*QUIET_GIT, *args], cwd=top, capture_output=True)
     if result.returncode != 0:
         raise PacketError(result.stderr.decode("utf-8", "replace").strip() or f"git {args[0]} failed")
     return [line for line in result.stdout.split(b"\n") if line]
 
 
 def _name_bytes(printed: bytes) -> bytes:
-    """The bytes of a name as git prints it: with core.quotePath, ASCII with octal escapes."""
+    """The bytes of a name as git prints it: a name with odd characters is quoted, with escapes."""
     if not printed.startswith(b'"'):
         return printed
     raw = re.sub(

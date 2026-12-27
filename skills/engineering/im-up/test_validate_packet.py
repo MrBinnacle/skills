@@ -5,6 +5,7 @@ import copy
 import importlib.util
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -1895,7 +1896,7 @@ def tree_digest_cases():
             ("a file git calls clean", lambda: write("untouched/deep.txt", b"x"), lambda: write("untouched/deep.txt", b"sme\n")),
             ("an untracked file", lambda: write("new folder/größe.txt", b"x"), lambda: write("new folder/größe.txt", b"new\n")),
             ("a file added to an untracked folder", lambda: write("new folder/two", b""), lambda: (root / "new folder/two").unlink()),
-            ("the executable bit", lambda: (root / "tool.sh").chmod(0o644), lambda: (root / "tool.sh").chmod(0o755)),
+            ("the executable bit, the owner's", lambda: (root / "tool.sh").chmod(0o655), lambda: (root / "tool.sh").chmod(0o755)),
             ("where a link points", lambda: swap_link("tool.sh"), lambda: swap_link("a file.txt")),
             ("a link replaced by its target's bytes", lambda: ((root / "a link").unlink(), write("a link", b"a file.txt")),
              lambda: swap_link("a file.txt")),
@@ -1913,7 +1914,23 @@ def tree_digest_cases():
         write("ignored.txt", b"x")
         write("packets/20260101T000000Z-aaaa.md", b"x")
         os.utime(root / "a file.txt", (1, 1))
+        validator.git(root, "add", "packets")
         assert digest(root) == before, "an ignored file, a packet or a date alone moved the digest"
+        inner = root / "untouched"
+        (inner / "packets").mkdir()
+        whole = validator.TreeDigest(root).value
+        (inner / "packets" / "one.md").write_bytes(b"x")
+        assert validator.TreeDigest(inner, ["packets"]).value == whole, "a folder left out is named from where it was asked"
+        shutil.rmtree(inner / "packets")
+        assert validator.tree_excludes(root, "packets", "../out", ".") == ["packets"]
+        validator.measure_tree(root, "../out")  # git refuses a pathspec outside the repository
+        deep = (inner / "deep.txt").read_bytes()
+        (inner / "deep.txt").unlink()
+        gone = digest(root)
+        os.mkfifo(inner / "deep.txt")
+        assert digest(root) not in (before, gone), "a file replaced by a pipe was not seen"
+        (inner / "deep.txt").unlink()
+        write("untouched/deep.txt", deep)
         write('odd "name"\t\\.txt', b"1")
         os.mkfifo(root / "untouched/pipe")
         with open(os.fsencode(root) + b"/bytes-\xff", "wb") as handle:
@@ -1948,7 +1965,18 @@ def tree_digest_quiet_cases():
         os.utime(repo / "README.md", (1, 1))
         index = (repo / ".git" / "index").read_bytes()
         stamp = (repo / ".git" / "index").stat().st_mtime_ns
-        full = validator.TreeDigest(repo)
+        real, calls = subprocess.run, []
+        subprocess.run = lambda command, *args, **kwargs: (calls.append(command), real(command, *args, **kwargs))[1]
+        try:
+            full = validator.TreeDigest(repo)
+            assert not ran.exists(), "the digest ran a program from the repository's config"
+            validator.status_porcelain(repo)
+        finally:
+            subprocess.run = real
+        ran.unlink(missing_ok=True)  # git status may run a filter; the digest may not
+        # As arguments too: a git wrapper or version may keep the hook quiet on its own.
+        for command in calls:
+            assert "rev-parse" in command or tuple(command[:4]) == ("git", "--no-optional-locks", "-c", "core.fsmonitor=false"), command
         assert not ran.exists(), "the digest ran a program from the repository's config"
         assert ((repo / ".git" / "index").read_bytes(), (repo / ".git" / "index").stat().st_mtime_ns) == (index, stamp)
         assert full.unread == 0
@@ -1957,12 +1985,16 @@ def tree_digest_quiet_cases():
         (repo / "big.bin").write_bytes(b"1" * 100)
         small = validator.TreeDigest(repo, limit=99)
         assert small.unread == 1, "only the file over the limit is left unread"
+        when = (repo / "big.bin").stat().st_mtime_ns
         (repo / "big.bin").write_bytes(b"2" * 101)
+        os.utime(repo / "big.bin", ns=(when, when))
         assert validator.TreeDigest(repo, limit=99).value != small.value, "a size change over the limit was not seen"
         (repo / "big.bin").write_bytes(b"3" * 100)
         os.utime(repo / "big.bin", (5, 5))
         assert validator.TreeDigest(repo, limit=99).value != small.value, "a new date over the limit was not seen"
-        assert validator.TreeDigest(repo, limit=60).unread >= 1
+        everything = sum(path.stat().st_size for path in repo.iterdir() if path.is_file())
+        assert validator.TreeDigest(repo, limit=everything).unread == 0
+        assert validator.TreeDigest(repo, limit=everything - 1).unread == 1, "the limit is for all files together"
 
         sub = Path(tmp) / "sub"
         sub.mkdir()
@@ -1974,6 +2006,8 @@ def tree_digest_quiet_cases():
             before = validator.TreeDigest(repo).value
             change()
             assert validator.TreeDigest(repo).value != before, "a change inside a submodule was not seen"
+        validator.git(repo, "submodule", "deinit", "-q", "-f", "sub")
+        validator.TreeDigest(repo)  # an empty folder: git there would answer for the outer repository
 
         def locked(*_args):
             raise PermissionError("locked")
@@ -2027,6 +2061,7 @@ def later_edit_cases():
                 old = (repo / "b.txt").read_bytes()
                 time.sleep(0.02)
                 edit(repo)
+                os.utime(repo / name, (1, 1))  # an editor or copy can put an old date on it
                 code, receipt = _receive_receipt(repo, config, packet)
                 assert code == 2 and receipt["packet_assertions_held"] is False, f"accepted after {label}: {receipt}"
                 assert any(e.startswith("tree drift: ") and f"since then: {name}." in e for e in receipt["errors"]), receipt
@@ -2034,6 +2069,22 @@ def later_edit_cases():
                 (repo / "new" / "two.txt").unlink(missing_ok=True)
                 code, receipt = _receive_receipt(repo, config, packet)
                 assert code == 0, f"refused after it was put back: {receipt}"
+
+                # a packet kept outside the packet directory does not make itself stale
+                moved = packet.rename(repo / "handoff.md")
+                code, receipt = _receive_receipt(repo, config, moved)
+                assert code == 0, f"the packet itself was read as an edit: {receipt}"
+                moved.rename(packet)
+
+                # a time in whole seconds was cut off: an edit in that second may be older than the packet
+                wrong = {**validator.extract(packet)[0]["repository"], "tree_digest": "v1:" + "0" * 64}
+                excludes = validator.tree_excludes(repo, "packets")
+                last = int(max(changed for _, changed in validator.TreeDigest(repo, excludes).files))
+                stamp = lambda at: datetime.fromtimestamp(at, timezone.utc).isoformat().replace("+00:00", "Z")
+                errors, _ = validator.compare_tree({"repository": wrong, "created_at": stamp(last)}, repo, excludes)
+                assert len(errors) == 1 and "since then" not in errors[0], errors
+                errors, _ = validator.compare_tree({"repository": wrong, "created_at": stamp(last - 1)}, repo, excludes)
+                assert "since then" in errors[0], errors
 
                 # a packet from before the key: accepted, with one note
                 manifest, _ = validator.extract(packet)
@@ -2047,7 +2098,7 @@ def later_edit_cases():
                 for value in (None, "", 1, "v1:" + "0" * 63, "v2:" + "0" * 64, "v1:" + "0" * 64 + "\n", ["x"]):
                     _set_manifest(packet, repository={**old_shape, "tree_digest": value})
                     code, receipt = _receive_receipt(repo, config, packet)
-                    assert code == 2 and any("tree_digest must be" in e for e in receipt["errors"]), (value, receipt)
+                    assert code == 2 and receipt["errors"] == ["repository.tree_digest must be `v1:` and 64 hex digits"], (value, receipt)
         with tempfile.TemporaryDirectory() as tmp:
             repo, packet, config = close(tmp, script, dirty=True)
             with open(repo / "new" / "huge.bin", "wb") as handle:
@@ -2056,6 +2107,16 @@ def later_edit_cases():
             code, receipt = _receive_receipt(repo, config, packet)
             assert code == 0 and receipt["notes"] == [
                 "1 file(s) were compared by size and modification time only: tree_digest reads at most 256 MB"], receipt
+            packet.unlink()
+            unreadable = (  # root reads any file, so the failure is put in
+                "import sys; sys.path.insert(0, sys.argv.pop(1)); import " + script[:-3] + " as s\n"
+                "def fail(*_): raise s.validator.PacketError('cannot read x')\n"
+                "s.validator.measure_tree = fail; sys.exit(s.main())")
+            result = subprocess.run(
+                [sys.executable, "-c", unreadable, str(_pair_script(script).parent), "--config", str(config), "--repo-root", str(repo),
+                 "--objective", "o", "--next-action", "n", "--purpose", "p"], text=True, capture_output=True)
+            assert result.returncode == 1 and "refusing to write a packet: cannot read x" in result.stdout + result.stderr, result
+            assert "Traceback" not in result.stderr and not list((repo / "packets").glob("2*.md")), result
         with tempfile.TemporaryDirectory() as tmp:
             repo, packet, config = close(tmp, script, dirty=False)
             code, receipt = _receive_receipt(repo, config, packet)

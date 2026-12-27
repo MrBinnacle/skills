@@ -3,6 +3,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync,
 import { dirname, join } from "node:path";
 import { snapshotPacket, validateFilled } from "./close";
 import { DIGEST_LIMIT, treeDigest } from "./digest";
+import type { Exec } from "./repo";
 import { END, extract, START } from "./packet";
 import { fillScaffold, git, GIT_TIMEOUT, makeRepo, nodeExec, test } from "./testkit";
 import { validatePacket } from "./validate";
@@ -63,7 +64,7 @@ describe("treeDigest", () => {
     await seen("a deleted file that is back", () => writeFileSync(at("gone.txt"), "one\n"));
     await seen("the staged content", () => git(root, "add", "staged.txt"));
     if (!WINDOWS) {
-      await seen("the executable bit", () => chmodSync(at("tool.sh"), 0o644));
+      await seen("the executable bit", () => chmodSync(at("tool.sh"), 0o655)); // the owner's bit is the one git reads
       await seen("where a link points", () => { rmSync(at("a link")); symlinkSync("tool.sh", at("a link")); });
       await seen("a link replaced by a file", () => { rmSync(at("a link")); writeFileSync(at("a link"), "tool.sh"); });
       const odd = 'odd "name"\t\\.txt';
@@ -78,8 +79,14 @@ describe("treeDigest", () => {
     writeFileSync(at("packets/20260101T000000Z-aaaa.md"), "x");
     utimesSync(at("a file.txt"), 1, 1);
     expect(await digest(root)).toBe(before);
-    expect(await digest(root, [])).not.toBe(before);
-    expect(await digest(join(root, "untouched"), ["../packets"])).toBe(await digest(root, []));
+    await git(root, "add", "packets");
+    expect(await digest(root)).toBe(before);
+    const all = await digest(root, []);
+    expect(all).not.toBe(before);
+    expect(await digest(join(root, "untouched"), ["../packets"])).toBe(all);
+    mkdirSync(at("untouched/packets"));
+    writeFileSync(at("untouched/packets/one.md"), "x");
+    expect(await digest(join(root, "untouched"), ["packets"])).toBe(all);
     await seen("a file outside the folder it is asked from", () => writeFileSync(at("a file.txt"), "y"));
   }, GIT_TIMEOUT);
 
@@ -100,8 +107,13 @@ describe("treeDigest", () => {
     utimesSync(join(root, "README.md"), 1, 1);
     const index = () => [readFileSync(join(root, ".git/index")).toString("hex"), statSync(join(root, ".git/index")).mtimeMs];
     const before = index();
-    await treeDigest(nodeExec, root);
+    const calls: string[][] = [];
+    await treeDigest((command, args, options) => { calls.push(args); return nodeExec(command, args, options); }, root);
     expect(existsSync(ran)).toBe(false);
+    // Asserted as arguments too: a git wrapper or version may keep the hook quiet on its own.
+    for (const args of calls.filter((args) => args.includes("ls-files"))) {
+      expect(args.slice(0, 3)).toEqual(["--no-optional-locks", "-c", "core.fsmonitor=false"]);
+    }
     expect(index()).toEqual(before);
   }, GIT_TIMEOUT);
 
@@ -113,7 +125,9 @@ describe("treeDigest", () => {
     const first = await limited();
     expect([first.unread, (await treeDigest(nodeExec, root)).unread]).toEqual([1, 0]);
     expect((await limited()).value).toBe(first.value);
+    const when = statSync(big).mtime;
     writeFileSync(big, "2".repeat(101));
+    utimesSync(big, when, when);
     expect((await limited()).value).not.toBe(first.value);
     writeFileSync(big, "3".repeat(100));
     utimesSync(big, 5, 5);
@@ -121,6 +135,30 @@ describe("treeDigest", () => {
     // README.md holds 7 bytes: two files that fit one at a time do not both fit.
     writeFileSync(big, "4".repeat(95));
     expect((await limited()).unread).toBe(1);
+    writeFileSync(big, "4".repeat(92));
+    expect((await limited()).unread).toBe(0);
+  }, GIT_TIMEOUT);
+
+  test("refuses when git or the disk does not answer", async () => {
+    const { root } = await makeRepo();
+    const broken: Exec = async (command, args, options) =>
+      args.includes("ls-files") ? { stdout: "", stderr: "index file corrupt", code: 128, killed: false } : nodeExec(command, args, options);
+    await expect(treeDigest(broken, root)).rejects.toThrow("index file corrupt");
+    if (process.platform !== "linux") return;
+    // A regular file that no user can read from its start, root included.
+    const unreadable: Exec = async (_, args) =>
+      ({ stdout: args.includes("--show-toplevel") ? "/proc/self\n" : args.includes("-o") ? "mem\n" : "", stderr: "", code: 0, killed: false });
+    await expect(treeDigest(unreadable, "/proc/self")).rejects.toThrow("cannot read mem, so a later change to it could not be seen");
+  }, GIT_TIMEOUT);
+
+  test("a tracked file replaced by a pipe is not read", async () => {
+    if (WINDOWS) return;
+    const { root } = await makeRepo();
+    const before = await digest(root);
+    rmSync(join(root, "README.md"));
+    const missing = await digest(root);
+    await nodeExec("mkfifo", [join(root, "README.md")], { cwd: root });
+    expect(new Set([before, missing, await digest(root)]).size).toBe(3);
   }, GIT_TIMEOUT);
 
   test("sees a change inside a submodule", async () => {
@@ -136,6 +174,8 @@ describe("treeDigest", () => {
       await change();
       expect(await digest(root)).not.toBe(before);
     }
+    await git(root, "submodule", "deinit", "-q", "-f", "sub"); // an empty folder: git there would answer for the outer repository
+    expect(await digest(root)).toStartWith("v1:");
   }, GIT_TIMEOUT);
 });
 
@@ -148,6 +188,8 @@ describe("a packet closed on a dirty tree", () => {
       writeFileSync(join(root, "README.md"), "changed once");
       mkdirSync(join(root, "new"));
       writeFileSync(join(root, "new/one.txt"), "1");
+      mkdirSync(join(root, config.dir), { recursive: true });
+      writeFileSync(join(root, config.dir, "notes.txt"), "an earlier file beside the packets");
     }
     const snapshot = await snapshotPacket({ repoRoot: root, config, objective: "x", exec: nodeExec });
     if (!snapshot.ok) throw new Error(snapshot.error);
@@ -170,6 +212,7 @@ describe("a packet closed on a dirty tree", () => {
       const status = await git(root, "status", "--porcelain");
       await Bun.sleep(1100); // created_at has whole seconds
       appendFileSync(join(root, name), "again");
+      utimesSync(join(root, name), 1, 1); // an editor or copy can put an old date on it
       expect(await git(root, "status", "--porcelain")).toBe(status);
       const receipt = await open();
       expect(receipt.verdict).toBe("REJECTED");
@@ -186,11 +229,19 @@ describe("a packet closed on a dirty tree", () => {
     const old = await open(({ tree_digest: _, ...rest }) => rest);
     expect(old.verdict).toBe("ACCEPTED");
     expect((old as { notes: string[] }).notes).toEqual([expect.stringContaining("no tree_digest")]);
-    for (const value of [null, "", 1, `v1:${"0".repeat(63)}`, `v2:${"0".repeat(64)}`, `v1:${"0".repeat(64)}\n`, ["x"]]) {
+    for (const value of [null, "", 1, `v1:${"0".repeat(63)}`, `v2:${"0".repeat(64)}`, `v1:${"0".repeat(64)}\n`, [`v1:${"0".repeat(64)}`]]) {
       const receipt = await open((repository) => ({ ...repository, tree_digest: value }));
       expect([value, receipt.verdict]).toEqual([value, "REJECTED"]);
       expect(receipt.errors).toEqual(["repository.tree_digest must be `v1:` and 64 hex digits"]);
     }
+  }, GIT_TIMEOUT);
+
+  test("is only a stale HEAD once a commit was added", async () => {
+    const { root, open } = await closed();
+    writeFileSync(join(root, "other.txt"), "x");
+    await git(root, "add", "other.txt");
+    await git(root, "commit", "-qm", "later");
+    expect((await open()).errors).toEqual([expect.stringContaining("stale HEAD")]);
   }, GIT_TIMEOUT);
 
   test("says so when a file was too large to read", async () => {
