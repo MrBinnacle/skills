@@ -682,6 +682,11 @@ Source: https://code.claude.com/docs/en/changelog
             ("run.py", "subprocess.run([\n    'claude',\n    '-p',\n    '--output-format',\n    'json',\n])\n"),
             ("run.json", '{\n  "command": "claude",\n  "args": [\n    "-p",\n    "--output-format"\n  ]\n}\n'),
             ("ci.yml", "steps:\n  - run: claude -p hi --output-format json\n"),
+            ("run.sh", "claude -p \"do this; then | that && don't stop -- here\" --output-format json\n"),
+            ("run.json", '{"ai": "claude -p \\"a; b\\" --output-format json"}\n'),
+            ("run.sh", "timeout -k 5 60 claude -p hi --output-format json\n"),
+            ("run.sh", "ls | xargs -n 1 claude -p --output-format json\n"),
+            ("run.py", "run(['claude', '-p', 'a; b', '--output-format', 'json'])\n"),
         ):
             with self.subTest(text):
                 out = self.flags(name, text)
@@ -698,6 +703,12 @@ Source: https://code.claude.com/docs/en/changelog
             ("run.sh", "ls ~/.claude/logs --output-format json\n"),
             ("run.py", "both = [\n    ['claude', '-p'],\n    ['other', '--output-format', 'json'],\n]\n"),
             ("run.sh", "git commit -m \"claude\" --output-format json\n"),
+            ("run.json", '{"ai": "claude -p hi; other --output-format json"}\n'),
+            ("run.sh", "RUN=\"claude -p hi\" other --output-format json\n"),
+            ("run.py", "run(['claude', '-p']); run(['other', '--output-format', 'json'])\n"),
+            ("notes.md", "claude isn't the one; other --output-format json\n"),
+            ("run.sh", "claude -p \"a; b\"; other --output-format json\n"),
+            ("run.py", "run(['claude', 'mcp', 'add', 'x', '--', 'other', '--output-format'])\n"),
             ("run.json", '{\n  "a": {\n    "command": "claude",\n    "args": []\n  },\n  "b": {\n    "command": "other",\n    "args": ["--output-format"]\n  }\n}\n'),
         ):
             with self.subTest(text):
@@ -711,6 +722,14 @@ Source: https://code.claude.com/docs/en/changelog
             with self.subTest(text):
                 self.assertIn("0 identifier matches", self.flags("run.sh", text))
         self.assertIn("touches --print", self.flags("run.sh", "claude --print hi\n"))  # control: the tool gets it
+
+    def test_a_common_word_flag_is_named_when_the_file_mentions_the_tool(self):
+        for name, text in (("run.sh", "\"$CLAUDE\" -p hi --print\n"), ("run.sh", "ARGS='-p --print'\nclaude $ARGS\n"),
+                           ("run.py", "import claude_tools\nclaude_tools.run(['--print'])\n")):
+            with self.subTest(text):
+                out = self.flags(name, text)
+                self.assertIn("0 touch your code, 1 named in your files", out)
+                self.assertIn("no sign that this tool gets it", out)
 
     def test_a_flag_of_another_tool_does_not_open_a_settled_change(self):
         for text, opens in (("other --output-format json\n", False), ("claude --output-format json\n", True)):
@@ -731,11 +750,30 @@ Source: https://code.claude.com/docs/en/changelog
         os.symlink(self.code, self.code / "loop")
         os.symlink(real / "node_modules", self.code / "vendor")
         os.symlink(real / "secrets", self.code / "plain")
+        (real / "secrets" / "deep").mkdir()
+        (real / "secrets" / "deep" / "d.ts").write_text("x(shinyThing)\n", encoding="utf-8")
+        os.symlink(real / "secrets" / "deep", self.code / "inner")
+        (real / "token.ts").write_text("x(shinyThing)\n", encoding="utf-8")
+        os.symlink(real / "token.ts", self.code / "config.ts")
         out = self.delta()
+        self.assertNotIn("d.ts", out)
+        self.assertNotIn("config.ts:", out)
+        self.assertIn("credential-like names 2", out)
+        self.assertIn(f"inner{os.sep}", out)
         self.assertIn(str(Path("linked", "a.ts")) + ":1", out)
         self.assertNotIn("b.ts", out)
         self.assertNotIn("c.ts", out)
         self.assertIn("2 files read", out)
+
+    @unittest.skipIf(sys.platform == "win32", "making a link needs a privilege on Windows")
+    def test_a_link_inside_a_project_whose_own_path_looks_like_a_secret_is_read(self):
+        project = self.root / "secret-santa"
+        (project / "lib").mkdir(parents=True)
+        (project / "app").mkdir()
+        (project / "lib" / "a.ts").write_text("x(shinyThing)\n", encoding="utf-8")
+        os.symlink(project / "lib", project / "app" / "lib")
+        out = self.run_tool("delta", "demo", "--changelog", str(self.log), "--since", "1.9.0", "--against", str(project / "app"))
+        self.assertIn(str(Path("lib", "a.ts")) + ":1", out)
 
     def test_an_older_changelog_never_moves_the_record_back(self):
         self.delta("--since", "1.9.0")

@@ -431,25 +431,39 @@ def settled_before(extra: list[dict], known: dict[str, dict]) -> None:
                 break
 
 
+def leads_to_secret(path: str | Path, root: Path) -> bool:
+    """True when a link leads to a credential-like file or folder, or into one. The folders it shares with root don't count."""
+    if not os.path.islink(path):
+        return False
+    real, base = Path(os.path.realpath(path)).parts, Path(os.path.realpath(root)).parts
+    shared = next((n for n, (a, b) in enumerate(zip(real, base)) if a != b), min(len(real), len(base)))
+    return any(SECRET.search(part) for part in real[shared:])
+
+
 def folders(root: Path, unread: list[str]):
     """Every folder under root once, linked ones too. A link back to a folder already read ends there. A linked folder
     is judged by its own name as well as the link's, so a link cannot bring in one that would be left out."""
     seen = set()
     for folder, dirs, files in os.walk(root, onerror=lambda error: unread.append(str(error.filename)), followlinks=True):
         real = os.path.realpath(folder)
-        if real in seen or folder != str(root) and os.path.islink(folder) and (Path(real).name in SKIP_DIRS or SECRET.search(Path(real).name)):
+        if real in seen or folder != str(root) and os.path.islink(folder) and Path(real).name in SKIP_DIRS:
             dirs[:] = []
             continue
         seen.add(real)
         yield folder, dirs, files
 
 
+def called(subject: str) -> str:
+    """The tool's command and package name, as one pattern."""
+    return "|".join(sorted({re.escape(name) for name in (subject, SUBJECTS.get(subject, (subject,))[0])}, key=len, reverse=True))
+
+
 def runs(subject: str) -> re.Pattern:
     """A command that starts this tool, by its command or its package name, where a command can stand: at the start of a
     line or a string, after a runner such as npx, or inside a list or a substitution. Not a folder or a word of that name."""
-    names = "|".join(sorted({re.escape(name) for name in (subject, SUBJECTS.get(subject, (subject,))[0])}, key=len, reverse=True))
-    before = (r"(?:^\s*(?:(?:[-*$>&]|\d+\.)\s+)*|[\[({=:`]\s*|\b(?:then|do|else|if|while|until|exec|sudo|env|time|nohup|command|timeout\s+\w+"
-              r"|(?:npx|bunx|uvx|pnpx)(?:\s+-\S+)*|\w+=\S*)\s+|!\s*)")
+    names = called(subject)
+    before = (r"(?:^\s*(?:(?:[-*$>&]|\d+\.)\s+)*|[\[({=:`]\s*|\b(?:then|do|else|if|while|until|exec|sudo|env|time|nohup|command"
+              r"|timeout(?:\s+-\S+(?:\s+\d\w*(?=\s+\d))?)*\s+\d\S*|xargs(?:\s+-\S+(?:\s+\d+)?)*|(?:npx|bunx|uvx|pnpx)(?:\s+-\S+)*|\w+=\S*)\s+|!\s*)")
     return re.compile(rf"""{before}["']?(?:(?:[A-Za-z]:)?[^\s"'`=]*[\\/])?(?:{names})(?:\.exe|\.cmd|\.ps1)?(?:@[\w.-]+)?(?=["'\s,)\]]|$)""", re.I)
 
 
@@ -465,19 +479,49 @@ def statement(lines: list[str], at: int) -> tuple[str, int]:
     return " ".join(parts), sum(len(part) + 1 for part in parts[:at - first])
 
 
+def quotes(said: str) -> list[int]:
+    """For each place in a line, where the innermost quotation around it opened, or -1. An apostrophe inside a word opens none."""
+    held, at, n = [], [], 0
+    while n < len(said):
+        size = 2 if said[n] == "\\" and n + 1 < len(said) else 1
+        mark = said[n:n + size]
+        if mark in ("'", '"', "\\'", '\\"') and not (mark == "'" and re.match(r"\w'\w", said[max(n - 1, 0):n + 2])):
+            opened = next((i for i, (kind, _) in enumerate(held) if kind == mark), None)
+            if opened is None:
+                held.append((mark, n))
+            else:
+                del held[opened:]
+        at += [held[-1][1] if held else -1] * size
+        n += size
+    return at
+
+
 def given(flag_at: int, said: str, tool: re.Pattern) -> bool:
     """True when the flag at this place is passed to the tool: the tool starts the same command, before the flag, and no
-    `--` hands the rest to another program."""
-    begin = max((m.end() for m in re.finditer(r"\|\||&&|[|;]", said[:flag_at])), default=0)
-    started = [m.end() for m in tool.finditer(said[begin:flag_at])]
-    return bool(started) and not re.search(r"""(?:^|\s)["']?--["']?(?=[\s,]|$)""", said[begin + started[0]:flag_at])
+    `--` hands the rest to another program. A separator or a `--` inside a quoted argument is text, and ends nothing."""
+    inside = quotes(said)
+    breaks = [(m.start(), m.end()) for m in re.finditer(r"\|\||&&|[|;]", said[:flag_at])]
+    hands_over = [m.start(1) for m in re.finditer(r"(?<!\S)(--)(?=\s)", said[:flag_at])]
+    for begin in [0, *(end for _, end in breaks)]:
+        for name in tool.finditer(said[begin:flag_at]):
+            after = begin + name.end()
+            home = inside[after - 1]
+            word = inside[after] != home and not re.search(r"\s", said[home:after])  # the name is quoted on its own, as in a list
+            if home >= 0 and inside[flag_at] != home and not word:
+                continue  # the tool ran inside a quotation that ended before the flag
+            if re.search(r"""(["'])--\1""", said[after:flag_at]):
+                continue
+            if not any(at >= after and inside[at] in (-1, home) for at in [*(at for at, _ in breaks), *hands_over]):
+                return True
+    return False
 
 
 def scan(paths: list[str], wanted: set[str], skip: Path | None = None, subject: str = "") -> tuple[dict[str, list[str]], list[str], dict[str, set[str]], dict[str, int]]:
     """Where each name appears in your files, what could not be read, the files read under each path, and what was left out by kind.
     A line that says the name was replaced is marked so. So is a flag that nothing shows this tool gets: other programs
-    use the same flags. A flag of one plain word, such as --json, counts only where this tool gets it.
-    Files that look like credentials are never opened.
+    use the same flags. A flag of one plain word, such as --json, that nothing shows this tool gets is listed only when
+    the same file mentions the tool.
+    Files that look like credentials are never opened, through a link either.
     The folder in skip (the tool's own record) is never read, so the record cannot count as your code."""
     hits: dict[str, list[str]] = {}
     unread: list[str] = []
@@ -486,6 +530,7 @@ def scan(paths: list[str], wanted: set[str], skip: Path | None = None, subject: 
     skip = skip.resolve() if skip else None
     each = [rf"(?<!-){name}(?![\w-])" if name.startswith("--") else re.escape(name) for name in sorted(wanted, key=len, reverse=True)]
     pattern, tool = re.compile(r"(?<![\w])(" + ("|".join(each) or "(?!)") + r")(?!\w|-\d(?!\d{7}))"), runs(subject)
+    mention = re.compile(rf"(?<![^\W_])(?:{called(subject)})(?![^\W_])", re.I)
     for start in paths:
         root = Path(os.path.abspath(Path(start).expanduser()))
         if not root.exists():
@@ -493,16 +538,17 @@ def scan(paths: list[str], wanted: set[str], skip: Path | None = None, subject: 
         reached = read.setdefault(str(root), set())
         walk = [(str(root.parent), [], [root.name])] if root.is_file() else folders(root, unread)
         for folder, dirs, files in walk:
-            for d in dirs:
-                if d in SKIP_DIRS or SECRET.search(d):
-                    left[f"{d}{os.sep}"] = left.get(f"{d}{os.sep}", 0) + 1
-            dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not SECRET.search(d) and Path(folder, d).resolve() != skip]
+            closed = {d for d in dirs if d in SKIP_DIRS or SECRET.search(d) or leads_to_secret(Path(folder, d), root)}
+            for d in closed:
+                left[f"{d}{os.sep}"] = left.get(f"{d}{os.sep}", 0) + 1
+            dirs[:] = [d for d in dirs if d not in closed and Path(folder, d).resolve() != skip]
             for name in files:
                 path = Path(folder, name)
                 if skip and path.resolve().parent == skip:
                     continue
-                if path.suffix not in TEXT or SECRET.search(name) or name.startswith(("CHANGELOG", "package-lock")):
-                    kind = ("credential-like names" if SECRET.search(name) else "changelogs and lock files" if path.suffix in TEXT
+                secret = SECRET.search(name) or leads_to_secret(path, root)
+                if path.suffix not in TEXT or secret or name.startswith(("CHANGELOG", "package-lock")):
+                    kind = ("credential-like names" if secret else "changelogs and lock files" if path.suffix in TEXT
                             else path.suffix or "no extension")
                     left[kind] = left.get(kind, 0) + 1
                     continue
@@ -519,6 +565,7 @@ def scan(paths: list[str], wanted: set[str], skip: Path | None = None, subject: 
                     unread.append(str(path))
                     continue
                 reached.add(str(path))
+                named = any(mention.search(line) for line in lines)
                 for number, line in enumerate(lines, 1):
                     for match in pattern.finditer(line):
                         found = match.group(1)
@@ -526,7 +573,7 @@ def scan(paths: list[str], wanted: set[str], skip: Path | None = None, subject: 
                         if found.startswith("--"):
                             said, offset = statement(lines, number - 1)
                             loose = not given(offset + match.start(), said, tool)
-                            if loose and "-" not in found[2:]:
+                            if loose and "-" not in found[2:] and not named:
                                 continue
                         name = rf"(?<!\w){re.escape(found)}(?!\w)"
                         past = re.search(rf"\b{LEFT}\b[^.,;:?]{{0,40}}?{name}|{name}[^.,;:?]{{0,20}}?\b{GONE}\b", line, re.I)
