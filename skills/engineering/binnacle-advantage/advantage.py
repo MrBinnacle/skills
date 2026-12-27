@@ -78,6 +78,8 @@ OPEN = (None, "test")
 VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?")
 # Some notes name a release by two numbers. That counts only when nothing but a date follows, so "2.0 highlights" is no release.
 HEADING = re.compile(r"^#{1,3}\s+\[?v?(" + VERSION.pattern + r"|\d+\.\d+(?=\]?(?:\([^)\s]*\))?\s*[-\u2013\u2014(,:/]?\s*(?:$|(?i:" + DATE.pattern + r"))))\]?")
+# Any other heading that opens with a version. It can be a release or only a part of one, and nothing in the text settles which.
+NUMBERED = re.compile(r"^#{1,6}\s+(?:(?:version|release)\s+)?\[?v?(" + VERSION.pattern + r"|\d+\.\d+)(?![\w%]|\.\d)", re.I)
 SKIP_DIRS = {"node_modules", ".git", "sessions", "__pycache__", "dist", "backups", "missions", "cache"}
 SECRET = re.compile(r"auth|secret|token|credential|\.env|\.pem$|\.key$", re.I)
 TEXT = {".ts", ".js", ".mjs", ".cjs", ".tsx", ".py", ".sh", ".ps1", ".json", ".md", ".toml", ".yaml", ".yml", ".rs"}
@@ -222,9 +224,12 @@ def parse(text: str) -> list[dict]:
     paragraph that only introduces what follows, such as **Breaking:**, is a heading. One that comes right after another adds
     to it, and so does a plain one under a bold one: nothing shows that the first has ended. A code block is part of the
     change it follows. A release with nothing under its
-    heading is one change that says so. The ID depends on version and wording, not on position."""
+    heading is one change that says so. What stands under a heading that may be a later release than the one it is in keeps
+    that number as "unsure". The ID depends on version and wording, not on position."""
     changes, version, trail, current, prose, gap, depth, led, level = [], None, [], None, False, False, 3, False, 0
-    heads: dict[str, list[str]] = {}
+    heads: dict[tuple, list[str]] = {}
+    maybe: list[tuple[str, int]] = []  # the open headings that may be a later release, with their level
+    unsure = None
     lines = text.splitlines()
     code, _ = code_lines(lines)
     for n, line in enumerate(lines):
@@ -235,20 +240,24 @@ def parse(text: str) -> list[dict]:
         bullet = re.match(r"[-*+]\s+\S", line.strip()) and indent <= (depth if current and not prose else 3)  # deeper ones are parts of it
         if heading and version and "." not in heading[1].partition(".")[2] and len(mark[1]) > level:
             heading = None  # "### 3.10" under "## 5.0.0" is a part of 5.0.0
-        if n in code and (not version or current and not leads):
+        if n in code and (not (version or unsure) or current and not leads):
             if current:
                 current["text"] += " " + line.strip()
         elif heading:
-            version, trail, current, level = heading.group(1), [], None, len(mark[1])
-            heads.setdefault(version, [])
+            version, trail, current, level, maybe, unsure = heading.group(1), [], None, len(mark[1]), [], None
+            heads.setdefault((version, None), [])
         elif mark:
             trail, current = [t for t in trail if t[0] < len(mark[1])] + [(len(mark[1]), mark[2].strip("# "))], None
-            if version:
-                heads[version].append(trail[-1][1])
+            maybe = [m for m in maybe if m[1] < len(mark[1])]
+            if (near := NUMBERED.match(line)) and (not version or key(near[1]) > key(version)):
+                maybe.append((near[1], len(mark[1])))
+            unsure = max((number for number, _ in maybe), key=key, default=None)
+            if version or unsure:
+                heads.setdefault((version or unsure, unsure), []).append(trail[-1][1])
         elif not line.strip():
             gap = True
             continue
-        elif not version or n not in code and not re.search(r"\w", re.sub(r"<[^>]*>|^\[[^\]]+\]:.*", "", line)):
+        elif not (version or unsure) or n not in code and not re.search(r"\w", re.sub(r"<[^>]*>|^\[[^\]]+\]:.*", "", line)):
             current = None  # a rule, a comment, an anchor or a link target
         elif current and n not in code and (indent and not bullet or not (gap or bullet or re.fullmatch(r"\*\*[^*]+\*\*:?", line.strip()))):
             current["text"] += " " + line.strip()
@@ -260,14 +269,18 @@ def parse(text: str) -> list[dict]:
                 trail = trail[:own[-1] if own and not led else len(trail)] + [(kind, current["text"].strip("*_: "))]
                 changes.pop()
             led = bool(leads)
-            current = {"version": version, "section": " / ".join(title for _, title in trail), "text": line.strip()[1 if bullet else 0:].strip()}
+            current = {"version": version or unsure, "section": " / ".join(title for _, title in trail), "text": line.strip()[1 if bullet else 0:].strip()}
+            if unsure:
+                current["unsure"] = unsure
             prose, depth = not bullet, indent
             changes.append(current)
         gap = False
-    told = {change["version"] for change in changes}
-    changes += [{"version": version, "section": "", "text": "; ".join([UNREAD, *titles])} for version, titles in heads.items() if version not in told]
+    told = {(change["version"], unsure) for change in changes for unsure in (None, change.get("unsure"))}
+    changes += [{"version": version, "section": "", "text": "; ".join([UNREAD, *titles]), **({"unsure": unsure} if unsure else {})}
+                for (version, unsure), titles in heads.items() if (version, unsure) not in told]
     for change in changes:
-        stable = change["version"] + " " + " ".join(change["text"].split())
+        # The number it may belong to, so a later correction of the heading does not make it another change.
+        stable = change.get("unsure", change["version"]) + " " + " ".join(change["text"].split())
         change["id"] = hashlib.sha256(stable.encode()).hexdigest()[:12]
     return changes
 
@@ -893,19 +906,22 @@ def delta(args) -> int:
         sys.exit(f"No known changelog for {args.subject}. Pass --changelog with a file or an https URL.")
     notes_text = read_changelog(source)
     everything = parse(notes_text)
-    if not everything:
+    released = [c["version"] for c in everything if c["version"] != c.get("unsure")]
+    if not released:
         sys.exit(f"No versioned changes found in {source}. Nothing was recorded.")
-    latest = max((c["version"] for c in everything), key=key)
+    latest = max(released, key=key)
     if record["baseline"] and key(latest) < key(record["baseline"]):
         sys.exit(f"{source} ends at {latest}, before {record['baseline']}, which this record already covers. It is out of date or "
                  f"belongs to something else. Nothing was changed.")
-    window = [c for c in everything if key(c["version"]) > key(start)]
-    notes = [c for c in everything if key(c["version"]) > key(start)]
+    # A heading that may be a later release never moves the baseline, but what stands under it is listed and needs a decision.
+    window = [c for c in everything if max(key(c["version"]), key(c.get("unsure", c["version"]))) > key(start)]
+    notes = [c for c in window if c["version"] != c.get("unsure") and key(c["version"]) > key(start)]
+    unclear = list(dict.fromkeys(c["unsure"] + (f" under {c['version']}" if c["version"] != c["unsure"] else "") for c in window if c.get("unsure")))
     for change in everything:
         if day := due(f"{change['section']} {change['text']}"):
             change["due"] = day
     # A day still ahead matters whichever release announced it.
-    window += [c for c in everything if c.get("due") and key(c["version"]) <= key(start)]
+    window += [c for c in everything if c.get("due") and c not in window]
     manual = args.docs or record.get("docs")
     own = source == SUBJECTS.get(args.subject, (None, None))[1]
     shelf = manual or (DOCS.get(args.subject) if own else None)
@@ -1095,7 +1111,8 @@ def delta(args) -> int:
         print(f"{', '.join(silent)}: the notes do not say what changed. That is not evidence that nothing did.")
     print("\nWHAT THIS RUN CHECKED")
     print(f"  release notes   read, {len(releases)} release{'s' * (len(releases) != 1)}" + (f", {len(silent)} of them silent" if silent else "")
-          + (f"; NOT CHECKED: {unsure}" if (unsure := code_lines(notes_text.splitlines())[1]) else ""))
+          + (f"; NOT CHECKED: {unsure}" if (unsure := code_lines(notes_text.splitlines())[1]) else "")
+          + (f"; NOT CHECKED: whether {', '.join(unclear)} is a release of its own. Read what is listed for it and give each one a reason" if unclear else ""))
     print(f"  documentation   {documented}")
     print(f"  its wording     {compared}")
     print(f"  announcements   {announced}")
@@ -1160,7 +1177,7 @@ def mark(args) -> int:
         if unassessed(record):
             sys.exit(f"{NO_CODE} Nothing was marked.")
         idents = [i for i, c in record["changes"].items() if c.get("disposition") is None and not c.get("touches")
-                  and rank(c) > 1 and not shortened(c) and (args.ids == "rest" or c.get("group") == "elsewhere")]
+                  and rank(c) > 1 and not shortened(c) and not c.get("unsure") and (args.ids == "rest" or c.get("group") == "elsewhere")]
     else:
         idents = args.ids.split(",")
         unknown = [i for i in idents if i not in record["changes"]]

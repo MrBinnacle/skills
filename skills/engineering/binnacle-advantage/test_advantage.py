@@ -449,6 +449,48 @@ class Advantage(unittest.TestCase):
     def test_a_two_number_heading_that_is_no_release_hides_nothing(self):
         for heading in ("### 3.10 – 3.12 support", "### 3.10 - 3 fixes", "### 3.10 (64-bit)", "### 3.10", "## 3.10 – 3.12 support"):
             self.assertEqual(self.entries(f"## 5.0.0\n\n{heading}\n\n- Removed `oldThing`\n"), [("5.0.0", heading.strip("# "), "Removed `oldThing`")], heading)
+            self.assertNotIn("of its own", self.listed, heading)  # 3.10 is not later than 5.0.0, so there is nothing to ask
+
+    def test_a_heading_that_may_be_a_later_release_is_listed_and_holds_the_baseline(self):
+        nested = "# 5.0\n- Initial release\n## 5.3\n- Removed `oldThing`\n- Quicker start\n## 5.2\n- Two\n"
+        self.ship("ext.ts", "oldThing()\n")
+        self.log.write_text(nested, encoding="utf-8")
+        out = self.delta("--since", "5.0")
+        self.assertIn("latest 5.0, looking from 5.0", out)
+        self.assertIn("3 changes, 0 already settled, 1 touch your code", out)
+        self.assertIn("NOT CHECKED: whether 5.3 under 5.0, 5.2 under 5.0 is a release of its own", out)
+        self.log.write_text("# 5.4\n- Updated README\n" + nested, encoding="utf-8")
+        self.assertIn("latest 5.4, looking from 5.0", self.delta())
+        self.assertIn("1 marked irrelevant; 3 open", self.run_tool("mark", "demo", "rest", "irrelevant", "read"))
+        self.assertIn("the baseline stays at 5.0", self.run_tool("close", "demo", ok=False))
+        listed = self.ids()
+        self.log.write_text("## 5.4\n- Updated README\n" + nested.replace("# 5.0", "## 5.0"), encoding="utf-8")
+        self.assertNotIn("of its own", self.delta())
+        self.assertEqual(self.ids(), listed)  # the corrected heading makes no second copy
+        self.run_tool("mark", "demo", ",".join(i for t, i in listed.items() if t != "Updated"), "irrelevant", "read each one")
+        self.assertIn("baseline is now 5.4", self.run_tool("close", "demo"))
+
+    def test_a_settled_part_of_an_older_release_does_not_come_back(self):
+        self.log.write_text("## 2.1.0\n- New\n## 2.0.0\n### 3.10 support\n- Runs on 3.10\n### Fixed\n- Old fix\n### 1.9 leftovers\n- Older fix\n", encoding="utf-8")
+        self.assertIn("1 changes, 0 already settled", self.delta("--since", "2.1.0"))
+        self.run_tool("mark", "demo", self.ids()["Runs on"], "irrelevant", "a Python version, not a release")
+        self.run_tool("close", "demo")
+        self.assertIn("latest 2.1.0, looking from 2.1.0\n1 changes, 1 already settled", self.delta())
+
+    def test_a_version_heading_that_is_not_taken_as_a_release_hides_nothing(self):
+        for heading in ("## 5.3 – Faster", "## Version 5.3", "## Release 5.3.0", "#### 5.3.0"):
+            for text in (f"{heading}\n- Removed `oldThing`\n\n## 5.0\n- One\n", f"## 5.0\n- One\n\n{heading}\n- Removed `oldThing`\n", f"## 5.0\n- One\n\n{heading}: Removed `oldThing`\n"):
+                with self.subTest(text):
+                    self.log.write_text(text, encoding="utf-8")
+                    state = self.root / "state" / "demo.json"
+                    state.unlink(missing_ok=True)
+                    out = self.delta("--since", "5.0")
+                    self.assertIn("latest 5.0, looking from 5.0\n1 changes", out)
+                    self.assertIn("Removed `oldThing`", out)
+        self.log.write_text("## Version 5.3\n- Removed `oldThing`\n", encoding="utf-8")
+        self.assertIn("No versioned changes found", self.run_tool("delta", "none-yet", "--changelog", str(self.log), "--since", "5.0", ok=False))
+        self.log.write_text("## 5.0\n### 2.5x faster\n- One\n", encoding="utf-8")
+        self.assertIn("0 changes", self.run_tool("delta", "plain", "--changelog", str(self.log), "--since", "5.0", "--against", "none"))
 
     def test_two_and_three_number_releases_are_put_in_one_order(self):
         self.log.write_text("## 2.0.1\n- Newest\n\n## 2.0\n- Removed `oldThing`\n\n## 1.10\n- Older\n\n## 1.9.9\n- Oldest\n", encoding="utf-8")
