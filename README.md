@@ -116,7 +116,7 @@ The script downloads public release notes, documentation and announcements, and 
 
 ### What to expect from either one
 
-**An almost empty first list usually means no earlier version was given.** A first run without one starts from the version you have installed, so there is little left to show. Add an earlier version and run it again: you get the full list. If it says 0 touch your code, it found no match in the files it could read. The report counts the files it skipped, by kind. The list of changes and dates is still there to read. After you close a round, the next run starts where that one stopped.
+**An almost empty first list usually means no earlier version was given.** A first run without one starts from the version you have installed, so there is little left to show. Add an earlier version and run it again: you get the full list. If it says 0 identifier matches, it found no match in the files it could read. If it says 0 touch your code and some are named in your files, read those lines: your files use the name, but the report could not tell whether they get it from this tool. The report counts the files it skipped, by kind. The list of changes and dates is still there to read. After you close a round, the next run starts where that one stopped.
 
 Advantage lists the changes that mention names in your code, with the file and line. For Claude Code it also reads the documentation and the maker's announcements, and lists what changes or ends on a date. When we ran it on Claude Code 2.1.352 to 2.1.356, the release notes did not say that the advisor tool starts turning off on January 5, 2027. The documentation did, and Advantage listed it. Each run also says what it could not check.
 
