@@ -47,7 +47,7 @@ const HOW: Record<Note['how'], string> = { unconfirmed: 'delivery unconfirmed', 
 
 // Note text repeats whatever reached the session, files and web pages included, so it is cleaned before any sink:
 // hidden characters out, NFKC, hidden characters out again (one between a letter and its mark blocks NFKC), then cut.
-const HIDDEN = /[\u0000-\u001F\u007F-\u009F\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/gu
+const HIDDEN = /[\p{C}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\u2800]/gu
 export function clean(text: string, max: number): string {
   const once = text.replace(/\s/g, ' ').replace(HIDDEN, '')
   return Array.from(once.normalize('NFKC').replace(HIDDEN, '').trim()).slice(0, max).join('').trim()
@@ -139,9 +139,13 @@ const entry = (text: string): Entry => ({ id: crypto.randomUUID(), text })
 // An id is only ever minted, never derived from a value, so it cannot recur.
 // A bare string (4.1.0) has none until session.start mints one, and no key acts on it.
 const entries = (saved: readonly Saved[]): Row[] => saved.map(s => typeof s === 'string' ? { id: null, text: s } : s)
+// Memory as the person can read it. Pasted text can hold characters no screen draws, and Claude reads them, so the
+// draft, the question and what Claude gets are all this form.
+export const visible = (text: string) => text.replace(/(?![\n\t])[\p{C}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\u2800]/gu, '').replace(/[^\S\n\t]/g, ' ')
+const drafted = (saved: readonly Saved[]): Row[] => entries(saved).map(r => ({ ...r, text: visible(r.text) }))
 const minted = (saved: readonly Saved[]): Saved[] => saved.map(s => typeof s === 'string' ? entry(s) : s)
 
-const memoryText = (snap: Approved) => [`Memory the operator approved at ${hhmm(snap.at)}:`, ...snap.lines].join('\n')
+const memoryText = (snap: Approved) => [`Memory the operator approved at ${hhmm(snap.at)}:`, ...snap.lines.map(visible)].join('\n')
 
 // The words, their colour and the Send key come from one answer, so the
 // colour never says "Claude has them" beside words that do not. Only the
@@ -203,8 +207,8 @@ async function submit($: EngineInterface, text: string): Promise<void> {
 // Adds the field text the pane drew. A full Memory keeps the field's text.
 async function addLine($: EngineInterface, text: string): Promise<void> {
   const at = edits
-  if (!text.trim()) return
-  const line = entry(clip(text.trim()))
+  if (!visible(text).trim()) return
+  const line = entry(clip(visible(text).trim()))
   let added = false
   await update($, draft, lines => (added = lines.length < MEMORY_MAX) ? [...lines, line] : lines)
   if (!added) return
@@ -213,8 +217,9 @@ async function addLine($: EngineInterface, text: string): Promise<void> {
 }
 
 async function promote($: EngineInterface, shown: string): Promise<void> {
-  const line = entry(clip(shown))
-  await update($, draft, saved => entries(saved).at(-1)?.text === line.text || saved.length >= MEMORY_MAX ? saved : [...saved, line])
+  const line = entry(clip(visible(shown)))
+  if (!line.text.trim()) return
+  await update($, draft, saved => drafted(saved).at(-1)?.text === line.text || saved.length >= MEMORY_MAX ? saved : [...saved, line])
 }
 
 // Each caller names its atom at the update call, which the hooks scan requires.
@@ -224,7 +229,7 @@ const without = (ids: readonly string[]) => (saved: readonly Saved[]) => saved.f
 // carry that one value, whatever the draft becomes meanwhile. The prompt
 // section reads the snapshot, so writing it is the Send.
 async function send($: EngineInterface, withdraw = false): Promise<void> {
-  const lines = entries(await read($, draft)).map(l => l.text)
+  const lines = drafted(await read($, draft)).map(l => l.text)
   const prior = withdraw ? await read($, approved) : null
   if (withdraw && !prior?.lines.length) return
   if (!withdraw && !lines.length) return
@@ -391,7 +396,7 @@ export const register: Register = (on, options) => {
     const now = await read($, typed)
     const unsaved = entries(await read($, failed))
     const thoughts = await read($, kept)
-    const rows = entries(await read($, draft))
+    const rows = drafted(await read($, draft))
     const lines = rows.map(r => r.text)
     const last = rows.at(-1)?.id
     const snap = await read($, approved)
@@ -530,7 +535,7 @@ export const register: Register = (on, options) => {
       ...(inline || thoughts.length ? [toggle(2, 'l', 'review log')] : []),
       ...(offered.length ? [toggle(4, 'h', 'heads-ups')] : []),
       ...(writing && room ? [{ k: 'a', label: 'to memory', run: () => addLine($, now).catch(unadded) }] : []),
-      ...(!writing && room && newest && lines.at(-1) !== newest ? [{ k: 'p', label: 'last thought to memory', run: () => void promote($, newest).catch(unadded) }] : []),
+      ...(!writing && room && newest && lines.at(-1) !== visible(newest) ? [{ k: 'p', label: 'last thought to memory', run: () => void promote($, newest).catch(unadded) }] : []),
       ...(showsMemory && lines.length && said.send ? [{ k: 's', label: 'send', run: () => press(), primary: true }] : []),
       ...(showsMemory && snap?.lines.length ? [{ k: 'w', label: 'withdraw approved memory', run: () => press(true) }] : []),
       // shortcut: lines past the ninth have only 0, which removes the last one; add paging if Memory grows that long.

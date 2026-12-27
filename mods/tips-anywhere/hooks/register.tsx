@@ -43,18 +43,35 @@ const expanded = atom({ plugin: 'tips-anywhere', key: 'expanded' } as const, [])
 const asked = atom({ plugin: 'tips-anywhere', key: 'asked' } as const, [])
 const shown = atom({ plugin: 'tips-anywhere', key: 'shown' } as const, [])
 
-// Drops control characters (terminal escape sequences included), every
-// invisible format character (bidi, zero-width, the tag characters that carry
-// hidden text to a model) and line separators, then caps the length without
-// splitting a character.
-export function clean(text: string, max: number): string {
-  const visible = text.replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F\p{Cf}\p{Zl}\p{Zp}]/gu, '').trim()
+// Everything a screen does not draw: control, format, private-use and unassigned
+// characters, the ones Unicode calls ignorable (variation selectors among them),
+// line separators and the blank braille cell.
+const UNSEEN = /(?![\n\t])[\p{C}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\u2800]/gu
 
-  return Array.from(visible).slice(0, max).join('').trim()
+// The one form of a note: it is shown, matched and sent as this returns it, so the
+// person reads exactly what Claude gets. Runs of blanks become one, since their
+// widths can carry text too, and a tag that could close the quoted note is taken out
+// here, a tag begun at the end included, not after the person has read it.
+export function clean(text: string, max: number): string {
+  const seen = text.replace(UNSEEN, '').replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+
+  return apart(withoutHeadsUpTags(Array.from(seen).slice(0, max).join(''))).trim()
+}
+
+// An app may draw the note as Markdown, which leaves out comments, tags, link targets,
+// character codes, reference lines, a fence's first line and extra table cells. A space
+// or a blank line in the right place makes them ordinary text. Nothing is taken out.
+function apart(text: string): string {
+  return text
+    .replace(/<(?=[!/?a-z])/gi, '< ')
+    .replace(/\](?=[(:[])/g, '] ')
+    .replace(/&(?=#?\w+;)/g, '& ')
+    .replace(/([`~])\1(?=\1)/g, '$1$1 ')
+    .replace(/(?<!\n)\n(?=[ :-]*[|:][ |:-]*(?:\n|$))/g, '\n\n')
 }
 
 function withoutHeadsUpTags(text: string): string {
-  const stripped = text.replace(/<\s*\/?\s*heads-up/gi, '')
+  const stripped = text.replace(/<\s*\/?\s*(?:heads-up|$)/gi, '')
 
   return stripped === text ? text : withoutHeadsUpTags(stripped)
 }
@@ -163,14 +180,20 @@ async function offer($: EngineInterface, delivery: Delivery, found: Tip | null):
   // One step decides and writes, so two scans of one heads-up deliver it once,
   // and the sample never replaces a real heads-up that arrived during its delay.
   let isNew = false
+  let isFirst = false
   await update($, tip, now => {
     isNew = now?.line !== found.line && !(found.line === DEMO.line && now)
+    isFirst = now === null
     return isNew ? found : now
   })
   if (!isNew) {
     return
   }
   // shortcut: the outcomes and the waiting heads-up are two atoms, so a heads-up settled after the first read is written back and comes back once; keep both in one atom if that is seen.
+  // One that takes the place of a waiting heads-up is not what the person has in mind yet.
+  if (isFirst) {
+    await markShown($, lineOnly(found))
+  }
   deliver($, delivery, found)
 }
 
@@ -214,7 +237,7 @@ async function handOver($: EngineInterface, current: Tip): Promise<boolean> {
   }
 
   await settle($, current.line, 'handed')
-  const isSeen = (await read($, shown)).includes(current.line)
+  const isSeen = await wasShown($, current)
   const sent = isSeen ? current : { ...current, explanation: '' }
   // A prompt submitted inside a command or question waits on it: send after.
   void $.clock
@@ -235,8 +258,18 @@ async function unsettleHandOver($: EngineInterface, current: Tip, reason: string
   $.ui.toast(`${HEAD}not handed to Claude: ${reason}. ${isBack ? '/tips shows it again.' : `The note was: ${current.line}`}`)
 }
 
-async function markShown($: EngineInterface, line: string): Promise<void> {
-  await update($, shown, list => (list.includes(line) ? list : [...list, line].slice(-100)))
+// What the person was shown, by its whole text: a later note with the same line
+// and other details was not shown.
+const sight = ({ line, explanation }: Tip) => JSON.stringify([line, explanation])
+const lineOnly = ({ line }: Tip): Tip => ({ line, explanation: '' })
+
+async function wasShown($: EngineInterface, current: Tip): Promise<boolean> {
+  return (await read($, shown)).includes(sight(current))
+}
+
+async function markShown($: EngineInterface, current: Tip): Promise<void> {
+  const seen = [sight(lineOnly(current)), sight(current)]
+  await update($, shown, list => [...list.filter(one => !seen.includes(one)), ...new Set(seen)].slice(-100))
 }
 
 // Claude Code's own question prompt, which every app draws with buttons.
@@ -280,14 +313,14 @@ async function flushAsk($: EngineInterface): Promise<void> {
 }
 
 async function askAbout($: EngineInterface, current: Tip, isDetailed: boolean): Promise<void> {
-  if (isDetailed) {
-    await markShown($, current.line)
-  }
-
   const detail = isDetailed && current.explanation !== '' ? `\n\n${current.explanation}` : ''
   const choices = isDetailed || current.explanation === '' ? [ACT, SKIP] : [ACT, WHY, SKIP]
   const question = `${HEAD}${current.line}${detail}\n\nWhat should happen to it?`
   const pick = await $.ui.ask(question, { header: 'Heads up', options: choices }).catch(() => '')
+  // Only an answer shows that the question was on screen.
+  if (pick !== '') {
+    await markShown($, isDetailed ? current : lineOnly(current))
+  }
   if ((await read($, tip))?.line !== current.line) {
     return
   }
@@ -443,9 +476,18 @@ export const register: Register = (on, options: PluginOptions) => {
     }
 
     if (word === 'why') {
-      await markShown($, current.line)
+      // Details of one the person has not been shown name it, or they read as the last one's.
+      const head = (await wasShown($, lineOnly(current))) ? '' : `${HEAD}${current.line}\n\n`
+      await markShown($, current)
 
-      return { text: current.explanation || 'No details came with this one.', isTextDisplayOnly: true }
+      return { text: head + (current.explanation || 'No details came with this one.'), isTextDisplayOnly: true }
+    }
+
+    // It took the place of the one the person has in mind: show it first.
+    if (word === 'do' && !(await wasShown($, lineOnly(current)))) {
+      await markShown($, lineOnly(current))
+
+      return { text: cardText(current), isTextDisplayOnly: true }
     }
 
     if (word === 'do') {
@@ -465,12 +507,17 @@ export const register: Register = (on, options: PluginOptions) => {
       void $.clock.sleep(0).then(() => requestAsk($, current, true)).catch(() => undefined)
     }
 
+    if (isPerson) {
+      await markShown($, lineOnly(current))
+    }
+
     return { text: cardText(current), isTextDisplayOnly: true }
   })
 
   // The computer's card: the row's own heads-up, with buttons until settled.
   on('ui.render', { component: 'CommandOutput', props: { command: COMMAND } }, async ($, e, next) => {
-    const line = lineOfRow(e.props.text)
+    // A /tips why reply is drawn whole: as a card it would leave its details out.
+    const line = /^\s*why\b/i.test(e.props.args) ? null : lineOfRow(e.props.text)
     if (line === null) {
       return next(e)
     }
@@ -479,8 +526,9 @@ export const register: Register = (on, options: PluginOptions) => {
     const all = await read($, outcomes)
     const outcome = Object.hasOwn(all, line) ? all[line] : undefined
     const current = await read($, tip)
-    const isOpen = (await read($, expanded)).includes(line)
     const explanation = current?.line === line ? current.explanation : ''
+    const now = sight({ line, explanation })
+    const isOpen = (await read($, expanded)).includes(now)
 
     return (
       <Box flexDirection="column" gap={1}>
@@ -498,9 +546,9 @@ export const register: Register = (on, options: PluginOptions) => {
                 key="why"
                 label={isOpen ? 'Hide details' : WHY}
                 onPress={async () => {
-                  await markShown($, line)
+                  await markShown($, { line, explanation })
                   await update($, expanded, list =>
-                    list.includes(line) ? list.filter(one => one !== line) : [...list, line].slice(-100),
+                    list.includes(now) ? list.filter(one => one !== now) : [...list, now].slice(-100),
                   )
                 }}
               />

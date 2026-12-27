@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { fold, LOG_MAX, records, type State, statusOf, TYPE } from "./state";
+import { clip, fold, LOG_MAX, memoryText, records, type State, statusOf, TYPE, visible } from "./state";
 
 const e = (data: unknown, customType = TYPE) => ({ type: "custom", customType, data });
 
@@ -62,5 +62,27 @@ describe("statusOf", () => {
     const changed = { draft: ["b"], approved: { lines: ["a"], at: 1 } };
     expect(status({ ...changed, delivered: { at: 1, since: 2 } }).text).toContain("version was added to a request at ");
     expect(status(changed)).toMatchObject({ text: expect.stringMatching(/^Changed since Send\. No request with the \d\d:\d\d version is recorded yet\.$/), strip: "Memory draft changed" });
+  });
+});
+
+// Consent: Send asks about the drafted lines as `fold` gives them and approves that same value.
+describe("a Memory line holds only what the person can read", () => {
+  const kinds: Record<string, string> = {
+    control: "\u0007\u001b\u007f\u0085", format: "\u200b\u200d\u2060\ufeff\u00ad\u202e\u2066", tag: String.fromCodePoint(0xe0041, 0xe007f),
+    selector: "\ufe0f" + String.fromCodePoint(0xe0141, 0xe01ef), filler: "\u115f\u3164\uffa0\u034f\u17b4", braille: "\u2800",
+    separator: "\u2028\u2029", private: "\ue000" + String.fromCodePoint(0xf0041, 0x10fffd), unassigned: "\u0378" + String.fromCodePoint(0xe0fff), surrogate: "\ud800",
+  };
+  for (const [kind, hidden] of Object.entries(kinds)) test(kind, () => {
+    const all = [e({ k: "draft", lines: [`ship${hidden} it`, hidden] })];
+    const { draft } = fold(all, all);
+    expect(draft).toEqual(["ship it"]);
+    expect(memoryText({ lines: draft, at: 0 }).split("\n").slice(1)).toEqual(["- ship it"]);
+    expect(clip(`ship${hidden} it`)).toBe("ship it");
+    expect(clip(hidden)).toBe("");
+  });
+  test("odd spaces become plain ones; new lines, tabs, accents, other scripts and emoji stay", () => {
+    expect(visible("a\u00a0\u2003b")).toBe("a  b");
+    const text = "caf\u00e9\n\t\u4f60\u597d  e\u0301 \u{1f600}";
+    expect(visible(text)).toBe(text);
   });
 });

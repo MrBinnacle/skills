@@ -22,7 +22,7 @@ export type Reply =
 // Note text repeats whatever reached the session, files and web pages included, so it is cleaned
 // before any sink: hidden characters out, NFKC, hidden characters out again (one between a letter
 // and its mark blocks NFKC), then cut. Ported from the Claude Code mod's register.tsx.
-const HIDDEN = /[\u0000-\u001F\u007F-\u009F\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/gu;
+const HIDDEN = /[\p{C}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\u2800]/gu;
 export function clean(text: string, max: number): string {
   const once = text.replace(/\s/g, " ").replace(HIDDEN, "");
   return Array.from(once.normalize("NFKC").replace(HIDDEN, "").trim()).slice(0, max).join("").trim();

@@ -211,6 +211,7 @@ test('note text cannot leave its JSON string, start a line, or carry a tag or a 
 test('clean removes a hidden character between a letter and its mark, then normalises', () => {
   expect(clean(`e${ch(0x200b)}${ch(0x301)}`, 10)).toBe(ch(0xe9))
   expect(clean('abcdef', 3)).toBe('abc')
+  expect(clean(`a${ch(0xe000)}${ch(0x378)}${ch(0x2800)}b`, 10)).toBe('ab')
 })
 
 test('an offer row with no key, a key that is not a turn id, or a view that is not an offer is not taken', () => {
