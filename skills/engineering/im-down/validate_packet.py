@@ -542,12 +542,10 @@ def _probe(claim: dict) -> tuple[object, str]:
 
 
 def path_failure(repo_root: Path, value: str) -> str | None:
-    """Why a path probe fails, or None: the path must exist strictly inside the repository, as written or by real spelling."""
-    written = Path(os.path.abspath(repo_root)), Path(os.path.abspath(repo_root / value))
-    real = repo_root.resolve(), (repo_root / value).resolve()
-    if not written[1].exists():
+    """Why a path probe fails, or None: the path must exist strictly inside the repository, links followed."""
+    if not (repo_root / value).exists():
         return value
-    if any(root in target.parents for root, target in (written, real)):
+    if repo_root.resolve() in (repo_root / value).resolve().parents:
         return None
     return f"{value} (it is not inside the repository)"
 

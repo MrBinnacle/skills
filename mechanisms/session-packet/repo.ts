@@ -252,14 +252,13 @@ function verifiedClaim(raw: unknown): VerifiedClaim | undefined {
   return { id: raw.id, kind: probe.kind, value: String(probe.value) };
 }
 
-/** Why a path probe fails, or `undefined`: the path must exist strictly inside the repository, as written or by real spelling. */
+/** Why a path probe fails, or `undefined`: the path must exist strictly inside the repository, links followed. */
 function pathFailure(repoRoot: string, value: string): string | undefined {
   const root = resolve(repoRoot);
   const target = resolve(root, value);
   if (!existsSync(target)) return value;
-  const inside = (base: string, path: string) => isInsideRelative(relative(base, path).split(sep).join("/"));
-  if (inside(root, target) || inside(realpathSync.native(root), realpathSync.native(target))) return undefined;
-  return `${value} (it is not inside the repository)`;
+  const rel = relative(realpathSync.native(root), realpathSync.native(target)).split(sep).join("/");
+  return isInsideRelative(rel) ? undefined : `${value} (it is not inside the repository)`;
 }
 
 /** A commit's own id, whole or shortened to 7 or more characters. A name such as `HEAD` moves to other commits. */

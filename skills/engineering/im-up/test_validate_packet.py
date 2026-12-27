@@ -272,10 +272,12 @@ def fixed_probe_cases():
             assert failure("path", value) is None, value
         try:
             (Path(tmp) / "link").symlink_to(repo, target_is_directory=True)
+            (repo / "away").symlink_to(Path(tmp) / "beside", target_is_directory=True)
         except OSError:
             pass  # Windows needs a privilege for links; measured on Linux.
         else:
             assert failure("path", str(Path(tmp) / "link" / "README.md")) is None
+            assert "(it is not inside the repository)" in failure("path", "away")
         for value in ("..", ".", "", "../beside", str(Path(tmp) / "beside")):
             assert "(it is not inside the repository)" in (failure("path", value) or ""), value
         assert failure("path", "absent") == "claim c path probe failed: absent"

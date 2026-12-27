@@ -74,13 +74,14 @@ describe("validateRepository (real git repo)", () => {
     writeFileSync(join(root, "..notes"), "x");
     const link = join(beside, "link");
     symlinkSync(root, link, "junction");
+    symlinkSync(beside, join(root, "away"), "junction");
     const probe = async (value: string) => {
       const m = await cleanAt(root, head);
       m.claims = [{ id: "C001", text: "t", status: "verified", probe: { kind: "path", value }, evidence: "e" }];
       return (await validateRepository({ data: m, repoRoot: root, exec: nodeExec })).errors.filter((e) => !e.startsWith("status drift"));
     };
     for (const value of ["README.md", "sub", "sub/../README.md", "..notes", join(root, "README.md"), join(link, "README.md")]) expect(await probe(value)).toEqual([]);
-    for (const value of ["..", ".", "", `../${basename(beside)}`, beside]) {
+    for (const value of ["..", ".", "", `../${basename(beside)}`, beside, "away"]) {
       expect(await probe(value)).toEqual([`claim C001 path probe failed: ${value} (it is not inside the repository)`]);
     }
   }, GIT_TIMEOUT);

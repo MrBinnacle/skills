@@ -141,7 +141,6 @@ export function createGate(
     runStarted() {
       unchecked.clear();
       started.clear();
-      startedAt.clear();
       passedUnder.clear();
       finished.clear();
       generation.clear();
@@ -165,7 +164,7 @@ export function createGate(
         passedUnder.delete(ids.toolCallId);
         finished.add(ids.toolCallId);
       }
-      // A call with an id but no start seen in this run began in an earlier one and covers nothing here.
+      // A call with an id whose start was not seen covers nothing.
       const at = ids.toolCallId === undefined ? seq : startedAt.get(ids.toolCallId) ?? 0;
       const receipt = toolName === "edit" || toolName === "write" ? fusionReceipt(details) : undefined;
       const followUp = receipt?.followUp.status === "succeeded" ? receipt.followUp.command : undefined;

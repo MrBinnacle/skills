@@ -169,7 +169,7 @@ describe("Pi started in a subfolder of the repository", () => {
       .map((saved) => withSavedTrust(saved, () => loadConfig(sub, true)));
     for (const result of notes) expect(result).toEqual({ ...defaults, ignored: expect.stringContaining(`Start Pi in ${root}`) });
     // And a folder Pi does not trust is not trusted through its parent.
-    expect(withSavedTrust({ [root]: true }, () => loadConfig(sub, false))).toEqual({ ...defaults, ignored: expect.stringContaining("trust") });
+    expect(withSavedTrust({ [root]: true }, () => loadConfig(sub, false))).toEqual({ ...defaults, ignored: expect.stringContaining("Pi does not trust this project") });
   });
 
   test("the root still needs .pi/settings.json", () => {

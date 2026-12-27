@@ -241,6 +241,13 @@ describe("verification gate", () => {
       })).toBe("during.ts");
     });
 
+    test("a check with an id whose start was not seen clears nothing", () => {
+      expect(pending((gate) => {
+        gate.toolFinished("edit", { path: "a.ts" }, false, undefined, { toolCallId: "e" });
+        gate.toolFinished("bash", bash, false, undefined, { toolCallId: "b" });
+      })).toBe("a.ts");
+    });
+
     test("a check that started in an earlier run clears nothing in this one", () => {
       expect(pending((gate) => {
         gate.toolStarted("bash", bash, { toolCallId: "b" });

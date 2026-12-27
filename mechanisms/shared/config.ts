@@ -130,7 +130,7 @@ export function loadConfig(cwd: string, piTrusted: boolean): ConfigResult {
   if (!existsSync(join(root, ".pi", "settings.json"))) {
     return { ok: true, config: defaults, ignored: `${CONFIG_PATH} ignored: the project has no .pi/settings.json. These mechanisms need it, because without a file Pi gates, Pi reports the project trusted without asking. Add .pi/settings.json ({} is enough), then trust the project with /trust and restart Pi, or run pi with -a.` };
   }
-  if (below && !(piTrusted && trustSaved(root))) {
+  if (below && !trustSaved(root)) {
     return { ok: true, config: defaults, ignored: `${CONFIG_PATH} ignored: Pi runs in a subfolder, and Pi has no saved decision to trust the repository root. Start Pi in ${root}, or trust the project there once with /trust and then restart Pi here.` };
   }
   if (!piTrusted) {
