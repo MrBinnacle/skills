@@ -413,12 +413,19 @@ def unlike(text: str, readings: list[dict]) -> str:
                          for part in re.split(r"(?<=[.!?])\s+", line) if len(part.split()) > 2 and "\u00a9" not in part}
     opening = " ".join(f"{page['title']} {next((line for _, line in statements(page['body'])), '')}" for page in pages.values()) if marked else text
     trouble = len(text.split()) < 200 and bool(TROUBLE.search(opening))
+    for link, page in pages.items() if marked else []:  # one page of several can answer with an error
+        before = [said({0: old[link]}) for old in readings if link in old]
+        if len(page["body"].split()) < 200 and TROUBLE.search(page["body"]) and any(before) and not any(had & said({0: page}) for had in before):
+            return f"has a page, {page['title']}, that reads like an error or sign-in message and holds nothing of its last good readings"
     if marked and not trouble:  # an error page does not name documentation pages and their addresses
         return ""
     if not readings:
         return "reads like an error or sign-in message" if trouble else ""
     for old in readings:
         before, now = said(old), said(pages)
+        lines = [{line.strip() for page in some.values() for line in page["body"].splitlines() if line.strip()} for some in (old, pages)]
+        if not before and lines[0] and (lines[0] <= lines[1] if trouble else 2 * len(lines[0] & lines[1]) >= len(lines[0])):  # lists, and languages without spaces
+            return ""
         same = len(before & now)
         if same and (2 * same >= len(before) or 2 * same > len(now) and not trouble):
             return ""

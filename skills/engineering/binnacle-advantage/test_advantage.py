@@ -728,8 +728,8 @@ Source: https://code.claude.com/docs/en/changelog
         self.real(docs=self.docs(text))
         self.settle_all()
 
-    def kept_reading(self):
-        with gzip.open(self.root / "state" / "claude-code.docs.gz", "rt", encoding="utf-8") as reading:
+    def kept_reading(self, name="claude-code.docs.gz"):
+        with gzip.open(self.root / "state" / name, "rt", encoding="utf-8") as reading:
             return json.dumps(json.load(reading)["sources"][str(self.root / "docs.txt")]["pages"])
 
     def test_an_error_page_in_ordinary_words_replaces_nothing(self):
@@ -788,6 +788,63 @@ Source: https://code.claude.com/docs/en/changelog
             with self.subTest(read=read):
                 self.closed_on(self.shape(self.PAGES, True))
                 self.assertEqual("documentation   read, 1 page" in self.real(docs=self.docs(text)), read)
+
+    # Found by the independent reviewer of that fix.
+    def test_one_error_page_among_several_replaces_nothing(self):
+        pages = {f"Page{n}": f"Page {n} explains setting number {n} in detail.\n\nIt has a default value of {n}." for n in range(5)}
+        grown = {**pages, "Page3": pages["Page3"] + "\n\nThe switch `alphaMode` turns on the new view."}
+        error = "Our documentation service is temporarily unavailable. Please try your request again later. We are unable to retrieve this page at the moment."
+        self.closed_on(self.shape(pages, True))
+        self.real(docs=self.docs(self.shape(grown, True)))
+        waiting = [i for i, c in self.real_changes().items() if "alphaMode" in c["text"]]
+        self.assertEqual(len(waiting), 1)
+        out = self.real(docs=self.docs(self.shape({**pages, "Page3": error}, True)))
+        self.assertRegex(out, r"documentation   NOT CHECKED: \S+docs\.txt has a page, Page3, that reads like an error")
+        self.assertEqual([i for i, c in self.real_changes().items() if c.get("source") == "page"], waiting)
+        self.assertIn("alphaMode", self.kept_reading("claude-code.docs.next.gz"))
+        self.assertNotIn("unavailable", self.kept_reading("claude-code.docs.next.gz"))
+        # Controls: a page about errors that keeps a line is read, and a rewritten one is read once it is accepted.
+        helped = {**grown, "Page3": grown["Page3"] + "\n\nIf the service is unavailable, try again later."}
+        self.assertIn("documentation   read, 5 pages", self.real(docs=self.docs(self.shape(helped, True))))
+        rewritten = self.docs(self.shape({**grown, "Page3": "Log in with `tool login`, then choose a profile. Profiles replace the old setting."}, True))
+        self.assertIn(f"--accept-docs {rewritten}", self.real(docs=rewritten))
+        self.assertIn("documentation   read, 5 pages", self.real("--accept-docs", rewritten, docs=rewritten))
+        self.assertIn("documentation   read, 5 pages", self.real(docs=rewritten))  # the yes holds for the same text, before any close
+        self.assertIn("NOT CHECKED", self.real(docs=self.docs(self.shape({**grown, "Page3": error}, True))).split("its wording")[0])
+        long_page = self.docs(self.shape({**grown, "Page3": "Sign in first. " + "Each profile keeps its own folder and its own list of projects. " * 25}, True))
+        self.assertIn("documentation   read, 5 pages", self.real(docs=long_page))  # a long page is not an error message
+
+    def test_documentation_that_did_not_change_is_read_whatever_its_lines_look_like(self):
+        for name, text in (("no spaces", "\n".join(f"\u914d\u7f6e\u9009\u9879\u7b2c{n}\u9879\u7528\u4e8e\u63a7\u5236\u8f93\u51fa\u683c\u5f0f\u3002" for n in range(2100))),
+                           ("a long list of short lines", "\n".join(f"- `--flag-{n}`" for n in range(2100)))):
+            with self.subTest(name):
+                self.closed_on(text)
+                self.assertIn("documentation   read, 1 page", self.real(docs=self.docs(text)))
+                out = self.real(docs=self.docs(text + "\n\nThe new switch is `alphaMode` for every report.\n"))
+                self.assertIn("documentation   read, 1 page", out)
+                self.assertEqual(len([c for c in self.real_changes().values() if "alphaMode" in c["text"]]), 1)
+                self.assertIn("NOT CHECKED", self.real(docs=self.docs(self.ERRORS["no usual words"])).split("its wording")[0])  # the error is still refused
+        short = "\n".join(["- login", "- logout"] + [f"- `--flag-{n}`" for n in range(30)])  # short lines only, and one reads like trouble
+        for kept in (self.root / "state").glob("*"):
+            kept.unlink()
+        self.assertIn("documentation   read, 1 page", self.real("--accept-docs", self.docs(short), docs=self.docs(short)))
+        self.settle_all()
+        self.assertIn("documentation   read, 1 page", self.real(docs=self.docs(short)))
+        self.assertIn("documentation   read, 1 page", self.real(docs=self.docs(short + "\n- `--flag-new`")))
+        gone = "\n".join(short.splitlines()[:20]) + "\nThe rest of this list is temporarily unavailable. Please try again later."
+        self.assertIn("NOT CHECKED", self.real(docs=self.docs(gone)).split("its wording")[0])
+        flags = [f"- `--flag-{n}`" for n in range(1100)]
+        for most, read in ((600, True), (400, False)):  # a list that lost more than half of its lines is not the same list
+            with self.subTest(most=most):
+                self.closed_on("\n".join(flags))
+                out = self.real(docs=self.docs("\n".join(flags[:most]) + "\n\n" + self.ERRORS["no usual words"]))
+                self.assertEqual("documentation   read, 1 page" in out, read)
+        menu = "Home\nDocs\nSearch\nBlog\n"  # an error page keeps the site's menu, and the menu is most of the lines
+        self.closed_on(menu + "The tool has one settings file.\nEvery project can hold its own copy.\nRead the manual before you change it.\n")
+        self.assertIn("documentation   read, 1 page", self.real(docs=self.docs(menu + "The tool has one settings file.\nEvery project can hold its own copy.\nRead the manual before you change it.\n")))
+        for error in (self.ERRORS["usual words"], self.ERRORS["no usual words"]):
+            with self.subTest(error[:20]):
+                self.assertIn("NOT CHECKED", self.real(docs=self.docs(menu + error)).split("its wording")[0])
 
     def test_a_complete_rewrite_waits_until_it_is_accepted_by_name(self):
         new = "Welcome to version three. Everything about plugins, themes and shortcuts lives here from today, with `gammaMode` as the default for all.\n"
