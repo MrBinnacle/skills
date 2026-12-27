@@ -1,5 +1,5 @@
 """Run: python test_advantage.py"""
-import datetime, email.utils, importlib.util, json, os, subprocess, sys, tempfile, unittest, unittest.mock
+import datetime, email.utils, importlib.util, json, os, subprocess, sys, tempfile, time, unittest, unittest.mock
 from pathlib import Path
 
 TOOL = Path(__file__).with_name("advantage.py")
@@ -39,7 +39,7 @@ class Advantage(unittest.TestCase):
 
     def run_tool(self, *args, ok=True):
         env = {**os.environ, "BINNACLE_STATE_DIR": str(self.root / "state")}
-        done = subprocess.run([sys.executable, str(TOOL), *args], capture_output=True, text=True, encoding="utf-8", env=env)
+        done = subprocess.run([sys.executable, str(TOOL), *args], capture_output=True, text=True, encoding="utf-8", env=env, timeout=120)
         self.assertEqual(done.returncode == 0, ok, done.stdout + done.stderr)
         return done.stdout + done.stderr
 
@@ -687,6 +687,12 @@ Source: https://code.claude.com/docs/en/changelog
             ("run.sh", "timeout -k 5 60 claude -p hi --output-format json\n"),
             ("run.sh", "ls | xargs -n 1 claude -p --output-format json\n"),
             ("run.py", "run(['claude', '-p', 'a; b', '--output-format', 'json'])\n"),
+            ("run.sh", "claude -p \"Read it. Then don't stop\" --output-format json\n"),
+            ("run.sh", "TOOL=other claude -p hi --output-format json\n"),
+            ("run.sh", "TOOL=claude claude -p hi --output-format json\n"),
+            ("run.toml", "command=claude --output-format json\n"),
+            ("run.py", "spawn(executable='claude', args=['--output-format', 'json'])\n"),
+            ("run.sh", "claude mcp list; claude -p hi --output-format json | other --output-format json\n"),
         ):
             with self.subTest(text):
                 out = self.flags(name, text)
@@ -708,6 +714,10 @@ Source: https://code.claude.com/docs/en/changelog
             ("run.py", "run(['claude', '-p']); run(['other', '--output-format', 'json'])\n"),
             ("notes.md", "claude isn't the one; other --output-format json\n"),
             ("run.sh", "claude -p \"a; b\"; other --output-format json\n"),
+            ("notes.md", "claude is a tool. Run other --output-format json.\n"),
+            ("run.json", '{"claude": 1, "other": "other --output-format json"}\n'),
+            ("run.sh", "TOOL=claude other --output-format json\n"),
+            ("run.sh", "TOOL='/usr/bin/claude' other --output-format json\n"),
             ("run.py", "run(['claude', 'mcp', 'add', 'x', '--', 'other', '--output-format'])\n"),
             ("run.json", '{\n  "a": {\n    "command": "claude",\n    "args": []\n  },\n  "b": {\n    "command": "other",\n    "args": ["--output-format"]\n  }\n}\n'),
         ):
@@ -716,6 +726,15 @@ Source: https://code.claude.com/docs/en/changelog
                 self.assertNotIn("TOUCHES YOUR CODE", out)
                 self.assertIn("0 touch your code, 1 named in your files", out)  # said, so nobody has to guess that it was seen
                 self.assertIn("no sign that this tool gets it", out)
+
+    def test_one_very_long_line_does_not_stall_the_run(self):
+        """Limits are generous for a slow machine. Reading the line again from each separator or flag takes many minutes."""
+        for text in ('var a=f("x",1);if(b||c){return d};' * 12_000 + 'f("--output-format")', "claude; " + 'x "a;b" --output-format | ' * 15_000,
+                     "claude;" + "a=b" * 100_000 + "(c" * 150_000 + " --output-format"):
+            with self.subTest(text[:40]):
+                began = time.monotonic()
+                self.assertIn("1 named in your files", self.flags("vendor.min.js", text))
+                self.assertLess(time.monotonic() - began, 30)
 
     def test_a_longer_flag_or_a_common_word_of_another_tool_is_no_match(self):
         for text in ("claude --output-format-version 2\n", "claude ---output-format\n", "other --print\n"):

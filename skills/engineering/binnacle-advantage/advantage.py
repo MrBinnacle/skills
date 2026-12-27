@@ -460,11 +460,15 @@ def called(subject: str) -> str:
 
 def runs(subject: str) -> re.Pattern:
     """A command that starts this tool, by its command or its package name, where a command can stand: at the start of a
-    line or a string, after a runner such as npx, or inside a list or a substitution. Not a folder or a word of that name."""
-    names = called(subject)
-    before = (r"(?:^\s*(?:(?:[-*$>&]|\d+\.)\s+)*|[\[({=:`]\s*|\b(?:then|do|else|if|while|until|exec|sudo|env|time|nohup|command"
-              r"|timeout(?:\s+-\S+(?:\s+\d\w*(?=\s+\d))?)*\s+\d\S*|xargs(?:\s+-\S+(?:\s+\d+)?)*|(?:npx|bunx|uvx|pnpx)(?:\s+-\S+)*|\w+=\S*)\s+|!\s*)")
-    return re.compile(rf"""{before}["']?(?:(?:[A-Za-z]:)?[^\s"'`=]*[\\/])?(?:{names})(?:\.exe|\.cmd|\.ps1)?(?:@[\w.-]+)?(?=["'\s,)\]]|$)""", re.I)
+    line or a string, after a separator or a runner such as npx, or inside a list or a substitution. Not a folder, a key or
+    a word of that name."""
+    # The bounds keep one very long line, such as a minified file, from being read again from every place in it.
+    word = rf"""(?:(?:[A-Za-z]:)?[^\s"'`=]{{0,300}}[\\/])?(?:{called(subject)})(?:\.exe|\.cmd|\.ps1)?(?:@[\w.-]+)?"""
+    # In TOOL=claude other --flag, the program that starts is the other one.
+    assigned = rf"""(?<=\w)=(?=["']?{word}["']?\s+[^\s-])"""
+    before = (r"(?:(?:^|[|;]|&&)\s*(?:(?:[-*$>&]|\d+\.)\s+)*|(?!" + assigned + r")[\[({=:`]\s*|\b(?:then|do|else|if|while|until|exec|sudo|env|time|nohup|command"
+              r"|timeout(?:\s+-\S+(?:\s+\d\w*(?=\s+\d))?)*\s+\d\S*|xargs(?:\s+-\S+(?:\s+\d+)?)*|(?:npx|bunx|uvx|pnpx)(?:\s+-\S+)*|\w+=\S{0,300})\s+|!\s*)")
+    return re.compile(rf"""{before}["']?{word}(?!["']\s*:)(?=["'\s,)\]]|$)""", re.I)
 
 
 def statement(lines: list[str], at: int) -> tuple[str, int]:
@@ -496,24 +500,25 @@ def quotes(said: str) -> list[int]:
     return at
 
 
-def given(flag_at: int, said: str, tool: re.Pattern) -> bool:
-    """True when the flag at this place is passed to the tool: the tool starts the same command, before the flag, and no
-    `--` hands the rest to another program. A separator or a `--` inside a quoted argument is text, and ends nothing."""
+def given(flags: list[int], said: str, tool: re.Pattern) -> set[int]:
+    """The places, of these, where a flag is passed to the tool: the tool starts the same command, before the flag, and no
+    `--` hands the rest to another program. A separator, a `--` or the end of a sentence inside a quoted argument is text,
+    and ends nothing. One pass over the line, however many flags and separators it holds."""
     inside = quotes(said)
-    breaks = [(m.start(), m.end()) for m in re.finditer(r"\|\||&&|[|;]", said[:flag_at])]
-    hands_over = [m.start(1) for m in re.finditer(r"(?<!\S)(--)(?=\s)", said[:flag_at])]
-    for begin in [0, *(end for _, end in breaks)]:
-        for name in tool.finditer(said[begin:flag_at]):
-            after = begin + name.end()
-            home = inside[after - 1]
-            word = inside[after] != home and not re.search(r"\s", said[home:after])  # the name is quoted on its own, as in a list
-            if home >= 0 and inside[flag_at] != home and not word:
-                continue  # the tool ran inside a quotation that ended before the flag
-            if re.search(r"""(["'])--\1""", said[after:flag_at]):
-                continue
-            if not any(at >= after and inside[at] in (-1, home) for at in [*(at for at, _ in breaks), *hands_over]):
-                return True
-    return False
+    marks = [(name.end(), 0) for name in tool.finditer(said)] + [(at, 2) for at in flags]
+    marks += [(m.start(), 1) for m in re.finditer(r"""[|;]|&&|(?<!\S)--(?=\s)|(["'])--\1|(?<=\w)[.!?](?=\s+[A-Z])""", said)]
+    passed, running = set(), {}  # the quotation each command that still runs was started in, and whether its name is quoted alone
+    for at, kind in sorted(marks):
+        if kind == 0:
+            home = inside[at - 1]
+            running[home] = inside[at:at + 1] != [home] and not re.search(r"\s", said[home:at])
+        elif kind == 1 and (inside[at] < 0 or said[at] in "\"'"):
+            running.clear()
+        elif kind == 1:
+            running.pop(inside[at], None)
+        elif -1 in running or inside[at] in running or any(running.values()):
+            passed.add(at)
+    return passed
 
 
 def scan(paths: list[str], wanted: set[str], skip: Path | None = None, subject: str = "") -> tuple[dict[str, list[str]], list[str], dict[str, set[str]], dict[str, int]]:
@@ -523,7 +528,7 @@ def scan(paths: list[str], wanted: set[str], skip: Path | None = None, subject: 
     the same file mentions the tool.
     Files that look like credentials are never opened, through a link either.
     The folder in skip (the tool's own record) is never read, so the record cannot count as your code."""
-    hits: dict[str, list[str]] = {}
+    hits: dict[str, dict[str, None]] = {}  # places in order, each once
     unread: list[str] = []
     read: dict[str, set[str]] = {}
     left: dict[str, int] = {}
@@ -567,20 +572,22 @@ def scan(paths: list[str], wanted: set[str], skip: Path | None = None, subject: 
                 reached.add(str(path))
                 named = any(mention.search(line) for line in lines)
                 for number, line in enumerate(lines, 1):
-                    for match in pattern.finditer(line):
-                        found = match.group(1)
-                        loose = False
-                        if found.startswith("--"):
-                            said, offset = statement(lines, number - 1)
-                            loose = not given(offset + match.start(), said, tool)
-                            if loose and "-" not in found[2:] and not named:
-                                continue
-                        name = rf"(?<!\w){re.escape(found)}(?!\w)"
-                        past = re.search(rf"\b{LEFT}\b[^.,;:?]{{0,40}}?{name}|{name}[^.,;:?]{{0,20}}?\b{GONE}\b", line, re.I)
-                        place = f"{path}:{number}{PAST if past else LOOSE if loose else ''}"
-                        if place not in hits.setdefault(found, []):
-                            hits[found].append(place)
-    return hits, unread, read, left
+                    matches = list(pattern.finditer(line))
+                    flags = [m.start() for m in matches if m[1].startswith("--")]
+                    if flags:
+                        said, offset = statement(lines, number - 1)
+                        passed = given([offset + at for at in flags], said, tool)
+                    past: dict[str, bool] = {}
+                    for match in matches:
+                        found = match[1]
+                        loose = found.startswith("--") and offset + match.start() not in passed
+                        if loose and "-" not in found[2:] and not named:
+                            continue
+                        if found not in past:
+                            name = rf"(?<!\w){re.escape(found)}(?!\w)"
+                            past[found] = bool(re.search(rf"\b{LEFT}\b[^.,;:?]{{0,40}}?{name}|{name}[^.,;:?]{{0,20}}?\b{GONE}\b", line, re.I))
+                        hits.setdefault(found, {})[f"{path}:{number}{PAST if past[found] else LOOSE if loose else ''}"] = None
+    return {name: list(places) for name, places in hits.items()}, unread, read, left
 
 
 def left_out(left: dict[str, int]) -> str:
@@ -757,7 +764,7 @@ def show(change: dict, width: int | None) -> None:
     for name, places in change.get("touches", {}).items():
         # One line that may still use it and one that says it was replaced: together they show which it is.
         past = [place for place in places if place.endswith((PAST, LOOSE))]
-        live = [place for place in places if place not in past]
+        live = [place for place in places if not place.endswith((PAST, LOOSE))]
         places = live[:1] + past[:1] + live[1:] + past[1:]
         more = f" (+{len(places) - 2} more)" if width and len(places) > 2 else ""
         print(f"           {'named: ' if change.get('group') == 'named' else 'touches '}{name}: {', '.join(places[:2] if width else places)}{more}")
