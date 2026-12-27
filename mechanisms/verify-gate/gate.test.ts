@@ -92,6 +92,37 @@ describe("a shell command that exits 0 clears the gate only when a check ran and
     expect(satisfiedBy(command)).toBe(true);
   });
 
+  test.each([
+    "if true; then exit 0; fi; npm test",
+    "if true\nthen exit 0\nfi\nnpm test",
+    "if false; then true; else exit 0; fi; npm test",
+    "if false; then true; elif exit 0; then true; fi; npm test",
+    "if exit 0; then true; fi; npm test",
+    "while exit 0; do true; done; npm test",
+    "until exit 0; do true; done; npm test",
+    "for i in 1; do exit 0; done; npm test",
+    "if true; then set -n; fi; npm test",
+    "if true; then if X=1 exit 0; then true; fi; fi; npm test",
+    "if ! exit 0; then true; fi; npm test",
+    "! exit 0; npm test",
+    "time exit 0; npm test",
+    "{ exit 0; }; npm test",
+    "if true; then { exit 0; }; fi; npm test",
+  ])("%j ends the shell behind a keyword before the check, so the gate still asks", (command) => {
+    expect(satisfiedBy(command)).toBe(false);
+  });
+
+  test.each([
+    "if true; then echo hi; fi; npm test",
+    "if ! test -d out; then mkdir out; else echo there; fi; npm test",
+    "if [ -f a ]; then set -e; elif [[ -f b ]]; then X=1 echo b; fi && npm test",
+    "for i in 1 2; do echo $i; done; npm test",
+    "while false; do echo x; done; npm test",
+    "until true\ndo\necho x\ndone\nnpm test",
+  ])("%j goes on past its keywords to the check, so the gate is satisfied", (command) => {
+    expect(satisfiedBy(command)).toBe(true);
+  });
+
   // Real bash runs none of these checks to a result this gate could trust, and every one exits 0.
   test.each([
     "echo skipped # ; npm test",

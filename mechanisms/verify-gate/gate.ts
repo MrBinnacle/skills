@@ -62,9 +62,12 @@ const UNREAD = /['"`(){}]|<<|<#|[$@]\0|\\[^\w\s.]|\\\r?\n/;
 const DIVERTS = new Set(["exit", "return", "exec", "eval", "source", ".", "set", "trap", "command", "builtin", "enable", "logout", "suspend", "alias", "function", "shopt", "hash", "kill", "time", "coproc"]);
 const HARMLESS = /^(?:set(?:\s+-(?:[eux]+|[eux]*o\s+pipefail))+|(?:source|\.)\s+(?:[\w./~:\\-]*[/\\])?activate)$/;
 const ASSIGNMENTS = /^(?:\w+=\S*\s+)*/;
+// The words that start a command of their own inside an `if` or a loop: the command to judge is the one behind them.
+const KEYWORDS = /^(?:(?:if|then|elif|else|while|until|do|!)\s+)+/;
 
 /** True when the shell certainly goes on past this command: a plain command word, none that diverts it. */
-function carriesOn(segment: string): boolean {
+function carriesOn(part: string): boolean {
+  const segment = part.replace(KEYWORDS, "").replace(ASSIGNMENTS, "");
   const word = segment.split(/\s/, 1)[0];
   return segment === "" || HARMLESS.test(segment)
     || (/^(?:[\w./~:@%+\\-]+|\[\[?)$/.test(word) && !DIVERTS.has(word.replaceAll("\\", "").toLowerCase()));
