@@ -78,8 +78,9 @@ OPEN = (None, "test")
 VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?")
 # Some notes name a release by two numbers. That counts only when nothing but a date follows, so "2.0 highlights" is no release.
 HEADING = re.compile(r"^#{1,3}\s+\[?v?(" + VERSION.pattern + r"|\d+\.\d+(?=\]?(?:\([^)\s]*\))?\s*[-\u2013\u2014(,:/]?\s*(?:$|(?i:" + DATE.pattern + r"))))\]?")
-# Any other heading that opens with a version. It can be a release or only a part of one, and nothing in the text settles which.
-NUMBERED = re.compile(r"^#{1,6}\s+(?:(?:version|release)\s+)?\[?v?(" + VERSION.pattern + r"|\d+\.\d+)(?![\w%]|\.\d)", re.I)
+# Any other heading that holds a version, or nothing but a number. It can be a release or only a part of one, and nothing in the text settles which.
+NUMBERED = re.compile(r"(?<!\d)(?<!\d\.)(" + VERSION.pattern + r"|\d+\.\d+)(?!(?!rc|alpha|beta|[ab]\d)[\w%]|\.\d|\s+(?:x|[mnµ]?s|sec\w*|[kmg]i?b|times|percent)\b)|^#+[\W_]*(?:(?:version|release)\W+)?v?\.?(\d{1,3})\W*$", re.I)
+ALONE = re.compile(r"v?\.?(?:" + VERSION.pattern + r"|\d+\.\d+)(?:rc\d*|[ab]\d+)?[ ./,-]*(?:(?:" + DATE.pattern + r")[ ./,-]*)?", re.I)
 SKIP_DIRS = {"node_modules", ".git", "sessions", "__pycache__", "dist", "backups", "missions", "cache"}
 SECRET = re.compile(r"auth|secret|token|credential|\.env|\.pem$|\.key$", re.I)
 TEXT = {".ts", ".js", ".mjs", ".cjs", ".tsx", ".py", ".sh", ".ps1", ".json", ".md", ".toml", ".yaml", ".yml", ".rs"}
@@ -124,7 +125,7 @@ def key(version: str) -> tuple:
     """SemVer order: 3.0.0-beta.2 < 3.0.0-beta.10 < 3.0.0-rc.1 < 3.0.0."""
     core, _, pre = version.partition("-")
     parts = tuple((0, int(p), "") if p.isdecimal() else (1, 0, p) for p in pre.split(".")) if pre else ()
-    return (*map(int, (core.split(".") + ["0"])[:3]), pre == "", parts)
+    return (*map(int, (core.split(".") + ["0", "0"])[:3]), pre == "", parts)
 
 
 def state_file(subject: str) -> Path:
@@ -219,6 +220,26 @@ def code_lines(lines: list[str]) -> tuple[set[int], str]:
     return inside, "; ".join(said)
 
 
+def number_in(line: str) -> str | None:
+    """The highest version a heading holds, leaving out addresses and tags."""
+    return max((a or b for a, b in NUMBERED.findall(re.sub(r"\]\([^)]*\)|<[^>]*>", " ", line))), key=key, default=None)
+
+
+def above(text: str) -> str | None:
+    """What stands before the first heading with a version, when it is more than a title and an introduction: the newest
+    changes are usually there, and no release claims them. Its heading, or its first line."""
+    named = None
+    for line in re.sub(r"<!--(?:(?!<!--).)*?-->", "", text, flags=re.S).splitlines():
+        said = line.strip()
+        if re.match(r"#", said) and (HEADING.match(said) or number_in(said)):
+            return None
+        if re.match(r"##", said) or len(said.split()) < 7 and re.match(r"[\W_]*(?:\w+\s+)?v?\d+\.\d+", said):
+            named = said
+        elif re.search(r"\w", said) and (named or re.match(r"[-*+]\s+(?!.*\]\()", said)):
+            return " ".join((named or said).strip("#*_`-+ ").split())[:60]
+    return None
+
+
 def parse(text: str) -> list[dict]:
     """One change per top-level bullet and per paragraph that is not in one, so notes written as prose are read too. A
     paragraph that only introduces what follows, such as **Breaking:**, is a heading. One that comes right after another adds
@@ -228,17 +249,23 @@ def parse(text: str) -> list[dict]:
     that number as "unsure". The ID depends on version and wording, not on position."""
     changes, version, trail, current, prose, gap, depth, led, level = [], None, [], None, False, False, 3, False, 0
     heads: dict[tuple, list[str]] = {}
-    maybe: list[tuple[str, int]] = []  # the open headings that may be a later release, with their level
+    maybe: list[tuple[str, int, bool]] = []  # the open headings that may be a later release, their level, and whether they read as its title
     unsure = None
     lines = text.splitlines()
     code, _ = code_lines(lines)
     for n, line in enumerate(lines):
         if n in code and not line.strip():
             continue
+        alone = False
+        if n not in code and version and (late := number_in(line)) and key(late) > key(version):
+            if re.match(r" {1,3}#+\s", line):
+                line = line.strip()
+            elif not re.match(r"\s*(?:[-*+]\s|#)|\s{4}", line) and ALONE.fullmatch(re.sub(r"<[^<>]*>|[^\w\s./,-]|_", " ", line).strip()) and not lines[n - 1].strip():
+                line, alone = f"{'#' * (level + 1)} {line.strip()}", True  # a version on a line of its own is a heading, whatever its style
         leads = current and prose and not re.search("```|~~~", current["text"]) and re.search(r":[*_\s]*$|^\*\*[^*]+\*\*$", current["text"])
         heading, mark, indent = HEADING.match(line), re.match(r"(##+|#(?=\s))\s*(.*)", line), len(line) - len(line.lstrip())
         bullet = re.match(r"[-*+]\s+\S", line.strip()) and indent <= (depth if current and not prose else 3)  # deeper ones are parts of it
-        if heading and version and "." not in heading[1].partition(".")[2] and len(mark[1]) > level:
+        if heading and version and (alone or "." not in heading[1].partition(".")[2] and len(mark[1]) > level):
             heading = None  # "### 3.10" under "## 5.0.0" is a part of 5.0.0
         if n in code and (not (version or unsure) or current and not leads):
             if current:
@@ -248,10 +275,14 @@ def parse(text: str) -> list[dict]:
             heads.setdefault((version, None), [])
         elif mark:
             trail, current = [t for t in trail if t[0] < len(mark[1])] + [(len(mark[1]), mark[2].strip("# "))], None
-            maybe = [m for m in maybe if m[1] < len(mark[1])]
-            if (near := NUMBERED.match(line)) and (not version or key(near[1]) > key(version)):
-                maybe.append((near[1], len(mark[1])))
-            unsure = max((number for number, _ in maybe), key=key, default=None)
+            near = number_in(line)
+            title = near and (not version or bool(re.search(re.escape(near) + r"(?:[ab]\d+|rc\d*)?(?:\W*$|\s*[^\w\s])", line)))
+            # Sections can stand at the level of their release, so only another title ends one that reads as a title. "Fixed since 4.9" is none.
+            ends = title and not re.search(r"\b(?:since|from|before|after|than|until|for|with)\s+v?" + re.escape(near), line, re.I)
+            maybe = [m for m in maybe if m[1] < len(mark[1]) or m[1] == len(mark[1]) and m[2] and not ends]
+            if near and (not version or key(near) > key(version)):
+                maybe.append((near, len(mark[1]), title))
+            unsure = max((number for number, *_ in maybe), key=key, default=None)
             if version or unsure:
                 heads.setdefault((version or unsure, unsure), []).append(trail[-1][1])
         elif not line.strip():
@@ -1112,6 +1143,7 @@ def delta(args) -> int:
     print("\nWHAT THIS RUN CHECKED")
     print(f"  release notes   read, {len(releases)} release{'s' * (len(releases) != 1)}" + (f", {len(silent)} of them silent" if silent else "")
           + (f"; NOT CHECKED: {unsure}" if (unsure := code_lines(notes_text.splitlines())[1]) else "")
+          + (f'; NOT CHECKED: what stands above the first release, under "{loose}". Read it in {source}' if (loose := above(notes_text)) else "")
           + (f"; NOT CHECKED: whether {', '.join(unclear)} is a release of its own. Read what is listed for it and give each one a reason" if unclear else ""))
     print(f"  documentation   {documented}")
     print(f"  its wording     {compared}")

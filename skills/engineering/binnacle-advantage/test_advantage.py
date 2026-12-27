@@ -492,6 +492,54 @@ class Advantage(unittest.TestCase):
         self.log.write_text("## 5.0\n### 2.5x faster\n- One\n", encoding="utf-8")
         self.assertIn("0 changes", self.run_tool("delta", "plain", "--changelog", str(self.log), "--since", "5.0", "--against", "none"))
 
+    def test_a_later_release_written_another_way_is_never_passed_over(self):
+        for heading in ("## Lib 5.3", "## lib v5.3", "## What's new in 5.3", "## `5.3`", "## **5.3.0**", "## v.5.3.0", "## 5.3rc1", "## Version: 5.3.0",
+                        "## [Lib 5.3](https://x.test/9.9.9)", "## <a name='x-8.8'></a>5.3", " ## 5.3 notes", "**5.3**", "5.3\n---", "<h2>5.3.0</h2>", "v5.3.0 / 2027-01-02",
+                        "## 6", "## v6", "## Version 6"):
+            for start, last in (("# 5.0", "# 5.4"), ("## 5.0", "## 7.0.0")):
+                with self.subTest(heading=heading, start=start):
+                    (self.root / "state" / "demo.json").unlink(missing_ok=True)
+                    notes = f"{start}\n- One\n\n{heading}\n\n- Removed `oldThing`\n"
+                    self.log.write_text(notes, encoding="utf-8")
+                    out = self.delta("--since", "5.0")
+                    self.assertIn("Removed `oldThing`", out)
+                    self.assertRegex(out, r"NOT CHECKED: whether (5\.3|5\.3\.0|6) under 5\.0 is a release of its own")
+                    self.log.write_text(f"{last}\n- Updated README\n\n{notes}", encoding="utf-8")
+                    self.delta()
+                    self.run_tool("mark", "demo", "rest", "irrelevant", "read")
+                    self.assertIn("the baseline stays at 5.0", self.run_tool("close", "demo", ok=False))
+
+    def test_sections_at_the_level_of_a_nested_release_belong_to_it(self):
+        for heading, section in (("## 5.3", "## Removed"), ("## 5.3 – Faster", "## Fixed since 4.9"), ("## Tool 5.3", "## Removed"), ("**5.3**", "## Removed")):
+            with self.subTest(heading):
+                (self.root / "state" / "demo.json").unlink(missing_ok=True)
+                self.log.write_text(f"# 5.0\n- One\n\n{heading}\n\n- Quick\n\n{section}\n- Removed `oldThing`\n\n## 5.2\n- Two\n\n## 4.8\n- Old\n", encoding="utf-8")
+                self.assertIn("\n3 changes", self.delta("--since", "5.0"))
+                listed = json.loads((self.root / "state" / "demo.json").read_text(encoding="utf-8"))["changes"].values()
+                self.assertEqual([c["unsure"] for c in listed if "Removed" in c["text"] or "Two" in c["text"]], ["5.3", "5.2"])
+        self.log.write_text("## 5.0\n### 5.3 support\n- Runs on 5.3\n### Fixed\n- Old\n", encoding="utf-8")
+        self.assertIn("\n1 changes", self.run_tool("delta", "plain", "--changelog", str(self.log), "--since", "5.0", "--against", "none"))
+        self.log.write_text("# Notes\n## 6.1 highlights\n- New\n## Removed\n- Gone\n\n# 5.0\n- One\n", encoding="utf-8")
+        self.assertIn("\n2 changes", self.run_tool("delta", "first", "--changelog", str(self.log), "--since", "5.0", "--against", "none"))
+
+    def test_a_number_that_names_no_later_release_asks_nothing(self):
+        for part in ("### Fixed since 4.9", "### 2.5x faster", "### 10.5 ms faster", "## 2026", "### Step 6", "### 5", "- One\n\n4.9.0\n\nmore", "- Needs\n  5.3\n", "- 5.3\n- 5.4", "```\n\n5.3\n\n```", "Works with\n5.3\n"):
+            with self.subTest(part):
+                self.log.write_text(f"## 5.0\n{part}\n- One\n", encoding="utf-8")
+                self.assertIn("\n0 changes", self.run_tool("delta", "plain", "--changelog", str(self.log), "--since", "5.0", "--against", "none"))
+        self.assertEqual([text for _, _, text in self.entries("## 5.0.0\n- One\n```\n\n6.0.0\n\n```\n- Two\n")], ["One ``` 6.0.0 ```", "Two"])
+
+    def test_changes_above_the_first_release_are_named(self):
+        for top, named in (("## Unreleased\n- Removed `oldThing`", "Unreleased"), ("**6.0.0**\n\n- Removed `oldThing`", "6.0.0"), ("6.0.0\n=====\n- Two", "6.0.0"),
+                           ("- Removed `oldThing`", "Removed `oldThing"), ("## Next\nSome prose.", "Next")):
+            with self.subTest(top):
+                self.log.write_text(f"# Changelog\nAll changes to 5.0 and later.\n\n{top}\n\n## 5.0.0\n- One\n", encoding="utf-8")
+                self.assertIn(f'NOT CHECKED: what stands above the first release, under "{named}"', self.delta("--since", "5.0.0"))
+        for top in ("", "## [Unreleased]\n", "<!--\n## Next\n- template\n-->\n", "- [Older notes](old.md)\n"):
+            with self.subTest(top):
+                self.log.write_text(f"# Changelog\nAll notable changes.\n\n{top}\n## 5.0.0\n- One\n", encoding="utf-8")
+                self.assertNotIn("stands above", self.delta("--since", "5.0.0"))
+
     def test_two_and_three_number_releases_are_put_in_one_order(self):
         self.log.write_text("## 2.0.1\n- Newest\n\n## 2.0\n- Removed `oldThing`\n\n## 1.10\n- Older\n\n## 1.9.9\n- Oldest\n", encoding="utf-8")
         out = self.delta("--since", "1.10")
