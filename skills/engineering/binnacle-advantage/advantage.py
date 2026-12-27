@@ -424,8 +424,10 @@ def unlike(text: str, readings: list[dict]) -> str:
     for old in readings:
         before, now = said(old), said(pages)
         lines = [{line.strip() for page in some.values() for line in page["body"].splitlines() if line.strip()} for some in (old, pages)]
-        if not before and lines[0] and (lines[0] <= lines[1] if trouble else 2 * len(lines[0] & lines[1]) >= len(lines[0])):  # lists, and languages without spaces
-            return ""
+        if 10 * len(before) < len(lines[0]):  # lists, and languages without spaces: few statements, so the lines decide
+            if lines[0] <= lines[1] if trouble else 2 * len(lines[0] & lines[1]) >= len(lines[0]):
+                return ""
+            continue
         same = len(before & now)
         if same and (2 * same >= len(before) or 2 * same > len(now) and not trouble):
             return ""

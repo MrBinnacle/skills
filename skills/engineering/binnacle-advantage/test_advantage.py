@@ -846,6 +846,15 @@ Source: https://code.claude.com/docs/en/changelog
             with self.subTest(error[:20]):
                 self.assertIn("NOT CHECKED", self.real(docs=self.docs(menu + error)).split("its wording")[0])
 
+    def test_a_list_with_one_sentence_is_judged_by_its_lines(self):
+        for name, body in (("no spaces", "\n".join(f"\u914d\u7f6e\u9009\u9879\u7b2c{n}\u9879\u7528\u4e8e\u63a7\u5236\u8f93\u51fa\u683c\u5f0f\u3002" for n in range(2100))),
+                           ("a long list", "\n".join(f"- `--flag-{n}`" for n in range(2100))), ("a short list", "\n".join(f"- `--flag-{n}`" for n in range(40)))):
+            with self.subTest(name):
+                self.closed_on("All options for release 5.3 are here.\n" + body)
+                self.assertIn("documentation   read, 1 page", self.real(docs=self.docs("All options for release 5.4 are here.\n" + body)))  # only the sentence changed
+                for error in (self.ERRORS["usual words"], self.ERRORS["no usual words"]):  # the sentence stays and the whole list is gone
+                    self.assertIn("NOT CHECKED", self.real(docs=self.docs("All options for release 5.3 are here.\n" + error)).split("its wording")[0])
+
     def test_a_complete_rewrite_waits_until_it_is_accepted_by_name(self):
         new = "Welcome to version three. Everything about plugins, themes and shortcuts lives here from today, with `gammaMode` as the default for all.\n"
         self.closed_on(self.shape(self.PAGES, False))
