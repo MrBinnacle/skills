@@ -36,7 +36,11 @@ const DEMO = {
   explanation: 'Type /tips skip to clear it.',
 }
 const DEMO_DELAY_MS = 8000
+// The id of the turn a heads-up was offered on, which Binnacle HUD keeps as its `key` too.
+const TURN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+// A heads-up is filed under its turn id. One without an id, and everything a
+// version before 4.5.0 saved, is filed under its line.
 const tip = atom({ plugin: 'tips-anywhere', key: 'tip' } as const, null)
 const outcomes = atom({ plugin: 'tips-anywhere', key: 'outcomes' } as const, {})
 const expanded = atom({ plugin: 'tips-anywhere', key: 'expanded' } as const, [])
@@ -72,21 +76,42 @@ const HOW: Record<Delivery, string> = {
   computer: 'a pop-up on the computer only',
 }
 
-// Finds an offer by its shape, not its key name, which the built-in may rename.
-export function offerOf(value: unknown, depth = 0): Tip | null {
+const idOf = (one: Tip): string => one.key ?? one.line
+
+// Two that both have an id are one heads-up only when the ids match; the line
+// decides when either has none.
+const isSame = (one: Pick<Tip, 'key' | 'line'>, other: Pick<Tip, 'key' | 'line'>): boolean =>
+  one.key && other.key ? one.key === other.key : one.line === other.line
+
+// An outcome is also filed under the line and a space, for a Binnacle HUD from
+// before ids: it reads the line, trimmed, with the spacing it came with. A line
+// never ends in a space, so this mod and a newer HUD can tell that copy from a
+// line filed by an older version.
+const copyOf = (line: string): string => `${line} `
+
+type Outcomes = Record<string, Outcome>
+const filed = (all: Outcomes, name: string): Outcome | undefined => (Object.hasOwn(all, name) ? all[name] : undefined)
+const lastOf = (all: Outcomes, line: string): Outcome | undefined => filed(all, copyOf(line)) ?? filed(all, line)
+const outcomeOf = (all: Outcomes, one: Tip): Outcome | undefined => (one.key ? filed(all, one.key) : lastOf(all, one.line))
+
+// Finds an offer by its shape, not its key name, which the built-in may rename,
+// and its turn id on the offer or the nearest record around it.
+export function offerOf(value: unknown, depth = 0, around?: string): Tip | null {
   if (!isRecord(value) || depth > 6) {
     return null
   }
 
+  const key = typeof value.offeredTurn === 'string' && TURN.test(value.offeredTurn) ? value.offeredTurn : around
   if (value.kind === 'offer' && typeof value.line === 'string') {
     const explanation = typeof value.explanation === 'string' ? value.explanation : ''
     const line = clean(value.line, MAX_LINE).replace(/\s+/g, ' ')
+    const spaced = clean(value.line.replace(/\s/g, ' '), MAX_LINE)
 
-    return line === '' ? null : { line, explanation: clean(explanation, MAX_EXPLANATION) }
+    return line === '' ? null : { ...(key && { key }), line, ...(spaced !== line && { spaced }), explanation: clean(explanation, MAX_EXPLANATION) }
   }
 
   for (const child of Object.values(value)) {
-    const found = offerOf(child, depth + 1)
+    const found = offerOf(child, depth + 1, key)
     if (found) {
       return found
     }
@@ -141,7 +166,7 @@ function parse(text: string): unknown {
 }
 
 // The band's own Send puts the note in as the person's prompt, opening with
-// this header and the line; its key is the line as offerOf cleans it.
+// this header and the line, cleaned here as offerOf cleans it. It has no id.
 const BAND_SEND = /^Here is a note offered by a side agent:\s*>\s*Heads up\s*\S\s*([^\n]+)/
 
 export function bandLine(text: string): string | null {
@@ -155,17 +180,32 @@ export function isSource(origin: { plugin: string; tier: string }): boolean {
   return origin.tier === 'builtin' && origin.plugin === SOURCE_NAME
 }
 
-async function offer($: EngineInterface, delivery: Delivery, found: Tip | null): Promise<void> {
-  if (!found || Object.hasOwn(await read($, outcomes), found.line)) {
+async function offer($: EngineInterface, delivery: Delivery, found: Tip | null, isFirstLook = false): Promise<void> {
+  const all = await read($, outcomes)
+  if (!found || outcomeOf(all, found)) {
+    return
+  }
+
+  // An outcome an older version filed under the line alone is used once, and
+  // only for the heads-up already in the store file at this mod's first look: a
+  // later one with that line is another heads-up, and so is one waiting here.
+  const old = filed(all, found.line)
+  const waiting = await read($, tip)
+  if (isFirstLook && old && !(waiting && isSame(waiting, found))) {
+    await settle($, found, old)
+    await update($, outcomes, ({ [found.line]: _, ...rest }) => rest)
+
     return
   }
 
   // One step decides and writes, so two scans of one heads-up deliver it once,
   // and the sample never replaces a real heads-up that arrived during its delay.
+  // One seen first without its id takes the id when that arrives.
   let isNew = false
   await update($, tip, now => {
-    isNew = now?.line !== found.line && !(found.line === DEMO.line && now)
-    return isNew ? found : now
+    const isHere = now !== null && isSame(now, found)
+    isNew = !isHere && !(found.line === DEMO.line && now)
+    return isNew || (isHere && found.key && !now.key) ? found : now
   })
   if (!isNew) {
     return
@@ -181,32 +221,49 @@ function deliver($: EngineInterface, delivery: Delivery, current: Tip): void {
   }
 }
 
-async function scanStore($: EngineInterface, delivery: Delivery): Promise<void> {
+async function stored($: EngineInterface): Promise<Tip[]> {
   const home = (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME'))
   const config = (await $.env.get('CLAUDE_CONFIG_DIR')) ?? (home ? `${home}/.claude` : undefined)
   if (!config) {
-    return
+    return []
   }
 
   const sessionId = await $.session.id()
   const dir = `${config}/${STORE_DIR}`
+  const found: Tip[] = []
   const entries = await $.fs.list(dir).catch(() => [])
   for (const { name, kind, isLink } of entries) {
     if (kind === 'file' && !isLink && name.startsWith(SOURCE_FILE) && name.endsWith('.json') && !/[\/]/.test(name)) {
       const text = await $.fs.read(`${dir}/${name}`).catch(() => '')
-      await offer($, delivery, offerForSession(parse(text), sessionId))
+      const one = offerForSession(parse(text), sessionId)
+      if (one) {
+        found.push(one)
+      }
     }
+  }
+
+  return found
+}
+
+let hasLooked = false
+
+async function scanStore($: EngineInterface, delivery: Delivery): Promise<void> {
+  const isFirstLook = !hasLooked
+  hasLooked = true
+  for (const found of await stored($)) {
+    await offer($, delivery, found, isFirstLook)
   }
 }
 
 // Binnacle HUD, when it is installed, may have given Claude this note already, or tried to and got no answer. Either way
-// it is not sent again from here. The HUD drops a few more invisible characters from a line, so both are compared its way.
+// it is not sent again from here. It is found by its id. Without one on either side it is the newest with that line; the HUD
+// drops a few more invisible characters from a line, so both are compared its way.
 const HUD_NOTES = { plugin: 'binnacle-hud', key: 'notes' } as const
 const HUD_SENT = ['own turn', 'with your message', 'unconfirmed', 'you']
 const plain = (line: string): string => line.normalize('NFKC').replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '').replace(/\s+/g, ' ').trim()
-async function inHud($: EngineInterface, line: string): Promise<Outcome | null> {
+async function inHud($: EngineInterface, current: Tip): Promise<Outcome | null> {
   const { value } = await $.state.get(HUD_NOTES).catch(() => ({ value: undefined }))
-  const theirs = value?.list?.findLast(note => plain(note.line) === plain(line))
+  const theirs = value?.list?.findLast(note => isSame({ ...note, line: plain(note.line) }, { ...current, line: plain(current.line) }))
   if (!theirs) {
     return null
   }
@@ -215,37 +272,47 @@ async function inHud($: EngineInterface, line: string): Promise<Outcome | null> 
 }
 
 // Settles the note here the way the HUD settled it, and says whether it had.
-async function settledInHud($: EngineInterface, line: string): Promise<Outcome | null> {
-  const outcome = await inHud($, line)
+async function settledInHud($: EngineInterface, current: Tip): Promise<Outcome | null> {
+  const outcome = await inHud($, current)
   if (outcome) {
-    await settle($, line, outcome)
+    await settle($, current, outcome)
   }
 
   return outcome
 }
 
-async function settle($: EngineInterface, line: string, outcome: Outcome): Promise<void> {
+const namesOf = (one: Tip): string[] => (one.key ? [one.key, copyOf(one.line), ...(one.spaced ? [copyOf(one.spaced)] : [])] : [one.line])
+
+async function settle($: EngineInterface, current: Tip, outcome: Outcome): Promise<void> {
+  const names = namesOf(current)
   await update($, outcomes, all =>
-    Object.fromEntries([...Object.entries(all).filter(([key]) => key !== line), [line, outcome]].slice(-100)),
+    Object.fromEntries([...Object.entries(all).filter(([name]) => !names.includes(name)), ...names.map(name => [name, outcome])].slice(-300)),
   )
-  await update($, tip, now => (now?.line === line ? null : now))
+  await update($, tip, now => (now && isSame(now, current) ? null : now))
+}
+
+// The heads-up as it stands: its id may have arrived after a question opened.
+async function latest($: EngineInterface, current: Tip): Promise<Tip> {
+  const now = await read($, tip)
+
+  return now && isSame(now, current) ? now : current
 }
 
 // Once per heads-up: a second tap or a late /tips do sends nothing. Only the
 // details the person was shown go to Claude.
 async function handOver($: EngineInterface, current: Tip): Promise<boolean> {
-  if ((await read($, tip))?.line !== current.line || Object.hasOwn(await read($, outcomes), current.line)) {
+  if (outcomeOf(await read($, outcomes), current)) {
     return false
   }
 
-  if (await settledInHud($, current.line) === 'handed') {
+  if (await settledInHud($, current) === 'handed') {
     $.ui.toast('Binnacle HUD already gave Claude this heads-up. It was not sent again.')
 
     return false
   }
 
-  await settle($, current.line, 'handed')
-  const isSeen = (await read($, shown)).includes(current.line)
+  await settle($, current, 'handed')
+  const isSeen = (await read($, shown)).includes(idOf(current))
   const sent = isSeen ? current : { ...current, explanation: '' }
   // A prompt submitted inside a command or question waits on it: send after.
   void $.clock
@@ -259,15 +326,18 @@ async function handOver($: EngineInterface, current: Tip): Promise<boolean> {
 
 // A hook refused the prompt, so Claude never got the note: it is waiting again.
 async function unsettleHandOver($: EngineInterface, current: Tip, reason: string): Promise<void> {
-  await update($, outcomes, ({ [current.line]: _, ...rest }) => rest)
+  const names = namesOf(current)
+  await update($, outcomes, all => Object.fromEntries(Object.entries(all).filter(([name]) => !names.includes(name))))
   // A newer heads-up may have arrived while the prompt waited: it stays current.
   await update($, tip, now => now ?? current)
-  const isBack = (await read($, tip))?.line === current.line
+  const now = await read($, tip)
+  const isBack = now !== null && isSame(now, current)
   $.ui.toast(`${HEAD}not handed to Claude: ${reason}. ${isBack ? '/tips shows it again.' : `The note was: ${current.line}`}`)
 }
 
-async function markShown($: EngineInterface, line: string): Promise<void> {
-  await update($, shown, list => (list.includes(line) ? list : [...list, line].slice(-100)))
+async function markShown($: EngineInterface, current: Tip): Promise<void> {
+  const id = idOf(current)
+  await update($, shown, list => (list.includes(id) ? list : [...list, id].slice(-100)))
 }
 
 // Claude Code's own question prompt, which every app draws with buttons.
@@ -279,11 +349,12 @@ let isAsking = false
 let pending: Tip | null = null
 
 async function requestAsk($: EngineInterface, current: Tip, isAgain = false): Promise<void> {
+  const id = idOf(current)
   if (isAgain) {
-    await update($, asked, list => list.filter(one => one !== current.line))
+    await update($, asked, list => list.filter(one => one !== id))
   }
 
-  if ((await read($, asked)).includes(current.line)) {
+  if ((await read($, asked)).includes(id)) {
     return
   }
 
@@ -293,11 +364,11 @@ async function requestAsk($: EngineInterface, current: Tip, isAgain = false): Pr
     return
   }
 
-  if (await settledInHud($, current.line)) {
+  if (await settledInHud($, current)) {
     return
   }
 
-  await update($, asked, list => [...list, current.line].slice(-100))
+  await update($, asked, list => [...list, id].slice(-100))
   isAsking = true
   try {
     await askAbout($, current, false)
@@ -309,30 +380,33 @@ async function requestAsk($: EngineInterface, current: Tip, isAgain = false): Pr
 async function flushAsk($: EngineInterface): Promise<void> {
   const waiting = pending
   pending = null
-  if (waiting && (await read($, tip))?.line === waiting.line) {
-    await requestAsk($, waiting)
+  const now = await read($, tip)
+  if (waiting && now && isSame(now, waiting)) {
+    await requestAsk($, now)
   }
 }
 
 async function askAbout($: EngineInterface, current: Tip, isDetailed: boolean): Promise<void> {
   if (isDetailed) {
-    await markShown($, current.line)
+    await markShown($, current)
   }
 
   const detail = isDetailed && current.explanation !== '' ? `\n\n${current.explanation}` : ''
   const choices = isDetailed || current.explanation === '' ? [ACT, SKIP] : [ACT, WHY, SKIP]
   const question = `${HEAD}${current.line}${detail}\n\nWhat should happen to it?`
   const pick = await $.ui.ask(question, { header: 'Heads up', options: choices }).catch(() => '')
-  if ((await read($, tip))?.line !== current.line) {
+  // The answer is about this heads-up, also when a newer one waits by now.
+  const asking = await latest($, current)
+  if (outcomeOf(await read($, outcomes), asking)) {
     return
   }
 
   if (pick === ACT) {
-    await handOver($, current)
+    await handOver($, asking)
   } else if (pick === SKIP) {
-    await settle($, current.line, 'dismissed')
+    await settle($, asking, 'dismissed')
   } else if (pick === WHY) {
-    await askAbout($, current, true)
+    await askAbout($, asking, true)
   }
 }
 
@@ -414,15 +488,19 @@ export const register: Register = (on, options: PluginOptions) => {
   // over or dismissed here still goes (it is the person's prompt, and a drop
   // may not give it back), marked for Claude so it is not worked twice; a
   // note sent from the band first is settled, so no app asks about it again.
+  // The band shows the current heads-up, so the text is that one: the one waiting
+  // here, else the one in the store file, else the last one with that line.
   on('prompt.submit', async ($, e, next) => {
     const line = e.command ? null : bandLine(e.text)
     if (!line) {
       return next(e)
     }
 
-    const earlier = (await read($, outcomes))[line]
+    const waiting = await read($, tip)
+    const sent = waiting?.line === line ? waiting : ((await stored($).catch(() => [])).find(one => one.line === line) ?? { line, explanation: '' })
+    const earlier = outcomeOf(await read($, outcomes), sent)
     if (!earlier) {
-      await settle($, line, 'handed')
+      await settle($, sent, 'handed')
 
       return next(e)
     }
@@ -478,7 +556,7 @@ export const register: Register = (on, options: PluginOptions) => {
     }
 
     if (word === 'why') {
-      await markShown($, current.line)
+      await markShown($, current)
 
       return { text: current.explanation || 'No details came with this one.', isTextDisplayOnly: true }
     }
@@ -490,7 +568,7 @@ export const register: Register = (on, options: PluginOptions) => {
     }
 
     if (word === 'skip') {
-      await settle($, current.line, 'dismissed')
+      await settle($, current, 'dismissed')
 
       return { text: 'Dismissed. It will not come back in this session.' }
     }
@@ -503,7 +581,8 @@ export const register: Register = (on, options: PluginOptions) => {
     return { text: cardText(current), isTextDisplayOnly: true }
   })
 
-  // The computer's card: the row's own heads-up, with buttons until settled.
+  // The computer's card: the row's own heads-up, with buttons until settled. A
+  // row carries only the line, so it is the one waiting, else the last with it.
   on('ui.render', { component: 'CommandOutput', props: { command: COMMAND } }, async ($, e, next) => {
     const line = lineOfRow(e.props.text)
     if (line === null) {
@@ -512,10 +591,12 @@ export const register: Register = (on, options: PluginOptions) => {
 
     const { Box, Text, Button } = $.ui.resolve(e)
     const all = await read($, outcomes)
-    const outcome = Object.hasOwn(all, line) ? all[line] : undefined
-    const current = await read($, tip)
-    const isOpen = (await read($, expanded)).includes(line)
-    const explanation = current?.line === line ? current.explanation : ''
+    const waiting = await read($, tip)
+    const current = waiting?.line === line ? waiting : null
+    const id = current ? idOf(current) : line
+    const outcome = current ? outcomeOf(all, current) : lastOf(all, line)
+    const isOpen = (await read($, expanded)).includes(id)
+    const explanation = current?.explanation ?? ''
 
     return (
       <Box flexDirection="column" gap={1}>
@@ -525,7 +606,7 @@ export const register: Register = (on, options: PluginOptions) => {
         {isOpen && explanation !== '' && <Text>{explanation}</Text>}
         {outcome === 'handed' && <Text dimColor>Handed to Claude.</Text>}
         {outcome === 'dismissed' && <Text dimColor>Dismissed.</Text>}
-        {!outcome && current?.line === line && (
+        {!outcome && current && (
           <Box flexDirection="column" gap={1}>
             <Button key="act" label={ACT} onPress={() => void handOver($, current)} />
             {explanation !== '' && (
@@ -533,14 +614,14 @@ export const register: Register = (on, options: PluginOptions) => {
                 key="why"
                 label={isOpen ? 'Hide details' : WHY}
                 onPress={async () => {
-                  await markShown($, line)
+                  await markShown($, current)
                   await update($, expanded, list =>
-                    list.includes(line) ? list.filter(one => one !== line) : [...list, line].slice(-100),
+                    list.includes(id) ? list.filter(one => one !== id) : [...list, id].slice(-100),
                   )
                 }}
               />
             )}
-            <Button key="skip" label={SKIP} onPress={() => settle($, line, 'dismissed')} />
+            <Button key="skip" label={SKIP} onPress={() => settle($, current, 'dismissed')} />
           </Box>
         )}
       </Box>

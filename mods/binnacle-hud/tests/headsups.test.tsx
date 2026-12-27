@@ -434,7 +434,7 @@ test('a waiting note waits only while the switch is known to be ON and was ON be
   expect(stateOf(waiting, OFF)).toBe('held')
   expect(stateOf(waiting, null)).toBe('held')
   expect(stateOf(waiting, { on: true, since: 9 })).toBe('held')
-  expect(stateOf(waiting, { on: true, since: 0 }, { 'L.': 'dismissed' })).toBe('held')
+  expect(stateOf(waiting, { on: true, since: 0 }, { k: 'dismissed' })).toBe('held')
 })
 const OPEN = { ring: 2, expand: 4, failed: '' }
 const installs = (installedAt: string, lastUpdated: string, id = 'binnacle-hud@mrbinnacle-skills') => ({ version: 2, plugins: { [id]: [{ scope: 'user', installedAt, lastUpdated }] } })
@@ -641,4 +641,88 @@ test('a write-up is drawn as lines without its Markdown marks', () => {
     .toBe('Old orders pass\n• It compares days to `30 * 24 * 60 * 60`.\n• Compare to 30 instead.')
   expect(readable('Almost no discount  - It takes off 0.15%, not 15%. - The test is skipped with "later." - Not checked - who calls it.'))
     .toBe('Almost no discount\n• It takes off 0.15%, not 15%.\n• The test is skipped with "later."\n• Not checked - who calls it.')
+})
+
+// --- one heads-up is one turn id, whatever its headline -----------------------
+// Tips Anywhere files what the person did under the turn id, and once more under the headline and a space for a HUD from before ids.
+
+const MIGRATION = 'Check the migration.'
+for (const [what, line] of [['a double space', 'Check  the migration.'], ['a line break', 'Check\n\tthe migration.']] as const) {
+  test(`a note with ${what} in its headline, handed over in Tips Anywhere first, is not sent or offered here`, AGENT, async ($, on) => {
+    const w = await start($, on, { view: OPEN, outcomes: { [keyOf(1)]: 'handed', [`${MIGRATION} `]: 'handed' } })
+    await raise($, 1, line)
+    await settle($)
+    await say($, 'carry on')
+    expect(w.sent).toEqual([])
+    expect(w.carried).toEqual([[]])
+    expect(notes(w).map(([, how]: string[]) => how)).toEqual(['tips'])
+    expect(await label($, 'k-g')).toBeUndefined()
+  })
+}
+
+for (const did of ['handed', 'dismissed'] as const) {
+  test(`a later note with the headline of one ${did} in Tips Anywhere still goes to Claude`, AGENT, async ($, on) => {
+    const w = await start($, on, { outcomes: { [keyOf(1)]: did, [`${MIGRATION} `]: did } })
+    await raise($, 2, MIGRATION, 'In service B.')
+    await settle($)
+    expect(w.sent).toEqual([quoted({ line: MIGRATION, explanation: 'In service B.' })])
+    expect(notes(w)).toEqual([[MIGRATION, 'own turn']])
+  })
+}
+
+test('two waiting notes with one headline: the one handed over in Tips Anywhere stays, the other goes', AGENT, async ($, on) => {
+  const list = [listed(1, MIGRATION, 'waiting', 'In service A.'), listed(2, MIGRATION, 'waiting', 'In service B.')]
+  const w = await start($, on, { outcomes: { [keyOf(2)]: 'handed', [`${MIGRATION} `]: 'handed' }, notes: { list, free: false } })
+  await say($, 'carry on')
+  expect(w.carried).toEqual([[quoted({ line: MIGRATION, explanation: 'In service A.' })]])
+})
+
+test('two notes with one headline, neither settled anywhere, both reach Claude once', AGENT, async ($, on) => {
+  const w = await start($, on)
+  await raise($, 1, MIGRATION, 'In service A.')
+  await raise($, 2, MIGRATION, 'In service B.')
+  await settle($)
+  await say($, 'carry on')
+  await say($, 'and again')
+  expect(w.sent).toEqual([quoted({ line: MIGRATION, explanation: 'In service A.' })])
+  expect(w.carried).toEqual([[quoted({ line: MIGRATION, explanation: 'In service B.' })], []])
+})
+
+// A Tips Anywhere from before ids files the headline alone.
+for (const line of [MIGRATION, 'Check  the migration.', 'Check\n\tthe migration.']) {
+  test(`an older Tips Anywhere that handed over ${JSON.stringify(line)} settles that note and not a later one with its headline`, AGENT, async ($, on) => {
+    const w = await start($, on, { view: OPEN, outcomes: { [MIGRATION]: 'handed' } })
+    await raise($, 1, line)
+    await settle($)
+    expect(w.sent).toEqual([])
+    await raise($, 2, line, 'In service B.')
+    await settle($)
+    expect(w.sent.length).toBe(1)
+    expect(w.sent[0]).toContain('In service B.')
+    expect(notes(w).map(([, how]: string[]) => how)).toEqual(['tips', 'own turn'])
+  })
+}
+
+test("a note's own outcome counts before an older one filed under its headline", AGENT, async ($, on) => {
+  const w = await start($, on, { outcomes: { [MIGRATION]: 'dismissed', [keyOf(1)]: 'handed' } })
+  await raise($, 1, MIGRATION)
+  await settle($)
+  expect(notes(w)).toEqual([[MIGRATION, 'tips']])
+})
+
+test("a note sent from Claude Code's own row settles the newest note with its headline, not an older one", AGENT, async ($, on) => {
+  const list = [listed(1, 'Check  the migration.', 'held'), listed(2, 'Check  the migration.', 'held')]
+  const w = await start($, on, { notes: { list, free: false } }, { route: OFF })
+  await say($, `Here is a note offered by a side agent:\n> Heads up · ${MIGRATION}`)
+  expect(notes(w).map(([, how]: string[]) => how)).toEqual(['held', 'you'])
+  await say($, `Here is a note offered by a side agent:\n> Heads up · ${MIGRATION}`)
+  expect(notes(w).map(([, how]: string[]) => how)).toEqual(['held', 'you'])
+})
+
+test('the row of a new note stays in the band when an older note with its headline was sent', async ($, on) => {
+  const w = await start($, on, { notes: { list: [listed(1, MIGRATION, 'own turn'), listed(2, MIGRATION, 'held')], free: false } })
+  const ui = await $.ui.mount(band([row(SIDE, MIGRATION)]))
+  await ui.drawn()
+  await ui.unmount()
+  expect(w.left).toEqual([[SIDE]])
 })

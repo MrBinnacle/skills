@@ -13,8 +13,10 @@ const who = async $ => {
 export function register(on) {
   on('session.start', async ($, e, next) => {
     await who($)
-    // Claude Code's own log of each request it sends, for this session only, kept in this folder. No exporter is named, so it goes nowhere else.
+    // Claude Code's own log of each request it sends, for this session only, kept in this folder. Both exporters are off, so it goes nowhere else.
     await $.env.set('CLAUDE_CODE_ENABLE_TELEMETRY', '1')
+    await $.env.set('OTEL_METRICS_EXPORTER', 'none')
+    await $.env.set('OTEL_LOGS_EXPORTER', 'none')
     await $.env.set('OTEL_LOG_RAW_API_BODIES', `file:${dir}/evidence/${run.nonce}/requests`)
     // Its side agent otherwise stays quiet for half an hour or more after its last note, in any session on this PC.
     await $.env.set('CLAUDE_CODE_YOU_SHOULD_KNOW_DEBUG', '1')

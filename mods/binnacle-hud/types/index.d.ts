@@ -31,6 +31,7 @@ export type View = { ring: 0 | 1 | 2; expand: number; failed: string; refusedLin
 declare module 'claude-code' {
   interface PluginState {
     'binnacle-hud': { view: View; typed: string; log: Thought[]; failed: Saved[]; memory: Saved[]; approved: Approved | null; delivered: Delivered | null; notes: Notes; fromStart: boolean }
+    // Filed under a note's key; under its line and a space, a copy for a HUD that knows no keys; under the line alone, by an older Tips Anywhere.
     'tips-anywhere': { outcomes: Record<string, 'handed' | 'dismissed'> }
   }
 }
