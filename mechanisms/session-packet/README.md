@@ -159,8 +159,9 @@ probed. A manifest without `parked` is not checked for it.
   validated are the bytes committed. A packet file changed after validation refuses the commit.
   The commit is refused too unless the staged set is exactly the packet file. A possible secret or
   an email address refuses the commit, and nothing is committed or pushed. Produce mode runs the
-  same scan with a branch store, so the agent gets a correction turn before the publish. A repository
-  that needs more should add its scan as a receiver check.
+  same scan with a branch store, so the agent gets a correction turn before the publish. The scan
+  knows the published shapes of `sk-` keys, GitHub tokens, AWS access key ids, Slack tokens and
+  private key blocks. A repository that needs more should add its scan as a receiver check.
 - The remote is always `origin`. In branch mode, `dir` is unused except as a status exclusion. An
   abandoned, unfilled scaffold stays uncommitted in the worktree. It never enters the store, so it
   claims no HEAD.

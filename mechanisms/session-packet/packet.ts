@@ -32,9 +32,14 @@ const REQUIRED = [
   "wake_conditions", "failed_approaches", "claims", "references",
 ];
 
+/** Published token shapes. Keep the same list in validate_packet.py (im-up and im-down). */
 const SECRET_PATTERNS = [
   /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}/,
   /gh[pousr]_[A-Za-z0-9]{20,}/,
+  /github_pat_[A-Za-z0-9]{22}/,
+  /ghs_[0-9]+_eyJ[A-Za-z0-9_-]{10,}/,
+  /(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])/,
+  /(?:xox[a-z]|xapp)-[0-9]+-[A-Za-z0-9-]{20,}/,
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/,
 ];
 /**
