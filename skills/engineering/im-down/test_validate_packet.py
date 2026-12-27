@@ -247,6 +247,40 @@ def command_probe_cases(clean: dict, repo: Path):
     assert any("command probe passed" in n for n in notes), notes
 
 
+def fixed_probe_cases():
+    """A commit probe is the commit's own id, and a path probe stays inside the repository."""
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp) / "repo"
+        repo.mkdir()
+        _init_repo(repo)
+        (Path(tmp) / "beside").mkdir()
+        (repo / "..notes").write_text("x", encoding="utf-8")
+        (repo / "sub").mkdir()
+        validator.git(repo, "tag", "-a", "v1", "-m", "v1")
+        validator.git(repo, "branch", "abcdef0")  # a branch name can look like an id
+        head = validator.git(repo, "rev-parse", "HEAD")
+        tag_object = validator.git(repo, "rev-parse", "v1")
+
+        def failure(kind, value):
+            return validator.probe_failure(_claim(kind, value), repo)
+
+        for value in (head, head[:7], head.upper()):
+            assert failure("commit", value) is None, value
+        for value in ("HEAD", "main", "v1", "HEAD~0", "abcdef0", tag_object, head[:6], "", head + "^{commit}"):
+            assert "commit probe failed" in (failure("commit", value) or ""), value
+        for value in ("README.md", "sub", "sub/../README.md", "..notes", str(repo / "README.md")):
+            assert failure("path", value) is None, value
+        try:
+            (Path(tmp) / "link").symlink_to(repo, target_is_directory=True)
+        except OSError:
+            pass  # Windows needs a privilege for links; measured on Linux.
+        else:
+            assert failure("path", str(Path(tmp) / "link" / "README.md")) is None
+        for value in ("..", ".", "", "../beside", str(Path(tmp) / "beside")):
+            assert "(it is not inside the repository)" in (failure("path", value) or ""), value
+        assert failure("path", "absent") == "claim c path probe failed: absent"
+
+
 def close_commit_cases():
     """Produce mode refuses a packet whose HEAD is not the doctrine close commit.
 
@@ -2148,6 +2182,7 @@ if __name__ == "__main__":
     secret_cases()
     unknown_config_key_cases()
     repository_cases()
+    fixed_probe_cases()
     close_commit_cases()
     claimed_head_cases()
     cli_cases()
@@ -2191,7 +2226,7 @@ if __name__ == "__main__":
               "cache-close-shared, "
               "cache-atomic, cache-path-confined, utf8-output, utf8-git-output, "
               "utf8-snapshot, utf8-close-git, check-timeout, "
-              "revision-binding, cache-binding, cache-after-move, move-then-undo, cache-version, producer-revision, unknown-config-key")
+              "revision-binding, cache-binding, cache-after-move, move-then-undo, cache-version, producer-revision, unknown-config-key, fixed-probe")
     # no-drift appears in the pass roster only when parity was actually
     # compared; a single-card install reports NOT VERIFIED above instead.
     print(roster + ", no-drift" if parity_verified else roster)

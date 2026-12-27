@@ -7,3 +7,5 @@ The Pi mechanisms, `im-up` and `im-down` no longer report a handoff or an edit a
 - Starting Pi in a subfolder now uses the `.pi/engineering-env.json` at the repository root. Pi must have a saved decision to trust the root: run `/trust` there once. Without it, the packet commands refuse and `verify-gate` shows a notice.
 - A misspelled or unknown key in that file, or in `.claude/session-boundary.json`, is now named. The packet commands, `im-up`, `im-down` and the reviewer refuse until you correct or remove it. If you kept a comment in an extra key, remove it.
 - `verify-gate` now keeps asking about an edit that landed while the check was still running. `make test-fixtures`, `npm run check-in` and other names that only start like a check no longer count as one.
+- A handoff claim proved by a path must name one inside the repository, and one proved by a commit must give the commit's id, not `HEAD`, a branch or a tag. A packet that breaks this is refused, so correct the claim or mark it `unverified`.
+- `/packet-open` no longer takes a README in the packet folder for the latest packet, and it refuses a packet whose set-aside worktree was deleted from disk.

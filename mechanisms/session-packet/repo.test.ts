@@ -1,9 +1,9 @@
 import { describe, expect } from "bun:test";
 import { extract } from "./packet";
 import { type Exec, isInsideRelative, validateCloseCommit, validateRepository, validateUnclaimedHead } from "./repo";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { fixture, GIT_TIMEOUT, makeRepo, nodeExec, test } from "./testkit";
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { fixture, git, GIT_TIMEOUT, makeRepo, nodeExec, ownTempDir, test } from "./testkit";
 
 async function cleanAt(root: string, head: string) {
   const m = extract(fixture("fixture-clean.md"));
@@ -46,7 +46,43 @@ describe("validateRepository (real git repo)", () => {
     const commitClaim = (id: string, value: string) => ({ id, text: "t", status: "verified", probe: { kind: "commit", value }, evidence: "e" });
     m.claims = [commitClaim("C001", head), commitClaim("C002", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef")];
     const result = await validateRepository({ data: m, repoRoot: root, exec: nodeExec });
-    expect(result.errors).toEqual(["claim C002 commit probe failed: deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"]);
+    expect(result.errors).toEqual([expect.stringContaining("claim C002 commit probe failed: deadbeefdeadbeefdeadbeefdeadbeefdeadbeef")]);
+  }, GIT_TIMEOUT);
+
+  test("a commit probe must be the commit's own id: a name that can move to another commit proves nothing", async () => {
+    const { root, head } = await makeRepo();
+    await git(root, "tag", "-a", "v1", "-m", "v1");
+    await git(root, "branch", "abcdef0"); // a branch name can look like an id
+    const tagObject = await git(root, "rev-parse", "v1");
+    const probe = async (value: string) => {
+      const m = await cleanAt(root, head);
+      m.claims = [{ id: "C001", text: "t", status: "verified", probe: { kind: "commit", value }, evidence: "e" }];
+      return (await validateRepository({ data: m, repoRoot: root, exec: nodeExec })).errors;
+    };
+    for (const value of [head, head.slice(0, 7), head.toUpperCase()]) expect(await probe(value)).toEqual([]);
+    for (const value of ["HEAD", "main", "v1", "HEAD~0", "abcdef0", tagObject, head.slice(0, 6), "", `${head}^{commit}`]) {
+      expect(await probe(value)).toEqual([expect.stringContaining("claim C001 commit probe failed")]);
+    }
+  }, GIT_TIMEOUT);
+
+  test("a path probe must stay inside the repository", async () => {
+    const { root, head } = await makeRepo();
+    const beside = `${root}-beside`;
+    ownTempDir(beside);
+    mkdirSync(beside);
+    mkdirSync(join(root, "sub"));
+    writeFileSync(join(root, "..notes"), "x");
+    const link = join(beside, "link");
+    symlinkSync(root, link, "junction");
+    const probe = async (value: string) => {
+      const m = await cleanAt(root, head);
+      m.claims = [{ id: "C001", text: "t", status: "verified", probe: { kind: "path", value }, evidence: "e" }];
+      return (await validateRepository({ data: m, repoRoot: root, exec: nodeExec })).errors.filter((e) => !e.startsWith("status drift"));
+    };
+    for (const value of ["README.md", "sub", "sub/../README.md", "..notes", join(root, "README.md"), join(link, "README.md")]) expect(await probe(value)).toEqual([]);
+    for (const value of ["..", ".", "", `../${basename(beside)}`, beside]) {
+      expect(await probe(value)).toEqual([`claim C001 path probe failed: ${value} (it is not inside the repository)`]);
+    }
   }, GIT_TIMEOUT);
 
   test("an unverified claim's probe is not run", async () => {

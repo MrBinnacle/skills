@@ -2,8 +2,8 @@
  * Receive-mode probes for `parked[]`: work the packet says was set aside (a branch, a remote
  * branch, a stash, a worktree) must still exist. The structure rules live in packet.ts.
  */
-import { realpathSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { remoteBranch } from "./head";
 import type { Manifest } from "./packet";
 import { type Exec, isBranchName } from "./repo";
@@ -57,7 +57,9 @@ export async function verifyParked(args: { data: Manifest; repoRoot: string; exe
       const shas = result.code === 0 ? result.stdout.split(/\r?\n/).filter(Boolean) : [];
       if (!shas.some((sha) => sha.toLowerCase().startsWith(ref.toLowerCase()))) fail();
     } else if (kind === "worktree-exists") {
-      if (!(await worktreePaths(exec, repoRoot)).includes(canonical(resolve(repoRoot, ref)))) fail();
+      // Git keeps listing a worktree whose folder was deleted, until it is pruned.
+      const path = resolve(repoRoot, ref);
+      if (!existsSync(join(path, ".git")) || !(await worktreePaths(exec, repoRoot)).includes(canonical(path))) fail();
     }
   }
   return { errors, notes };

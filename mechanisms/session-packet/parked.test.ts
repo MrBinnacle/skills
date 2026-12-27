@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { extract, validateStructure } from "./packet";
@@ -83,6 +83,20 @@ describe("verifyParked (real git repo)", () => {
     await git(root, "worktree", "add", "-q", "-b", "wt-branch", join("..", name));
     const result = await verifyParked({ data: parkedPacket([entry("worktree-exists", `../${name}`), entry("worktree-exists", "../nowhere")]), repoRoot: root, exec: nodeExec });
     expect(result.errors).toEqual(["parked[1] worktree-exists probe failed: ../nowhere (parked for later)"]);
+  }, GIT_TIMEOUT);
+
+  test("worktree-exists fails for a worktree git still lists whose folder is gone or no longer a worktree", async () => {
+    const { root } = await makeRepo();
+    const path = `${root}-wt`;
+    ownTempDir(path);
+    await git(root, "worktree", "add", "-q", "-b", "wt-branch", path);
+    const probe = async () => (await verifyParked({ data: parkedPacket([entry("worktree-exists", path)]), repoRoot: root, exec: nodeExec })).errors;
+    expect(await probe()).toEqual([]);
+    rmSync(path, { recursive: true });
+    expect(await git(root, "worktree", "list")).toContain("wt-branch");
+    expect(await probe()).toEqual([`parked[0] worktree-exists probe failed: ${path} (parked for later)`]);
+    mkdirSync(path);
+    expect(await probe()).toHaveLength(1);
   }, GIT_TIMEOUT);
 
   test("receive mode rejects a packet whose parked entry no longer holds", async () => {

@@ -39,9 +39,11 @@ packet opened here) was not tested end to end; the Python fixtures pass the stru
    `.pi/session-packets`).
 7. **An unreadable packet** (no markers, bad JSON, git failure) returns `{verdict, errors}` only.
    Python behaves the same way.
-8. **Opt-in extensions.** `headPolicy`, `chain`, `parked[]` and the branch store (next section) have
+8. **Only a file named like a packet, `<UTC stamp>-<id>.md`, is one.** A README beside the packets is
+   never the latest. A packet you renamed opens only when you give its path.
+9. **Opt-in extensions.** `headPolicy`, `chain`, `parked[]` and the branch store (next section) have
    no counterpart in the Python scripts. With none of them configured, this port behaves exactly as
-   items 1 to 7 describe. `validate_packet.py` ignores the extra manifest keys, so it still reads a
+   items 1 to 8 describe. `validate_packet.py` ignores the extra manifest keys, so it still reads a
    packet that carries them, but it checks none of them.
 
 ## Opt-in configuration
@@ -123,7 +125,7 @@ probe.
 | `branch-exists` | branch name | `git show-ref --verify refs/heads/<ref>` |
 | `remote-branch-exists` | branch name on origin | `git ls-remote --exit-code --heads origin`, and only exactly `refs/heads/<ref>` counts. An unreachable origin is a note, not an error. |
 | `stash-exists` | stash commit SHA, at least 7 hex characters | a prefix match against `git stash list --format=%H` |
-| `worktree-exists` | path, relative to the repository root | a match against `git worktree list --porcelain` |
+| `worktree-exists` | path, relative to the repository root | a match against `git worktree list --porcelain`, and a `.git` still in that folder |
 
 `stash@{n}` is refused in both modes, because the index renumbers when a stash is pushed or dropped.
 The refusal names the command that records a stable SHA: `git rev-parse stash@{n}`. A `branch-exists` or

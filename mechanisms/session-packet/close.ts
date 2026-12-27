@@ -145,7 +145,7 @@ export function fillInstructions(snapshot: Snapshot): string {
     "",
     `1. Replace every ${SCAFFOLD_MARKER} marker: next_action.task (one exact action), next_action.purpose, and the four narrative sections.`,
     "2. Record failed approaches and null results in time order in failed_approaches and What We Tried; record decisions with their reasons.",
-    "3. Add each claim the work rests on. `verified` needs a typed probe (`path`, `commit`, or `command`) and evidence; a `command` probe counts only when the project config lists that exact command, otherwise use `unverified` with a source in evidence. When in doubt, write `unverified`.",
+    "3. Add each claim the work rests on. `verified` needs a typed probe (`path`, `commit`, or `command`) and evidence; a `path` must exist inside the repository, a `commit` must be the commit's id and never a name such as `HEAD`, and a `command` probe counts only when the project config lists that exact command, otherwise use `unverified` with a source in evidence. When in doubt, write `unverified`.",
     "4. Fill scope, blockers and references (reference artifacts; do not copy them). Keep skills_dispatched.source `model-reported`.",
     `5. Do not edit ${measuredList}: they are measured facts and the validator refuses a packet whose measured facts changed.`,
     "6. Do not commit, and do not change any other file: a commit or a tree change after this snapshot makes the packet stale.",

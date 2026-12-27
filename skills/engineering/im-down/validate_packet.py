@@ -38,6 +38,8 @@ CONFIG_KEYS = (
     "close_commit", "wake_conditions", "receiver_check_cache",
 )
 SCAFFOLD_MARKER = "__REQUIRED__"
+# A commit's own id, whole or shortened. A name such as HEAD moves to other commits.
+COMMIT_ID = re.compile(r"[0-9a-fA-F]{7,64}")
 PLACEHOLDER_TOKENS = ("TODO", "TBD")
 LIST_PREFIX = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+|>\s*)*")
 # A receiver check signals through stdout and always exits zero, so it cannot
@@ -539,15 +541,36 @@ def _probe(claim: dict) -> tuple[object, str]:
     return probe.get("kind"), str(probe.get("value"))
 
 
+def path_failure(repo_root: Path, value: str) -> str | None:
+    """Why a path probe fails, or None: the path must exist strictly inside the repository, as written or by real spelling."""
+    written = Path(os.path.abspath(repo_root)), Path(os.path.abspath(repo_root / value))
+    real = repo_root.resolve(), (repo_root / value).resolve()
+    if not written[1].exists():
+        return value
+    if any(root in target.parents for root, target in (written, real)):
+        return None
+    return f"{value} (it is not inside the repository)"
+
+
 def probe_failure(claim: dict, repo_root: Path) -> str | None:
     """Run one claim's probe: why it failed, or None. The caller has checked that a command is allowed."""
     kind, value = _probe(claim)
-    if kind == "path" and not (repo_root / value).exists():
-        return f"claim {claim.get('id')} path probe failed: {value}"
+    if kind == "path" and (failed := path_failure(repo_root, value)) is not None:
+        return f"claim {claim.get('id')} path probe failed: {failed}"
     if kind == "commit":
-        result = subprocess.run(["git", "cat-file", "-e", f"{value}^{{commit}}"], cwd=repo_root)
-        if result.returncode != 0:
-            return f"claim {claim.get('id')} commit probe failed: {value}"
+        failed = (
+            f"claim {claim.get('id')} commit probe failed: {value} "
+            "(it must be the id of a commit in the repository, 7 or more hex characters)"
+        )
+        if not COMMIT_ID.fullmatch(value):
+            return failed
+        result = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", f"{value}^{{commit}}"], cwd=repo_root,
+            capture_output=True, encoding="utf-8", errors="replace",
+        )
+        # A branch or tag can be named like an id, and it then resolves to some other commit.
+        if result.returncode != 0 or not result.stdout.startswith(value.lower()):
+            return failed
     if kind == "command":
         result = run(value, repo_root)
         if result.returncode != 0:
