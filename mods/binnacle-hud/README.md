@@ -22,7 +22,7 @@ In the terminal you work the panel with keys. In the Claude Desktop app you clic
 
 ## Keep a thought and use it later
 
-1. Run `/hud`, or click the field. Type a thought and press Enter. In the Desktop app, click **Keep in Log** instead, because Enter leaves the text in the field there. This works while Claude is replying. Nothing is sent and no turn starts.
+1. Run `/hud`, or click the field. Type a thought and press Enter. In the Desktop app, click **Keep in Log** instead, because Enter kept the thought in some tests there and not in others. This works while Claude is replying. Nothing is sent and no turn starts.
 2. Choose **Review** (`l`) to see the whole Log. In the terminal, press Tab first to reach the keys, then `k` and `j` move to an older or newer thought. In the Desktop app, scroll the panel and click **Select** on a thought.
 3. Choose **Copy to prompt** (`c`). The thought goes into Claude's prompt box, where you can edit it. It is not sent until you press Enter there. If you already have a draft in the prompt, the thought goes after it and the panel says so. If the app does not let the HUD write in the prompt, the panel offers **Copy text** (`y`) instead.
 4. Choose **Mark handled** (`x`) when you are done with it. The short list leaves it out, Review still shows it, and **Undo handled** (`x`) brings it back.
@@ -237,10 +237,12 @@ The v4.5.0 panel was then changed again, and worked in a real terminal on Linux 
 - **With a local test server that recorded every request:** a thought kept during a 14-second reply caused no extra request and was in none. Copy to prompt kept an existing draft and sent nothing. An approved Memory line was in the next request's instructions once, and in none after Withdraw. Resuming showed "Previous Memory unverified". The field and its keys stayed on screen with 14 thoughts in windows from 40 down to 12 rows.
 - **With a real model, a real heads-up and Claude Code's own request log:** a new install started with Auto-route OFF, and the note was in no request. Turning it ON sent nothing, and the next message did not carry the note. **Hand to Claude** then put it in one request, once, and its button was gone. With Auto-route ON, a note went to Claude in one request, once, with the HUD alone and with Tips Anywhere beside it, and its row left the band above the prompt. With Claude Code's own auto-send on, Claude Code put the note in the next message and the HUD sent none. A dismissed note was in no request.
 
-On 2026-12-25 the final v4.5.0 panel ran on Windows, with Claude Code 2.1.358 and a real model:
+On 2026-12-25 the v4.5.0 panel ran on Windows, with Claude Code 2.1.358 and a real model:
 
 - **Windows Terminal:** one continuous session went through the Log, Memory, a real heads-up with Auto-route OFF and then ON, a long Log, a narrow window and a resume. All 60 of its checks passed.
 - **Claude Desktop 20.3155.1:** an automated test clicked through the Log and Memory in a new session. The field emptied after every kept thought. An approved Memory line was in the instructions of the next request, once, and gone after the withdrawal. The thoughts it only kept were in no request. With 16 thoughts in the Log, the whole field and both its buttons could be reached in windows of 1500 by 700 and 1000 by 600.
+
+On 2026-12-26 the panel's layout in the Claude Desktop app changed; the terminal's did not. An automated test worked the new layout in Claude Desktop 20.3155.1. It kept six thoughts in a row in a large window and six more at 1000 by 600, and the field emptied and kept the cursor each time. It drafted Memory lines but sent none, so Send and Withdraw were last tried there on the layout before.
 
 These are not verified:
 
