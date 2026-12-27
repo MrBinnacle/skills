@@ -77,7 +77,7 @@ DISPOSITIONS = ("applied", "test", "deferred", "irrelevant", "redundant", "unsaf
 OPEN = (None, "test")
 VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?")
 # Some notes name a release by two numbers. That counts only when nothing but a date follows, so "2.0 highlights" is no release.
-HEADING = re.compile(r"^#{1,3}\s+\[?v?(" + VERSION.pattern + r"|\d+\.\d+(?=\]?(?:\([^)\s]*\))?\s*(?:$|[-\u2013\u2014(]\s*(?:20)?\d|20\d\d-)))\]?")
+HEADING = re.compile(r"^#{1,3}\s+\[?v?(" + VERSION.pattern + r"|\d+\.\d+(?=\]?(?:\([^)\s]*\))?\s*[-\u2013\u2014(,:/]?\s*(?:$|(?i:" + DATE.pattern + r"))))\]?")
 SKIP_DIRS = {"node_modules", ".git", "sessions", "__pycache__", "dist", "backups", "missions", "cache"}
 SECRET = re.compile(r"auth|secret|token|credential|\.env|\.pem$|\.key$", re.I)
 TEXT = {".ts", ".js", ".mjs", ".cjs", ".tsx", ".py", ".sh", ".ps1", ".json", ".md", ".toml", ".yaml", ".yml", ".rs"}
@@ -223,7 +223,7 @@ def parse(text: str) -> list[dict]:
     to it, and so does a plain one under a bold one: nothing shows that the first has ended. A code block is part of the
     change it follows. A release with nothing under its
     heading is one change that says so. The ID depends on version and wording, not on position."""
-    changes, version, trail, current, prose, gap, depth, led = [], None, [], None, False, False, 3, False
+    changes, version, trail, current, prose, gap, depth, led, level = [], None, [], None, False, False, 3, False, 0
     heads: dict[str, list[str]] = {}
     lines = text.splitlines()
     code, _ = code_lines(lines)
@@ -233,11 +233,13 @@ def parse(text: str) -> list[dict]:
         leads = current and prose and not re.search("```|~~~", current["text"]) and re.search(r":[*_\s]*$|^\*\*[^*]+\*\*$", current["text"])
         heading, mark, indent = HEADING.match(line), re.match(r"(##+|#(?=\s))\s*(.*)", line), len(line) - len(line.lstrip())
         bullet = re.match(r"[-*+]\s+\S", line.strip()) and indent <= (depth if current and not prose else 3)  # deeper ones are parts of it
+        if heading and version and "." not in heading[1].partition(".")[2] and len(mark[1]) > level:
+            heading = None  # "### 3.10" under "## 5.0.0" is a part of 5.0.0
         if n in code and (not version or current and not leads):
             if current:
                 current["text"] += " " + line.strip()
         elif heading:
-            version, trail, current = heading.group(1), [], None
+            version, trail, current, level = heading.group(1), [], None, len(mark[1])
             heads.setdefault(version, [])
         elif mark:
             trail, current = [t for t in trail if t[0] < len(mark[1])] + [(len(mark[1]), mark[2].strip("# "))], None

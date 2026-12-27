@@ -442,9 +442,13 @@ class Advantage(unittest.TestCase):
         self.assertIn(hashlib.sha256(b"1.1.0 One goes on - part more").hexdigest()[:12], self.record()["changes"])
 
     def test_a_release_named_by_two_numbers_is_a_release(self):
-        for heading in ("## 2.0", "## [2.0]", "## v2.0 - 2026-12-01", "## [2.0](https://example.com/2.0) (2026-12-01)", "# 2.0 2026-12-01"):
+        for heading in ("## 2.0", "## [2.0]", "## v2.0 - 2026-12-01", "## [2.0](https://example.com/2.0) (2026-12-01)", "# 2.0 2026-12-01", "## 2.0 (January 5, 2027)", "## 2.0 - Jan 5, 2027"):
             self.assertEqual(self.entries(f"{heading}\n\n- Removed `oldThing`\n\n## 1.9.1\n\n- One\n"), [("1.9.1", "", "One"), ("2.0", "", "Removed `oldThing`")], heading)
         self.assertEqual(self.entries("## 2.0.1\n\n### 2.0 highlights\n\n- Two\n"), [("2.0.1", "2.0 highlights", "Two")])
+
+    def test_a_two_number_heading_that_is_no_release_hides_nothing(self):
+        for heading in ("### 3.10 – 3.12 support", "### 3.10 - 3 fixes", "### 3.10 (64-bit)", "### 3.10", "## 3.10 – 3.12 support"):
+            self.assertEqual(self.entries(f"## 5.0.0\n\n{heading}\n\n- Removed `oldThing`\n"), [("5.0.0", heading.strip("# "), "Removed `oldThing`")], heading)
 
     def test_two_and_three_number_releases_are_put_in_one_order(self):
         self.log.write_text("## 2.0.1\n- Newest\n\n## 2.0\n- Removed `oldThing`\n\n## 1.10\n- Older\n\n## 1.9.9\n- Oldest\n", encoding="utf-8")
