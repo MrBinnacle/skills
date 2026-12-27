@@ -2061,7 +2061,8 @@ def later_edit_cases():
                 old = (repo / "b.txt").read_bytes()
                 time.sleep(0.02)
                 edit(repo)
-                os.utime(repo / name, (1, 1))  # an editor or copy can put an old date on it
+                if os.name != "nt":  # an editor or copy can put an old date on it
+                    os.utime(repo / name, (1, 1))  # st_ctime still shows it; on Windows that is the creation time
                 code, receipt = _receive_receipt(repo, config, packet)
                 assert code == 2 and receipt["packet_assertions_held"] is False, f"accepted after {label}: {receipt}"
                 assert any(e.startswith("tree drift: ") and f"since then: {name}." in e for e in receipt["errors"]), receipt
