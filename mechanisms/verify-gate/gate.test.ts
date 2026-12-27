@@ -41,6 +41,16 @@ describe("a shell command that exits 0 clears the gate only when a check ran and
     "echo go test",
     "echo make test",
     "echo pre-commit run",
+    "make test-fixtures",
+    "just check-in",
+    "npm run check-in",
+    "npm run lint-staged",
+    "bun test-server",
+    "npx jest-codemods",
+    "pytest-watch",
+    "cargo test-support",
+    "go vet-all",
+    "pre-commit run-hook",
   ])("%j only names a check tool, so the gate still asks", (command) => {
     expect(satisfiedBy(command)).toBe(false);
   });
@@ -49,6 +59,12 @@ describe("a shell command that exits 0 clears the gate only when a check ran and
     "npm test",
     "npm test 2>&1",
     "npm run lint",
+    "npm run test:unit",
+    "npm test -- --watch=false",
+    "make test",
+    "make check CI=1",
+    "go test ./...",
+    "pre-commit run --all-files",
     "cd pkg && bun test src",
     "npm test && echo ok",
     "CI=1 npm test",
@@ -205,6 +221,53 @@ describe("verification gate", () => {
     gate.toolFinished("edit", { path: "a.ts" }, false);
     gate.toolFinished(tool, { command: "bun test" }, true);
     expect(gate.beforeSettle("completed")).toContain("a.ts");
+  });
+
+  describe("an edit that lands while a matched check runs", () => {
+    const bash = { command: "bun test" };
+    const pending = (steps: (gate: ReturnType<typeof createGate>) => void) => {
+      const gate = createGate(CHECKS);
+      gate.runStarted();
+      steps(gate);
+      return /in this run: (.*?)\. Run/.exec(gate.beforeSettle("completed") ?? "")?.[1];
+    };
+
+    test("stays pending; an edit made before the check started is cleared", () => {
+      expect(pending((gate) => {
+        gate.toolFinished("edit", { path: "before.ts" }, false, undefined, { toolCallId: "e1" });
+        gate.toolStarted("bash", bash, { toolCallId: "b" });
+        gate.toolFinished("edit", { path: "during.ts" }, false, undefined, { toolCallId: "e2" });
+        gate.toolFinished("bash", bash, false, undefined, { toolCallId: "b" });
+      })).toBe("during.ts");
+    });
+
+    test("a check that started in an earlier run clears nothing in this one", () => {
+      expect(pending((gate) => {
+        gate.toolStarted("bash", bash, { toolCallId: "b" });
+        gate.runStarted();
+        gate.toolFinished("edit", { path: "a.ts" }, false, undefined, { toolCallId: "e" });
+        gate.toolFinished("bash", bash, false, undefined, { toolCallId: "b" });
+      })).toBe("a.ts");
+    });
+
+    const fused = { solPiFusion: { version: 1, mutation: "succeeded", followUp: { command: "bun test", status: "succeeded" } } };
+
+    test("a fused check covers its own edit and those before its call, not one that landed meanwhile", () => {
+      expect(pending((gate) => {
+        gate.toolFinished("edit", { path: "before.ts" }, false, undefined, { toolCallId: "e1" });
+        gate.toolStarted("write", {}, { toolCallId: "w" });
+        gate.toolFinished("edit", { path: "during.ts" }, false, undefined, { toolCallId: "e2" });
+        gate.toolFinished("write", { path: "own.ts" }, false, fused, { toolCallId: "w" });
+      })).toBe("during.ts");
+    });
+
+    test("a fused check does not cover its own file when another edit of it landed meanwhile", () => {
+      expect(pending((gate) => {
+        gate.toolStarted("write", {}, { toolCallId: "w" });
+        gate.toolFinished("edit", { path: "own.ts" }, false, undefined, { toolCallId: "e2" });
+        gate.toolFinished("write", { path: "own.ts" }, false, fused, { toolCallId: "w" });
+      })).toBe("own.ts");
+    });
   });
 
   test("a file outside the project root is not tracked; one inside it, by any spelling, is", () => {

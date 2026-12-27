@@ -6,17 +6,18 @@ export const CONFIG_PATH = join(".pi", "engineering-env.json");
 
 /**
  * Regexes (as strings) for shell commands that count as running the project's checks. The gate
- * tests each against every command segment.
+ * tests each against every command segment. The name must end there: `make test-fixtures` is not
+ * `make test`, while `npm run test:unit` is a test run.
  */
 export const DEFAULT_CHECK_COMMANDS: readonly string[] = [
-  "^(npm|pnpm|yarn|bun)( run)? (test|check|lint|typecheck)\\b",
-  "^bun test\\b",
-  "^(npx |bunx |npm exec |pnpm (exec )?|yarn (run )?)?(vitest|jest|tsc|eslint|biome)\\b",
-  "^(python3? -m |py -m |uv run |uvx |poetry run )?(pytest|unittest|mypy|ruff)\\b",
-  "^cargo (test|check|clippy)\\b",
-  "^go (test|vet)\\b",
-  "^(make|just) (test|check|lint)\\b",
-  "^pre-commit run\\b",
+  "^(npm|pnpm|yarn|bun)( run)? (test|check|lint|typecheck)(?![\\w-])",
+  "^bun test(?![\\w-])",
+  "^(npx |bunx |npm exec |pnpm (exec )?|yarn (run )?)?(vitest|jest|tsc|eslint|biome)(?![\\w-])",
+  "^(python3? -m |py -m |uv run |uvx |poetry run )?(pytest|unittest|mypy|ruff)(?![\\w-])",
+  "^cargo (test|check|clippy)(?![\\w-])",
+  "^go (test|vet)(?![\\w-])",
+  "^(make|just) (test|check|lint)(?![\\w-])",
+  "^pre-commit run(?![\\w-])",
 ];
 
 /** Every top-level key of the file. Another key is reported: it may be a misspelled check. */

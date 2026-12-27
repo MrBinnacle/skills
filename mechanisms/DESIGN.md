@@ -86,8 +86,10 @@ The gate cuts a shell command into segments at its control operators (`&&`, `||`
 segment. A matching segment counts as a passing check only when no `||` comes before it and only
 `&&` comes after it: Pi runs `bash -c` without `pipefail`, so `npm test | tail`, `npm test; echo`
 or `npm test || true` exits 0 when the tests fail. The default patterns start with `^`, so the
-tool must be the segment's command word and `echo npm test` is not a check. A pattern in the
-file without `^` matches anywhere in a segment; anchoring it is the file author's job.
+tool must be the segment's command word and `echo npm test` is not a check. The name must also end
+there: `npm run test:unit` is a check, `make test-fixtures` and `npm run check-in` are not. A passing
+check covers the edits recorded before it started, so an edit that lands while it runs stays
+pending. A pattern in the file without `^` matches anywhere in a segment; anchoring it is the file author's job.
 
 Cutting a command into segments is still inference from text: the gate cannot see what the
 shell actually ran, so a pattern can credit a check that never ran or did not pass. A SoL-Pi

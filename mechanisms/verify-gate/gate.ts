@@ -16,7 +16,7 @@ export interface CallIds {
 export interface Gate {
   /** A user prompt started a run. Continuations the gate requested are part of the same run. */
   runStarted(): void;
-  /** Pi began executing a call (`tool_execution_start`). Only declared checks use it. */
+  /** Pi began executing a call (`tool_execution_start`). A check covers the edits recorded before it. */
   toolStarted(toolName: string, args: unknown, ids: CallIds): void;
   toolFinished(toolName: string, input: Record<string, unknown>, isError: boolean, details?: unknown, ids?: CallIds): void;
   /** The continuation prompt to send, or undefined to let the run settle. */
@@ -120,6 +120,8 @@ export function createGate(
   type Run = { command: string; at: number; parentGen: number };
   /** Declared check calls in flight, by call id. */
   const started = new Map<string, Run>();
+  /** Calls in flight, by id: the mutation sequence number when each started. */
+  const startedAt = new Map<string, number>();
   /** Calls that issued a declared check which passed: issuing call's id to that check run. */
   const passedUnder = new Map<string, Run>();
   /** Calls that finished in this run: a nested pass arriving after its parent is not lent to the parent's id. */
@@ -139,6 +141,7 @@ export function createGate(
     runStarted() {
       unchecked.clear();
       started.clear();
+      startedAt.clear();
       passedUnder.clear();
       finished.clear();
       generation.clear();
@@ -147,6 +150,7 @@ export function createGate(
     toolStarted(toolName, args, ids) {
       if (ids.toolCallId) {
         finished.delete(ids.toolCallId); // a new call reusing an id starts fresh
+        startedAt.set(ids.toolCallId, seq);
         generation.set(ids.toolCallId, (generation.get(ids.toolCallId) ?? 0) + 1);
       }
       if (declared && ids.toolCallId && isDeclared(toolName, args)) {
@@ -161,20 +165,23 @@ export function createGate(
         passedUnder.delete(ids.toolCallId);
         finished.add(ids.toolCallId);
       }
+      // A call with an id but no start seen in this run began in an earlier one and covers nothing here.
+      const at = ids.toolCallId === undefined ? seq : startedAt.get(ids.toolCallId) ?? 0;
       const receipt = toolName === "edit" || toolName === "write" ? fusionReceipt(details) : undefined;
+      const followUp = receipt?.followUp.status === "succeeded" ? receipt.followUp.command : undefined;
+      // SoL-Pi runs a fused follow-up after its mutation, inside the mutation's call. Its receipt
+      // gives that order. With declared checks, the gate's own observation of the nested call gives
+      // the outcome, and the receipt must name the very command the gate saw pass.
+      const fusedAt = followUp === undefined ? undefined
+        : declared ? (followUp === checked?.command ? checked.at : undefined)
+        : ranCheck(followUp, patterns) ? at : undefined;
       if ((toolName === "edit" || toolName === "write") && (!isError || receipt)) {
         const path = String(input.path);
         if (projectRoot === undefined || underRoot(projectRoot, resolve(cwd!, path))) {
           const prior = unchecked.get(path);
           unchecked.set(path, ++seq);
-          // SoL-Pi runs a fused follow-up after its mutation, inside the mutation's call. Its
-          // receipt gives that order; the gate's own observation of the nested call gives the
-          // outcome. Another edit of the path recorded after that check started stays pending.
-          // The receipt must name the very command the gate saw pass, not merely another declared one.
-          if (declared && checked !== undefined && receipt?.followUp.status === "succeeded" &&
-            receipt.followUp.command === checked.command && (prior === undefined || prior <= checked.at)) {
-            unchecked.delete(path);
-          }
+          // Another edit of the path recorded after that check started stays pending.
+          if (fusedAt !== undefined && (prior === undefined || prior <= fusedAt)) unchecked.delete(path);
         }
       }
       if (declared) {
@@ -189,12 +196,8 @@ export function createGate(
         if (parent && !finished.has(parent) && (generation.get(parent) ?? 0) === run.parentGen) passedUnder.set(parent, run);
         return;
       }
-      // Nested Bash was observed before the parent mutation result. Replay only
-      // a successful follow-up after recording that mutation; failures stay pending.
-      if (receipt?.followUp.status === "succeeded" && ranCheck(receipt.followUp.command, patterns)) unchecked.clear();
-      if (SHELLS.has(toolName) && !isError && ranCheck(String(input.command), patterns)) {
-        unchecked.clear();
-      }
+      if (fusedAt !== undefined) clearThrough(fusedAt);
+      if (SHELLS.has(toolName) && !isError && ranCheck(String(input.command), patterns)) clearThrough(at);
     },
     beforeSettle(outcome) {
       if (outcome !== "completed" || unchecked.size === 0 || nudged) return undefined;
