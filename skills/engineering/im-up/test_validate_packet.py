@@ -1794,6 +1794,10 @@ def same_head_change_cases():
         ("edits a tracked file no claim names", write.format("tracked.txt", "three"), [], False),
         ("edits a file that was already modified", write.format("tracked.txt", "three"), [], True),
         ("restores a file that was modified", "git checkout -q tracked.txt", [], True),
+        ("edits a file and tells git to assume it unchanged",
+         "git update-index --assume-unchanged tracked.txt && " + write.format("tracked.txt", "three"), [], False),
+        ("edits a file and tells git to skip it",
+         "git update-index --skip-worktree tracked.txt && " + write.format("tracked.txt", "three"), [], False),
     ):
         code, receipt = receive(check, claims, dirty)
         assert code == 2, f"accepted after a check that {label}: {receipt}"

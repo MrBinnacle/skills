@@ -122,7 +122,8 @@ def repo_identity(repo_root: Path) -> RepoIdentity:
 
 
 def tracked_changes(repo_root: Path) -> dict[str, str]:
-    """Tracked files whose working copy differs from HEAD, each with its mode and a hash of its bytes.
+    """Tracked files whose working copy differs from HEAD, or that git was told not to look at
+    (assume-unchanged, skip-worktree), each with its mode and a hash of its bytes.
 
     The hash is what shows a second edit to a file that was already modified
     (MRB-372).
@@ -134,8 +135,13 @@ def tracked_changes(repo_root: Path) -> dict[str, str]:
     )
     if diff.returncode != 0:
         raise PacketError(diff.stderr.decode("utf-8", "replace").strip() or "git diff failed")
+    listed = subprocess.run(["git", "ls-files", "-v", "-z"], cwd=top, capture_output=True)
+    if listed.returncode != 0:
+        raise PacketError(listed.stderr.decode("utf-8", "replace").strip() or "git ls-files failed")
+    # Assume-unchanged shows as a lower-case letter, skip-worktree as S.
+    hidden = [entry[2:] for entry in os.fsdecode(listed.stdout).split("\0") if re.match("[a-zS] ", entry)]
     changes: dict[str, str] = {}
-    for name in filter(None, os.fsdecode(diff.stdout).split("\0")):
+    for name in [*filter(None, os.fsdecode(diff.stdout).split("\0")), *hidden]:
         path = top / name
         try:
             mode = path.lstat().st_mode

@@ -11,3 +11,4 @@ The Pi mechanisms, `im-up` and `im-down` no longer report a handoff or an edit a
 - A handoff claim proved by a path must name one inside the repository, and one proved by a commit must give the commit's id, not `HEAD`, a branch or a tag. A packet that breaks this is refused, so correct the claim or mark it `unverified`.
 - `/packet-open` no longer takes a README in the packet folder for the latest packet, and it refuses a packet whose set-aside worktree was deleted from disk.
 - `im-up` and `im-down` refuse a `receiver_checks` entry with no command, which counted as passed when the command was empty. They also refuse a config or packet that gives the same key twice, because the second value hid the first.
+- A receiver check that edits a tracked file and tells git not to look at it now refuses the packet, like any other check that changes a tracked file.

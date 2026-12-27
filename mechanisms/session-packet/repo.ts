@@ -87,15 +87,18 @@ export async function repoIdentity(exec: Exec, cwd: string): Promise<RepoIdentit
 }
 
 /**
- * Tracked files whose working copy differs from HEAD, each with its mode and a hash of its bytes.
+ * Tracked files whose working copy differs from HEAD, or that git was told not to look at
+ * (assume-unchanged, skip-worktree), each with its mode and a hash of its bytes.
  * The hash is what shows a second edit to a file that was already modified (MRB-372).
  */
 async function trackedChanges(exec: Exec, cwd: string): Promise<Map<string, string>> {
   const top = await git(exec, cwd, "rev-parse", "--show-toplevel");
   const diff = await exec("git", ["diff", "--name-only", "--no-relative", "--no-ext-diff", "-z", "HEAD"], { cwd });
   if (diff.code !== 0) throw new Error(diff.stderr.trim() || "git diff failed");
+  // `ls-files -v` marks assume-unchanged with a lower-case letter and skip-worktree with S.
+  const hidden = (await git(exec, top, "ls-files", "-v", "-z")).split("\0").filter((entry) => /^[a-zS] /.test(entry)).map((entry) => entry.slice(2));
   const changes = new Map<string, string>();
-  for (const name of diff.stdout.split("\0").filter(Boolean)) {
+  for (const name of [...diff.stdout.split("\0").filter(Boolean), ...hidden]) {
     const path = join(top, name);
     let held = "deleted";
     const stat = lstatSync(path, { throwIfNoEntry: false });

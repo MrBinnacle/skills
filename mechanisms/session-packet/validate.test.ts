@@ -155,6 +155,8 @@ describe("validatePacket receipts", () => {
     ["edits a tracked file that no claim names", "echo three > tracked.txt", [], false],
     ["edits a file that was already modified", "echo three > tracked.txt", [], true],
     ["restores a file that was modified", "git checkout -q tracked.txt", [], true],
+    ["edits a file and tells git to assume it unchanged", "git update-index --assume-unchanged tracked.txt; echo three > tracked.txt", [], false],
+    ["edits a file and tells git to skip it", "git update-index --skip-worktree tracked.txt; echo three > tracked.txt", [], false],
   ] as Array<[string, string, Array<[string, string]>, boolean]>) {
     test(`a passing check that ${label} at the same HEAD is REJECTED (MRB-372)`, async () => {
       const receipt = await receive({ check, claims, dirty });
