@@ -74,6 +74,27 @@ def secret_cases():
     assert "possible secret detected" not in validator.validate_structure(data, in_word)
     bare = text + "\nkey sk-abcdefghijklmnopqrstuv\n"
     assert "possible secret detected" in validator.validate_structure(data, bare)
+    # Built from pieces, so no token-shaped string is committed.
+    letters = "Abcdefghij0123456789KLMNOPqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    aws = "Q7ZX" * 4
+    tokens = [
+        "_".join(["github", "pat", letters[:22], letters[:59]]),
+        "_".join(["ghs", "123456", "eyJ" + letters[:30]]),
+        "AKIA" + aws,
+        "ASIA" + aws,
+        "-".join(["xoxb", "123456789012", "123456789012", letters[:24]]),
+        "-".join(["xoxp", "123456789012", "123456789012", "123456789012", "0a1b2c3d" * 4]),
+        "-".join(["xapp", "1", "A0123456789", "1234567890123", "0a1b2c3d" * 8]),
+    ]
+    for token in tokens:
+        assert "possible secret detected" in validator.validate_structure(data, f"{text}\nthe key is {token}.\n"), token[:6]
+    words = [
+        "_".join(["github", "pat", "rotation_schedule_for_the_release_job"]), "github_pat_", "ghs_123456_summary_of_the_run",
+        "0123456789abcdef" * 4, "0123456789ABCDEF" * 4, "AKIA is the prefix of an AWS key id", "X" + "AKIA" + aws, "AKIA" + aws + "Z",
+        "arn:aws:iam::123456789012:role/release", "xoxb-token-rotation-runbook-for-the-team", "xapp-1-of-2", "20260101T000000Z-sound",
+    ]
+    for word in words:
+        assert "possible secret detected" not in validator.validate_structure(data, f"{text}\n{word}\n"), word
 
 
 def check_timeout_cases():
