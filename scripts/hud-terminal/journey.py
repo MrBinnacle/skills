@@ -9,7 +9,7 @@ screen back, and reads the requests Claude Code sent. The evidence stays in the 
 
 The stand-in never raises a heads-up, so this covers the Auto-route switch and not a note's delivery.
 """
-import argparse, json, os, re, shutil, socket, subprocess, sys, time
+import argparse, json, os, re, shlex, shutil, socket, subprocess, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -243,7 +243,7 @@ class Run:
         else:
             script = self.out / f"go{self.n}.sh"
             keep = {k: os.environ[k] for k in ("PATH", "HOME", "ANTHROPIC_BASE_URL", "NO_PROXY", "HTTPS_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE") if k in os.environ}
-            pairs = " ".join(f"'{k}={v}'" for k, v in {**keep, "TERM": "xterm-256color", "LANG": "C.UTF-8", **({"COLORTERM": "truecolor"} if getattr(self.a, "truecolor", False) else {}), **self.env()}.items())
+            pairs = " ".join(shlex.quote(f"{k}={v}") for k, v in {**keep, "TERM": "xterm-256color", "LANG": "C.UTF-8", **({"COLORTERM": "truecolor"} if getattr(self.a, "truecolor", False) else {}), **self.env()}.items())
             script.write_text(f"cd '{self.work}'; env -i {pairs} '{self.claude}' --plugin-dir '{MOD}' {extra}\nsleep 600\n")
         self.term = (WindowsTerminal if WINDOWS else Tmux)(f"hud-check-{os.getpid()}-{self.n}", 144, 50, script, self.a.shell)
         self.wait("Auto-route", 40, "the panel opens beside the chat")

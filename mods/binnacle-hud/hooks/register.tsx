@@ -87,7 +87,7 @@ const fromStart = atom({ plugin: 'binnacle-hud', key: 'fromStart' } as const, fa
 // cannot set off another's.
 const notes = atom({ plugin: 'binnacle-hud', key: 'notes' } as const, { list: [] as Note[], free: true } as Notes)
 // The built-in side-note agent. It writes each note into its store as one merge of the turn id and the note:
-// `sessions[i] = { id, offeredTurn, view: { kind: 'offer', line, explanation } }` (2.1.331 binary, read 2026-11-23).
+// `sessions[i] = { id, offeredTurn, view: { kind: 'offer', line, explanation } }`.
 const SIDE = 'cc-plugin-you-should-know'
 const KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MAX_NOTES = 50
@@ -151,8 +151,8 @@ export const bandLine = (text: string): string => clean(BAND_SEND.exec(text)?.[1
 // off holds what still waits, and turning it on again sends no backlog. A note the person settled in Tips Anywhere waits for nothing.
 export const stateOf = (n: Note, route: Route | null, tips: Tips = {}): Note['how'] =>
   n.how !== 'waiting' && n.how !== 'held' ? n.how
-  : tips[n.line] === 'handed' ? 'tips'
-  : n.how === 'waiting' && route?.on && n.at > route.since && !tips[n.line] ? 'waiting' : 'held'
+  : tips[n.key] === 'handed' ? 'tips'
+  : n.how === 'waiting' && route?.on && n.at > route.since && !tips[n.key] ? 'waiting' : 'held'
 
 // Claude Code records when a plugin was first installed and when it was last updated. They differ only on an install that
 // was here before this version, which keeps the routing it had. A new install, or a record that can't be read, starts off.
@@ -192,11 +192,22 @@ async function hostSends($: EngineInterface): Promise<boolean> {
   const v = await $.env.get('CLAUDE_CODE_YOU_SHOULD_KNOW_AUTO_SEND').catch(() => undefined)
   return !!v && !/^(0|false|no|off)$/i.test(v.trim())
 }
-// What the person did with each note in Tips Anywhere, by its line, when that mod is there.
-type Tips = Record<string, 'handed' | 'dismissed'>
-async function inTips($: EngineInterface): Promise<Tips> {
+// What the person did with each note in Tips Anywhere, by the note's key, when that mod is there. `coming` is a note not listed yet.
+// A Tips Anywhere from before 4.5.0 filed the line alone, which can't tell two notes apart. So an outcome found that way counts for
+// one note at most, the first listed with that line, and never for a later one. The current one also files each line with a space
+// after it, for a HUD that knows no keys: that copy is skipped here.
+type Tips = Record<string, 'handed' | 'dismissed' | undefined>
+const flat = (line: string) => line.replace(/\s+/g, ' ')
+async function inTips($: EngineInterface, ...coming: Pick<Note, 'key' | 'line'>[]): Promise<Tips> {
   const { value } = await $.state.get({ plugin: 'tips-anywhere', key: 'outcomes' } as const).catch(() => ({ value: undefined }))
-  return Object.fromEntries(Object.entries(value ?? {}).map(([line, did]) => [clean(line, 280), did]))
+  const did = Object.entries(value ?? {})
+  const byKey = new Map(did)
+  const byLine = new Map(did.filter(([line]) => !line.endsWith(' ')).map(([line, how]) => [flat(clean(line, 280)), how]))
+  const all = [...(await read($, notes)).list, ...coming]
+  return Object.fromEntries(all.map(n => {
+    const line = flat(n.line)
+    return [n.key, byKey.get(n.key) ?? (all.find(o => flat(o.line) === line) === n ? byLine.get(line) : undefined)]
+  }))
 }
 
 const mark = ($: EngineInterface, keys: readonly string[], was: Note['how'], how: Note['how']) =>
@@ -556,7 +567,7 @@ export const register: Register = (on, options) => {
     void (async () => {
       const found = offerOf(e.value, await $.session.id())
       if (!found) return
-      const [route, host, tips] = [await routeOf($), await hostSends($), (await inTips($))[found.line]]
+      const [route, host, tips] = [await routeOf($), await hostSends($), (await inTips($, found))[found.key]]
       const kind: Note['how'] | null = host ? 'host' : tips === 'handed' ? 'tips' : tips || !route?.on ? 'held' : null
       let own = false
       await update($, notes, now => {
@@ -575,12 +586,13 @@ export const register: Register = (on, options) => {
   })
 
   // The side agent's row leaves the band once its headline is exactly the line of a note that went to Claude or was dismissed. Any other row stays, so
-  // a note the mod missed, or a headline the side agent shortened, is still seen.
+  // a note the mod missed, or a headline the side agent shortened, is still seen. The row has no key, so it is the newest note with that line.
   on('ui.render', { component: 'AbovePromptList' }, async ($, e, next) => {
     const [route, tips] = [await routeOf($), await inTips($)]
     // A note nobody sent keeps its row, so it is seen while the panel is shut.
-    const lines = (await read($, notes)).list.filter(n => n.gone || !['held', 'host'].includes(stateOf(n, route, tips))).map(n => n.line)
-    const listed = (r: { plugin: string; tree: unknown }) => r.plugin === SIDE && lines.includes(headline(r.tree))
+    const { list } = await read($, notes)
+    const isDone = (n: Note | undefined) => !!n && (n.gone || !['held', 'host'].includes(stateOf(n, route, tips)))
+    const listed = (r: { plugin: string; tree: unknown }) => r.plugin === SIDE && isDone(list.findLast(n => n.line === headline(r.tree)))
     return next({ ...e, props: { ...e.props, rows: e.props.rows.filter(r => !listed(r)) } })
   })
 
@@ -593,7 +605,9 @@ export const register: Register = (on, options) => {
     if ((from !== 'composer' && from !== 'bridge') || e.text.startsWith('/')) return next(e)
     const now = await read($, notes)
     const row = bandLine(e.text)
-    const [mine] = row ? now.list.filter(n => n.line === row && ['held', 'waiting', 'host'].includes(n.how)) : []
+    // Claude Code's own row shows the newest note, so its text, which has no key, is the newest one with that line.
+    const newest = row ? now.list.findLast(n => flat(n.line) === flat(row)) : undefined
+    const mine = newest && ['held', 'waiting', 'host'].includes(newest.how) ? newest : undefined
     const [route, tips] = now.list.some(n => n.how === 'waiting') ? [await routeOf($), await inTips($)] : [null, {}]
     const due = now.list.filter(n => n !== mine && !n.gone && stateOf(n, route, tips) === 'waiting').map(n => n.key)
     if (!due.length && !mine && now.free) return next(e)
