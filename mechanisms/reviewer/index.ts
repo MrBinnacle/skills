@@ -16,7 +16,7 @@ import {
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { CONFIG_PATH, inspectPolicy, loadConfig, readRegularFile } from "../shared/config";
+import { CONFIG_PATH, inspectPolicy, loadConfig, namesNoReviewer, readRegularFile } from "../shared/config";
 import { buildBrief, DEFAULT_MAX_DIFF_CHARS, REVIEWER_SYSTEM_PROMPT } from "./brief";
 import { insideRoot } from "./confine";
 import {
@@ -179,8 +179,7 @@ function loadRole(ctx: ExtensionContext, root: string): { role?: ReviewerConfig;
     } catch {
       raw = undefined;
     }
-    const noReviewer = typeof raw === "object" && raw !== null && !Array.isArray(raw) && !Object.hasOwn(raw, "reviewer");
-    return noReviewer ? { note: loaded.ignored } : { refused: `${loaded.ignored} It may configure a reviewer, so no other reviewer stands in for it.` };
+    return namesNoReviewer(raw) ? { note: loaded.ignored } : { refused: `${loaded.ignored} It may configure a reviewer, so no other reviewer stands in for it.` };
   }
   if (loaded.config.reviewer === undefined) return {};
   const parsed = parseReviewerConfig(loaded.config.reviewer);

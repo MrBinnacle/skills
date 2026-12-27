@@ -23,12 +23,23 @@ REQUIRED = [
     "skills_dispatched", "objective", "next_action", "scope", "blockers",
     "wake_conditions", "failed_approaches", "claims", "references",
 ]
+# Published token shapes. Keep the same list in mechanisms/session-packet/packet.ts.
 SECRET_PATTERNS = [
     re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}"),
     re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),
+    re.compile(r"github_pat_[A-Za-z0-9]{22}"),
+    re.compile(r"ghs_[0-9]+_eyJ[A-Za-z0-9_-]{10,}"),
+    re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])"),
+    re.compile(r"(?:xox[a-z]|xapp)-[0-9]+-[A-Za-z0-9-]{20,}"),
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
 ]
+CONFIG_KEYS = (
+    "packet_dir", "state_file", "receiver_checks", "trusted_probe_commands",
+    "close_commit", "wake_conditions", "receiver_check_cache",
+)
 SCAFFOLD_MARKER = "__REQUIRED__"
+# A commit's own id, whole or shortened. A name such as HEAD moves to other commits.
+COMMIT_ID = re.compile(r"[0-9a-fA-F]{7,64}")
 PLACEHOLDER_TOKENS = ("TODO", "TBD")
 LIST_PREFIX = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+|>\s*)*")
 # A receiver check signals through stdout and always exits zero, so it cannot
@@ -111,7 +122,8 @@ def repo_identity(repo_root: Path) -> RepoIdentity:
 
 
 def tracked_changes(repo_root: Path) -> dict[str, str]:
-    """Tracked files whose working copy differs from HEAD, each with its mode and a hash of its bytes.
+    """Tracked files whose working copy differs from HEAD, or that git was told not to look at
+    (assume-unchanged, skip-worktree), each with its mode and a hash of its bytes.
 
     The hash is what shows a second edit to a file that was already modified
     (MRB-372).
@@ -123,8 +135,13 @@ def tracked_changes(repo_root: Path) -> dict[str, str]:
     )
     if diff.returncode != 0:
         raise PacketError(diff.stderr.decode("utf-8", "replace").strip() or "git diff failed")
+    listed = subprocess.run(["git", "ls-files", "-v", "-z"], cwd=top, capture_output=True)
+    if listed.returncode != 0:
+        raise PacketError(listed.stderr.decode("utf-8", "replace").strip() or "git ls-files failed")
+    # Assume-unchanged shows as a lower-case letter, skip-worktree as S.
+    hidden = [entry[2:] for entry in os.fsdecode(listed.stdout).split("\0") if re.match("[a-zS] ", entry)]
     changes: dict[str, str] = {}
-    for name in filter(None, os.fsdecode(diff.stdout).split("\0")):
+    for name in [*filter(None, os.fsdecode(diff.stdout).split("\0")), *hidden]:
         path = top / name
         try:
             mode = path.lstat().st_mode
@@ -164,6 +181,18 @@ def identity_drift(entry: RepoIdentity, final: RepoIdentity) -> list[str]:
     ]
 
 
+def load_json(text: str):
+    """Parse JSON, refusing a key given twice: the parser keeps the last one, which would hide the first."""
+    def once(pairs: list[tuple]) -> dict:
+        data: dict = {}
+        for key, value in pairs:
+            if key in data:
+                raise PacketError(f"the JSON gives the key {json.dumps(key)} twice. Keep one.")
+            data[key] = value
+        return data
+    return json.loads(text, object_pairs_hook=once)
+
+
 def extract(path: Path) -> tuple[dict, str]:
     text = path.read_text(encoding="utf-8")
     start = text.find(START)
@@ -172,7 +201,7 @@ def extract(path: Path) -> tuple[dict, str]:
         raise PacketError("packet markers are absent or out of order")
     raw = text[start + len(START):end].strip()
     try:
-        data = json.loads(raw)
+        data = load_json(raw)
     except json.JSONDecodeError as exc:
         raise PacketError(f"manifest is not valid JSON: {exc}") from exc
     return data, text
@@ -230,6 +259,37 @@ def trusted_commands(config: dict | None) -> set[str]:
     }
     commands.update(config.get("trusted_probe_commands", []))
     return commands
+
+
+def load_config(path: Path) -> dict:
+    """Read the boundary config, or refuse it with a reason."""
+    config = load_json(path.read_text(encoding="utf-8"))
+    if not isinstance(config, dict):
+        raise PacketError("config must be a JSON object")
+    require_readable_config(config)
+    for check in config.get("receiver_checks", []):
+        check["name"] = check.get("name") or check["command"]
+    return config
+
+
+def require_readable_config(config: dict) -> None:
+    """Refuse a config that could skip a check: a key no tool reads, or a check that names no command."""
+    unknown = sorted(set(config) - set(CONFIG_KEYS))
+    if unknown:
+        names = ", ".join(json.dumps(key) for key in unknown)
+        raise PacketError(
+            f"config has the unknown key {names}; known keys: {', '.join(CONFIG_KEYS)}. "
+            "Correct it or remove it."
+        )
+    checks = config.get("receiver_checks", [])
+    if not isinstance(checks, list):
+        raise PacketError("config receiver_checks must be a list")
+    for index, check in enumerate(checks):
+        command = check.get("command") if isinstance(check, dict) else None
+        if not isinstance(command, str) or not command.strip():
+            raise PacketError(f"config receiver_checks[{index}] must be an object with a non-empty command")
+        if not isinstance(check.get("name", ""), str):
+            raise PacketError(f"config receiver_checks[{index}] has a name that is not text")
 
 
 def lint_receiver_checks(config: dict) -> list[str]:
@@ -519,15 +579,34 @@ def _probe(claim: dict) -> tuple[object, str]:
     return probe.get("kind"), str(probe.get("value"))
 
 
+def path_failure(repo_root: Path, value: str) -> str | None:
+    """Why a path probe fails, or None: the path must exist strictly inside the repository, links followed."""
+    if not (repo_root / value).exists():
+        return value
+    if repo_root.resolve() in (repo_root / value).resolve().parents:
+        return None
+    return f"{value} (it is not inside the repository)"
+
+
 def probe_failure(claim: dict, repo_root: Path) -> str | None:
     """Run one claim's probe: why it failed, or None. The caller has checked that a command is allowed."""
     kind, value = _probe(claim)
-    if kind == "path" and not (repo_root / value).exists():
-        return f"claim {claim.get('id')} path probe failed: {value}"
+    if kind == "path" and (failed := path_failure(repo_root, value)) is not None:
+        return f"claim {claim.get('id')} path probe failed: {failed}"
     if kind == "commit":
-        result = subprocess.run(["git", "cat-file", "-e", f"{value}^{{commit}}"], cwd=repo_root)
-        if result.returncode != 0:
-            return f"claim {claim.get('id')} commit probe failed: {value}"
+        failed = (
+            f"claim {claim.get('id')} commit probe failed: {value} "
+            "(it must be the id of a commit in the repository, 7 or more hex characters)"
+        )
+        if not COMMIT_ID.fullmatch(value):
+            return failed
+        result = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", f"{value}^{{commit}}"], cwd=repo_root,
+            capture_output=True, encoding="utf-8", errors="replace",
+        )
+        # A branch or tag can be named like an id, and it then resolves to some other commit.
+        if result.returncode != 0 or not result.stdout.startswith(value.lower()):
+            return failed
     if kind == "command":
         result = run(value, repo_root)
         if result.returncode != 0:
@@ -895,10 +974,7 @@ def main() -> int:
         checks: list[dict] = []
         config: dict | None = None
         if args.config:
-            loaded = json.loads(args.config.read_text(encoding="utf-8"))
-            if not isinstance(loaded, dict):
-                raise PacketError("config must be a JSON object")
-            config = loaded
+            config = load_config(args.config)
             notes.extend(lint_receiver_checks(config))
         if args.mode == "produce" and not container_errors(data):
             errors.extend(validate_recorded_checks(data))

@@ -230,11 +230,11 @@ def main() -> int:
     root = args.repo_root.resolve()
     try:
         try:
-            config = json.loads(args.config.read_text(encoding="utf-8"))
+            config = validator.load_config(args.config)
         except (OSError, json.JSONDecodeError) as exc:
             raise CloseError({"error": f"config unreadable: {exc}"}) from exc
-        if not isinstance(config, dict):
-            raise CloseError({"error": "config must be a JSON object"})
+        except validator.PacketError as exc:
+            raise CloseError({"error": str(exc)}) from exc
         if "packet_dir" not in config:
             raise CloseError({"error": "config lacks packet_dir key"})
 

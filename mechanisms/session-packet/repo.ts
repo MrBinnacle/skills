@@ -4,7 +4,7 @@
  * or a fake.
  */
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { checkMovedHead, type SquashMergeProbe } from "./head";
 import { extract, type Manifest } from "./packet";
@@ -87,15 +87,18 @@ export async function repoIdentity(exec: Exec, cwd: string): Promise<RepoIdentit
 }
 
 /**
- * Tracked files whose working copy differs from HEAD, each with its mode and a hash of its bytes.
+ * Tracked files whose working copy differs from HEAD, or that git was told not to look at
+ * (assume-unchanged, skip-worktree), each with its mode and a hash of its bytes.
  * The hash is what shows a second edit to a file that was already modified (MRB-372).
  */
 async function trackedChanges(exec: Exec, cwd: string): Promise<Map<string, string>> {
   const top = await git(exec, cwd, "rev-parse", "--show-toplevel");
   const diff = await exec("git", ["diff", "--name-only", "--no-relative", "--no-ext-diff", "-z", "HEAD"], { cwd });
   if (diff.code !== 0) throw new Error(diff.stderr.trim() || "git diff failed");
+  // `ls-files -v` marks assume-unchanged with a lower-case letter and skip-worktree with S.
+  const hidden = (await git(exec, top, "ls-files", "-v", "-z")).split("\0").filter((entry) => /^[a-zS] /.test(entry)).map((entry) => entry.slice(2));
   const changes = new Map<string, string>();
-  for (const name of diff.stdout.split("\0").filter(Boolean)) {
+  for (const name of [...diff.stdout.split("\0").filter(Boolean), ...hidden]) {
     const path = join(top, name);
     let held = "deleted";
     const stat = lstatSync(path, { throwIfNoEntry: false });
@@ -252,13 +255,31 @@ function verifiedClaim(raw: unknown): VerifiedClaim | undefined {
   return { id: raw.id, kind: probe.kind, value: String(probe.value) };
 }
 
+/** Why a path probe fails, or `undefined`: the path must exist strictly inside the repository, links followed. */
+function pathFailure(repoRoot: string, value: string): string | undefined {
+  const root = resolve(repoRoot);
+  const target = resolve(root, value);
+  if (!existsSync(target)) return value;
+  const rel = relative(realpathSync.native(root), realpathSync.native(target)).split(sep).join("/");
+  return isInsideRelative(rel) ? undefined : `${value} (it is not inside the repository)`;
+}
+
+/** A commit's own id, whole or shortened to 7 or more characters. A name such as `HEAD` moves to other commits. */
+const COMMIT_ID = /^[0-9a-f]{7,64}$/i;
+
 /** Run one claim's probe: why it failed, or `undefined`. The caller has checked that a command is allowed. */
 async function probeFailure(claim: VerifiedClaim, repoRoot: string, exec: Exec): Promise<string | undefined> {
   const { id, kind, value } = claim;
-  if (kind === "path") return existsSync(resolve(repoRoot, value)) ? undefined : `claim ${id} path probe failed: ${value}`;
+  if (kind === "path") {
+    const failed = pathFailure(repoRoot, value);
+    return failed === undefined ? undefined : `claim ${id} path probe failed: ${failed}`;
+  }
   if (kind === "commit") {
-    const result = await exec("git", ["cat-file", "-e", `${value}^{commit}`], { cwd: repoRoot });
-    return result.code === 0 ? undefined : `claim ${id} commit probe failed: ${value}`;
+    const failed = `claim ${id} commit probe failed: ${value} (it must be the id of a commit in the repository, 7 or more hex characters)`;
+    if (!COMMIT_ID.test(value)) return failed;
+    const result = await exec("git", ["rev-parse", "--verify", "--quiet", `${value}^{commit}`], { cwd: repoRoot });
+    // A branch or tag can be named like an id, and it then resolves to some other commit.
+    return result.code === 0 && result.stdout.trim().startsWith(value.toLowerCase()) ? undefined : failed;
   }
   if (kind === "command") {
     const result = await shell(exec, repoRoot, value);
@@ -305,11 +326,14 @@ export async function validateCloseCommit(args: {
   ];
 }
 
+/** Whether `name` is a packet's file name: `<UTC stamp>-<id8>.md`. A README kept beside the packets is not. */
+export const isPacketName = (name: string): boolean => /^\d{8}T\d{6}Z-.+\.md$/.test(name);
+
 /** Packet files in `dir`, newest first by name (names start with a UTC timestamp). */
 export function packetFiles(dir: string): string[] {
   if (!existsSync(dir) || !statSync(dir).isDirectory()) return [];
   return readdirSync(dir)
-    .filter((name) => name.endsWith(".md"))
+    .filter(isPacketName)
     .sort()
     .reverse()
     .map((name) => join(dir, name));

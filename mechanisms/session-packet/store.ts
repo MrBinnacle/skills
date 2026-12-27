@@ -6,7 +6,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { publishScan } from "./packet";
-import { dirPackets, type Exec, type ExecResult, git, isInsideRelative, networkGit, type StoredPacket } from "./repo";
+import { dirPackets, type Exec, type ExecResult, git, isInsideRelative, isPacketName, networkGit, type StoredPacket } from "./repo";
 import type { PacketConfig } from "./settings";
 
 export type ResolvedStore = { kind: "dir"; dir: string } | { kind: "branch"; ref: string; worktree: string };
@@ -57,7 +57,7 @@ export async function listPackets(args: { repoRoot: string; config: PacketConfig
   const byName = new Map<string, StoredPacket>();
   for (const [full, label, present] of [[local, store.ref, hasLocal], [remote, `origin/${store.ref}`, hasRemote]] as const) {
     if (!present) continue;
-    const names = (await git(exec, repoRoot, "ls-tree", "--name-only", full)).split(/\r?\n/).filter((n) => n.endsWith(".md"));
+    const names = (await git(exec, repoRoot, "ls-tree", "--name-only", full)).split(/\r?\n/).filter(isPacketName);
     for (const name of names) {
       if (byName.has(name)) continue;
       byName.set(name, {

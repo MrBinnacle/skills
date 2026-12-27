@@ -69,6 +69,23 @@ describe("branch store", () => {
     expect(receipt.verdict).toBe("ACCEPTED");
   }, SLOW);
 
+  test("only a file named like a packet is listed, in the directory and on the store branch", async () => {
+    const { root } = await makeRepo();
+    const dir = config({ store: { kind: "dir" } });
+    const snap = await close(root, dir);
+    for (const name of ["README.md", "zz.md", "20270101.md", "20270101T000000Z-x.md.bak"]) writeFileSync(join(root, dir.dir, name), "notes");
+    expect((await listPackets({ repoRoot: root, config: dir, exec: nodeExec })).packets.map((p) => p.name)).toEqual([basename(snap.path)]);
+
+    await makeRemote(root);
+    const stored = await close(root, config({ chain: true }), 1);
+    await publishPacket({ repoRoot: root, config: config(), path: stored.path, exec: nodeExec });
+    const worktree = join(root, "var", "session-log-worktree");
+    writeFileSync(join(worktree, "README.md"), "notes");
+    await git(worktree, "add", "README.md");
+    await git(worktree, "commit", "-q", "-m", "about this branch");
+    expect((await listPackets({ repoRoot: root, config: config(), exec: nodeExec })).packets.map((p) => p.name)).toEqual([basename(stored.path)]);
+  }, SLOW);
+
   test("an offline push warns and does not refuse; the next open reports the packet unpushed", async () => {
     const { root } = await makeRepo();
     await git(root, "remote", "add", "origin", join(tmpdir(), "session-packet-no-such-remote.git"));

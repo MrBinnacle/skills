@@ -32,14 +32,18 @@ packet opened here) was not tested end to end; the Python fixtures pass the stru
    `sh` on PATH. Pi's `shellPath` setting is not read. Python's `shell=True` uses `cmd.exe`.
 6. **Receive mode needs a `sessionPacket` section** in `.pi/engineering-env.json`. This replaces
    Python's `--config`. The section may be empty (`{}`). The file is read only when Pi trusts the
-   project and `.pi/settings.json` exists; [DESIGN.md](../DESIGN.md), "Project config", says why. The unclaimed-HEAD check is on unless
+   project and `.pi/settings.json` exists; [DESIGN.md](../DESIGN.md), "Project config", says why, and
+   how it is found when Pi starts in a subfolder. Both commands refuse while the file is ignored or
+   holds an unknown key, because a check it declares would not run. The unclaimed-HEAD check is on unless
    `chain` is on, because the packet store always has a value (default: the directory
    `.pi/session-packets`).
 7. **An unreadable packet** (no markers, bad JSON, git failure) returns `{verdict, errors}` only.
    Python behaves the same way.
-8. **Opt-in extensions.** `headPolicy`, `chain`, `parked[]` and the branch store (next section) have
+8. **Only a file named like a packet, `<UTC stamp>-<id>.md`, is one.** A README beside the packets is
+   never the latest. A packet you renamed opens only when you give its path.
+9. **Opt-in extensions.** `headPolicy`, `chain`, `parked[]` and the branch store (next section) have
    no counterpart in the Python scripts. With none of them configured, this port behaves exactly as
-   items 1 to 7 describe. `validate_packet.py` ignores the extra manifest keys, so it still reads a
+   items 1 to 8 describe. `validate_packet.py` ignores the extra manifest keys, so it still reads a
    packet that carries them, but it checks none of them.
 
 ## Opt-in configuration
@@ -121,7 +125,7 @@ probe.
 | `branch-exists` | branch name | `git show-ref --verify refs/heads/<ref>` |
 | `remote-branch-exists` | branch name on origin | `git ls-remote --exit-code --heads origin`, and only exactly `refs/heads/<ref>` counts. An unreachable origin is a note, not an error. |
 | `stash-exists` | stash commit SHA, at least 7 hex characters | a prefix match against `git stash list --format=%H` |
-| `worktree-exists` | path, relative to the repository root | a match against `git worktree list --porcelain` |
+| `worktree-exists` | path, relative to the repository root | a match against `git worktree list --porcelain`, and a `.git` still in that folder |
 
 `stash@{n}` is refused in both modes, because the index renumbers when a stash is pushed or dropped.
 The refusal names the command that records a stable SHA: `git rev-parse stash@{n}`. A `branch-exists` or
@@ -159,8 +163,9 @@ probed. A manifest without `parked` is not checked for it.
   validated are the bytes committed. A packet file changed after validation refuses the commit.
   The commit is refused too unless the staged set is exactly the packet file. A possible secret or
   an email address refuses the commit, and nothing is committed or pushed. Produce mode runs the
-  same scan with a branch store, so the agent gets a correction turn before the publish. A repository
-  that needs more should add its scan as a receiver check.
+  same scan with a branch store, so the agent gets a correction turn before the publish. The scan
+  knows the published shapes of `sk-` keys, GitHub tokens, AWS access key ids, Slack tokens and
+  private key blocks. A repository that needs more should add its scan as a receiver check.
 - The remote is always `origin`. In branch mode, `dir` is unused except as a status exclusion. An
   abandoned, unfilled scaffold stays uncommitted in the worktree. It never enters the store, so it
   claims no HEAD.

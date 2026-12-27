@@ -74,6 +74,101 @@ def secret_cases():
     assert "possible secret detected" not in validator.validate_structure(data, in_word)
     bare = text + "\nkey sk-abcdefghijklmnopqrstuv\n"
     assert "possible secret detected" in validator.validate_structure(data, bare)
+    # Built from pieces, so no token-shaped string is committed.
+    letters = "Abcdefghij0123456789KLMNOPqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    aws = "Q7ZX" * 4
+    tokens = [
+        "_".join(["github", "pat", letters[:22], letters[:59]]),
+        "_".join(["ghs", "123456", "eyJ" + letters[:30]]),
+        "AKIA" + aws,
+        "ASIA" + aws,
+        "-".join(["xoxb", "123456789012", "123456789012", letters[:24]]),
+        "-".join(["xoxp", "123456789012", "123456789012", "123456789012", "0a1b2c3d" * 4]),
+        "-".join(["xapp", "1", "A0123456789", "1234567890123", "0a1b2c3d" * 8]),
+    ]
+    for token in tokens:
+        assert "possible secret detected" in validator.validate_structure(data, f"{text}\nthe key is {token}.\n"), token[:6]
+    words = [
+        "_".join(["github", "pat", "rotation_schedule_for_the_release_job"]), "github_pat_", "ghs_123456_summary_of_the_run",
+        "0123456789abcdef" * 4, "0123456789ABCDEF" * 4, "AKIA is the prefix of an AWS key id", "X" + "AKIA" + aws, "AKIA" + aws + "Z",
+        "arn:aws:iam::123456789012:role/release", "xoxb-token-rotation-runbook-for-the-team", "xapp-1-of-2", "20260101T000000Z-sound",
+    ]
+    for word in words:
+        assert "possible secret detected" not in validator.validate_structure(data, f"{text}\n{word}\n"), word
+
+
+def unreadable_check_cases():
+    """A receiver check that names no command cannot have passed, so no tool goes on with it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        repo, packet, config = _prepared_repo(tmp, [{"command": "git tag it-ran"}], None)
+        code, receipt = _receive_receipt(repo, config, packet)
+        assert code == 0 and receipt["verdict"] == "ACCEPTED", receipt  # control: a name is optional
+        assert receipt["checks"][0]["name"] == "git tag it-ran", receipt
+        validator.git(repo, "tag", "-d", "it-ran")
+        payload = json.loads(config.read_text(encoding="utf-8"))
+        head = validator.git(repo, "rev-parse", "HEAD")
+        good = {"name": "ran", "command": "git tag it-ran"}
+        for value, why in (
+            (None, "receiver_checks must be a list"), (good, "receiver_checks must be a list"), ("exit 1", "receiver_checks must be a list"),
+            (["exit 1"], "receiver_checks[0]"), ([None], "receiver_checks[0]"), ([good, {"name": "x"}], "receiver_checks[1]"),
+            ([{"command": ["exit 1"]}], "receiver_checks[0]"), ([{"command": ""}], "receiver_checks[0]"), ([{"command": " \n"}], "receiver_checks[0]"),
+            ([{**good, "name": 1}], "receiver_checks[0]"),
+        ):
+            config.write_text(json.dumps({**payload, "receiver_checks": value}), encoding="utf-8")
+            code, receipt = _receive_receipt(repo, config, packet)
+            assert code == 2 and receipt["verdict"] == "REJECTED" and why in receipt["errors"][0], (value, receipt)
+            for name in ("close_session.py", "snapshot_state.py"):
+                result = subprocess.run(
+                    [sys.executable, str(_pair_script(name)), "--config", str(config), "--repo-root", str(repo),
+                     "--objective", "o", "--next-action", "n", "--purpose", "p"],
+                    text=True, capture_output=True,
+                )
+                assert result.returncode == 1 and why in result.stdout + result.stderr, (name, value, result.stdout, result.stderr)
+                assert "Traceback" not in result.stderr, (name, value, result.stderr)
+        assert not validator.git(repo, "tag") and validator.git(repo, "rev-parse", "HEAD") == head, "a refused config was acted on"
+
+
+def repeated_key_cases():
+    """JSON keeps the last of two equal keys, so an empty second list would hide the first."""
+    with tempfile.TemporaryDirectory() as tmp:
+        repo, packet, config = _prepared_repo(tmp, [{"name": "red", "command": "exit 1"}], None)
+        text = config.read_text(encoding="utf-8").rstrip()
+        config.write_text(text[:-1] + ', "receiver_checks": []}', encoding="utf-8")
+        code, receipt = _receive_receipt(repo, config, packet)
+        assert code == 2 and 'the key "receiver_checks" twice' in receipt["errors"][0], receipt
+        config.write_text(text.replace("exit 1", "exit 0"), encoding="utf-8")
+        body = packet.read_text(encoding="utf-8")
+        at = body.index(validator.END)
+        cut = body.rindex("}", 0, at)
+        packet.write_text(body[:cut] + ', "claims": []}\n' + body[at:], encoding="utf-8")
+        code, receipt = _receive_receipt(repo, config, packet)
+        assert code == 2 and 'the key "claims" twice' in receipt["errors"][0], receipt
+
+
+def unknown_config_key_cases():
+    """A misspelled config key may be a check that never runs, so no tool goes on with it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        repo, packet, config = _prepared_repo(tmp, [{"name": "ran", "command": "git tag it-ran"}], None)
+        payload = json.loads(config.read_text(encoding="utf-8"))
+        payload["receiver_check"] = payload.pop("receiver_checks")
+        config.write_text(json.dumps(payload), encoding="utf-8")
+        head = validator.git(repo, "rev-parse", "HEAD")
+        before = sorted(str(path) for path in repo.rglob("*") if ".git" not in path.parts)
+        code, receipt = _receive_receipt(repo, config, packet)
+        assert code == 2 and receipt["verdict"] == "REJECTED", receipt
+        assert 'unknown key "receiver_check"' in receipt["errors"][0], receipt
+        for name in ("close_session.py", "snapshot_state.py"):
+            result = subprocess.run(
+                [sys.executable, str(_pair_script(name)), "--config", str(config), "--repo-root", str(repo),
+                 "--objective", "o", "--next-action", "n", "--purpose", "p"],
+                text=True, capture_output=True,
+            )
+            assert result.returncode == 1, (name, result.stdout, result.stderr)
+            assert "receiver_check" in result.stdout + result.stderr and "Traceback" not in result.stderr, (name, result.stderr)
+        after = sorted(str(path) for path in repo.rglob("*") if ".git" not in path.parts)
+        assert before == after and validator.git(repo, "rev-parse", "HEAD") == head, "a refused config changed the repository"
+    example = json.loads((HERE / "CONFIG.example.json").read_text(encoding="utf-8"))
+    validator.require_readable_config({**example, "receiver_check_cache": "x"})  # control: every documented key
 
 
 def check_timeout_cases():
@@ -198,6 +293,42 @@ def command_probe_cases(clean: dict, repo: Path):
     errors, notes = validator.validate_repository(with_probe(PASSING_COMMAND), repo, allowed)
     assert not errors, errors
     assert any("command probe passed" in n for n in notes), notes
+
+
+def fixed_probe_cases():
+    """A commit probe is the commit's own id, and a path probe stays inside the repository."""
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp) / "repo"
+        repo.mkdir()
+        _init_repo(repo)
+        (Path(tmp) / "beside").mkdir()
+        (repo / "..notes").write_text("x", encoding="utf-8")
+        (repo / "sub").mkdir()
+        validator.git(repo, "tag", "-a", "v1", "-m", "v1")
+        validator.git(repo, "branch", "abcdef0")  # a branch name can look like an id
+        head = validator.git(repo, "rev-parse", "HEAD")
+        tag_object = validator.git(repo, "rev-parse", "v1")
+
+        def failure(kind, value):
+            return validator.probe_failure(_claim(kind, value), repo)
+
+        for value in (head, head[:7], head.upper()):
+            assert failure("commit", value) is None, value
+        for value in ("HEAD", "main", "v1", "HEAD~0", "abcdef0", tag_object, head[:6], "", head + "^{commit}"):
+            assert "commit probe failed" in (failure("commit", value) or ""), value
+        for value in ("README.md", "sub", "sub/../README.md", "..notes", str(repo / "README.md")):
+            assert failure("path", value) is None, value
+        try:
+            (Path(tmp) / "link").symlink_to(repo, target_is_directory=True)
+            (repo / "away").symlink_to(Path(tmp) / "beside", target_is_directory=True)
+        except OSError:
+            pass  # Windows needs a privilege for links; measured on Linux.
+        else:
+            assert failure("path", str(Path(tmp) / "link" / "README.md")) is None
+            assert "(it is not inside the repository)" in failure("path", "away")
+        for value in ("..", ".", "", "../beside", str(Path(tmp) / "beside")):
+            assert "(it is not inside the repository)" in (failure("path", value) or ""), value
+        assert failure("path", "absent") == "claim c path probe failed: absent"
 
 
 def close_commit_cases():
@@ -1663,6 +1794,10 @@ def same_head_change_cases():
         ("edits a tracked file no claim names", write.format("tracked.txt", "three"), [], False),
         ("edits a file that was already modified", write.format("tracked.txt", "three"), [], True),
         ("restores a file that was modified", "git checkout -q tracked.txt", [], True),
+        ("edits a file and tells git to assume it unchanged",
+         "git update-index --assume-unchanged tracked.txt && " + write.format("tracked.txt", "three"), [], False),
+        ("edits a file and tells git to skip it",
+         "git update-index --skip-worktree tracked.txt && " + write.format("tracked.txt", "three"), [], False),
     ):
         code, receipt = receive(check, claims, dirty)
         assert code == 2, f"accepted after a check that {label}: {receipt}"
@@ -2099,7 +2234,11 @@ if __name__ == "__main__":
     placeholder_cases()
     lint_cases()
     secret_cases()
+    unknown_config_key_cases()
+    unreadable_check_cases()
+    repeated_key_cases()
     repository_cases()
+    fixed_probe_cases()
     close_commit_cases()
     claimed_head_cases()
     cli_cases()
@@ -2143,7 +2282,7 @@ if __name__ == "__main__":
               "cache-close-shared, "
               "cache-atomic, cache-path-confined, utf8-output, utf8-git-output, "
               "utf8-snapshot, utf8-close-git, check-timeout, "
-              "revision-binding, cache-binding, cache-after-move, move-then-undo, cache-version, producer-revision")
+              "revision-binding, cache-binding, cache-after-move, move-then-undo, cache-version, producer-revision, unknown-config-key, unreadable-check, repeated-key, fixed-probe")
     # no-drift appears in the pass roster only when parity was actually
     # compared; a single-card install reports NOT VERIFIED above instead.
     print(roster + ", no-drift" if parity_verified else roster)

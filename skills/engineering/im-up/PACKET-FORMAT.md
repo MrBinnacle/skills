@@ -199,7 +199,9 @@ recheck is the audit that keeps a stale cache from admitting a moved tree.
 
 ## Probe execution
 
-A `path` or `commit` probe runs against the repository. A `command` probe runs
+A `path` or `commit` probe runs against the repository. A `path` must exist
+inside it. A `commit` must be the commit's own id, whole or shortened to 7 or
+more characters: `HEAD`, a branch or a tag can name another commit later. A `command` probe runs
 only when the repository config lists the exact command in `receiver_checks` or
 `trusted_probe_commands`. The receiver never executes a command that reaches it
 through the packet alone.
@@ -207,6 +209,12 @@ through the packet alone.
 An unlisted command probe rejects the packet. An unexecuted probe cannot support
 the word `verified`, so the claim must move to `unverified` with a source, or the
 owner must authorise the command in the config.
+
+## Unknown config keys
+
+A key that no tool reads, such as `receiver_check` for `receiver_checks`, refuses
+the close and the open. The check it meant would never run. The same holds for a
+key given twice, and for a `receiver_checks` entry with no command.
 
 ## Receiver checks must be able to fail
 
