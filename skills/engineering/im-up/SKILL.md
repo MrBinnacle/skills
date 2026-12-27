@@ -63,6 +63,7 @@ Reject when one condition is true:
 
 - A required manifest field is absent.
 - The packet branch or HEAD is stale.
+- The uncommitted work is not what it was at the close.
 - A verified path or commit probe fails.
 - A verified claim carries a `command` probe the config does not authorise.
 - A trusted receiver check fails, or a weekly recheck disagrees with its cached verdict.

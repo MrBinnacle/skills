@@ -172,6 +172,10 @@ def snapshot_packet(root: Path, config: dict, objective: str, next_action: str,
             "current": current_head,
         })
     tests = run_checks(root, config)
+    try:
+        measured = validator.measure_tree(root, config["packet_dir"])
+    except validator.PacketError as exc:
+        raise CloseError({"error": f"refusing to write a packet: {exc}"}) from exc
     packet_dir = root / config["packet_dir"]
     packet_dir.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc)
@@ -184,7 +188,7 @@ def snapshot_packet(root: Path, config: dict, objective: str, next_action: str,
             "root": str(root),
             "branch": git(root, "branch", "--show-current"),
             "head": head,
-            "status_porcelain": git(root, "status", "--porcelain"),
+            **measured,
         },
         "tests": tests,
         "skills_dispatched": {"source": "model-reported", "items": []},

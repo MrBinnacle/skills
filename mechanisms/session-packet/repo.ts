@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { compareTree } from "./digest";
 import { checkMovedHead, type SquashMergeProbe } from "./head";
 import { extract, type Manifest } from "./packet";
 import type { HeadPolicy } from "./settings";
@@ -216,6 +217,14 @@ export async function validateRepository(args: {
     const recorded = String(expected.status_porcelain ?? "").trim();
     const status = (await statusPorcelain(exec, repoRoot, args.packetDir)).trim();
     if (recorded !== status) errors.push(`status drift: packet='${recorded}' current='${status}'`);
+    else if (status && !headMoved) {
+      const tree = await compareTree({
+        recorded: expected.tree_digest, present: "tree_digest" in expected, createdAt: data.created_at,
+        exec, repoRoot, excludes: typeof args.packetDir === "string" ? [args.packetDir] : args.packetDir ?? [],
+      });
+      errors.push(...tree.errors);
+      notes.push(...tree.notes);
+    }
   }
   for (const raw of Array.isArray(data.claims) ? data.claims : []) {
     const claim = verifiedClaim(raw);

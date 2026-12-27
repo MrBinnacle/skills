@@ -126,6 +126,9 @@ export function containerErrors(data: Manifest): string[] {
   return errors;
 }
 
+/** `repository.tree_digest`, as digest.ts writes it. */
+export const TREE_DIGEST = /^v1:[0-9a-f]{64}$/;
+
 export const SCAFFOLD_MARKER = "__REQUIRED__";
 const PLACEHOLDER_TOKENS = ["TODO", "TBD"];
 const LIST_PREFIX = /^\s*(?:[-*+]\s+|\d+[.)]\s+|>\s*)*/;
@@ -183,6 +186,9 @@ export function validateStructure(data: Manifest, text: string): string[] {
   const repo = obj(data.repository);
   for (const key of ["root", "branch", "head", "status_porcelain"]) {
     if (!(key in repo)) errors.push(`missing repository field: ${key}`);
+  }
+  if ("tree_digest" in repo && (typeof repo.tree_digest !== "string" || !TREE_DIGEST.test(repo.tree_digest))) {
+    errors.push("repository.tree_digest must be `v1:` and 64 hex digits");
   }
   const nextAction = obj(data.next_action);
   for (const key of ["task", "purpose"]) {

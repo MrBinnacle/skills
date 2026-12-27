@@ -616,6 +616,7 @@ def assertions_held_cases():
         repo = Path(tmp)
         _init_repo(repo)
         green_config = _boundary_config(repo, "green.json", PASSING_COMMAND)
+        red_config = _boundary_config(repo, "red.json", FAILING_COMMAND)
         closed = subprocess.run(
             ["python", str(close_py), "--config", str(green_config),
              "--repo-root", str(repo), "--objective", "x",
@@ -628,7 +629,6 @@ def assertions_held_cases():
         sound = _fill_packet(Path(out["packet_path"]), head)
 
         # The receiver's check is defective; the packet is sound.
-        red_config = _boundary_config(repo, "red.json", FAILING_COMMAND)
         result = subprocess.run(
             ["python", str(HERE / "validate_packet.py"), str(sound),
              "--mode", "receive", "--repo-root", str(repo), "--config", str(red_config)],
@@ -660,7 +660,8 @@ def assertions_held_cases():
         failed, _ = validator.extract(HERE / "fixture-failed-probe.md")
         failed["repository"]["head"] = head
         failed["repository"]["branch"] = "main"
-        broken = repo / "broken.md"
+        failed["repository"].update(validator.measure_tree(repo, "packets"))
+        broken = repo / "packets" / "broken.md"
         broken.write_text(
             f"<!-- SESSION-PACKET-V1\n{json.dumps(failed)}\nSESSION-PACKET-V1 -->\n"
             "## Narrative\nx\n## Decisions\nx\n## What We Tried\nx\n## Resume Bootstrap\nx\n",
@@ -755,7 +756,17 @@ def _prepared_repo(tmp: str, checks: list[dict], cache_path: Path | None):
     head = validator.git(repo, "rev-parse", "HEAD")
     packet = _fill_packet(repo / "packet.md", head)
     config = _cache_config(repo, "boundary.json", checks, cache_path)
+    _record_status(repo, packet)
     return repo, packet, config
+
+
+def _record_status(repo: Path, packet: Path) -> None:
+    """Write the tree as it is now into a hand-made packet, as the producer would, without a digest."""
+    manifest, _ = validator.extract(packet)
+    status = validator.status_porcelain(repo, validator.tree_excludes(repo, "packets", packet))
+    repository = {k: v for k, v in manifest["repository"].items() if k != "tree_digest"}
+    head = validator.git(repo, "rev-parse", "HEAD")
+    _set_manifest(packet, repository={**repository, "head": head, "status_porcelain": status})
 
 
 def cache_hit_and_input_change_cases():
@@ -780,6 +791,7 @@ def cache_hit_and_input_change_cases():
         assert first["status"] == "passed", first
         assert first["exit_code"] == 0, first
         assert _count_runs(repo) == 1, "first open must execute the check"
+        _record_status(repo, packet)  # the check left a file behind
         assert cache_path.is_file(), "a passing cacheable check must be cached"
 
         code, receipt = _receive_receipt(repo, config, packet)
@@ -833,6 +845,7 @@ def cache_outside_change_cases():
         assert code == 0, receipt
         assert receipt["checks"][0]["status"] == "passed"
         assert _count_runs(repo) == 1
+        _record_status(repo, packet)  # the check left a file behind
 
         (repo / "inputs" / "other.txt").write_text("other-changed\n", encoding="utf-8")
         (repo / "outside.txt").write_text("outside-changed\n", encoding="utf-8")
@@ -940,6 +953,7 @@ def cache_weekly_disagreement_cases():
 
         _age_cache(cache_path)
         (repo / "flag-ok").unlink()
+        _record_status(repo, packet)
 
         code, receipt = _open_receipt(repo, config, packet)
         assert code == 2, receipt
@@ -1291,6 +1305,7 @@ def utf8_git_output_cases():
         subprocess.run(["git", "checkout", "-q", "-b", branch], cwd=repo, check=True)
         head = validator.git(repo, "rev-parse", "HEAD")
         packet = _fill_packet(repo / "packet.md", head, branch=branch)
+        _record_status(repo, packet)
         env = dict(os.environ, PYTHONUTF8="0", PYTHONIOENCODING="cp1252")
         result = subprocess.run(
             ["python", str(HERE / "validate_packet.py"), str(packet),
@@ -1390,6 +1405,7 @@ SHARED_PARITY_CONTRACT = (
     "fixture-missing-field.md",
     "fixture-red-check.md",
     "fixture-stale.md",
+    "fixture-tree-digest.json",
     "test_validate_packet.py",
     "validate_packet.py",
 )
@@ -1467,8 +1483,12 @@ def _init_repo(repo: Path) -> None:
 
 
 def _fill_packet(scaffold: Path, head: str, branch: str = "main") -> Path:
-    """Replace scaffold markers with a produce/receive-valid body at HEAD."""
+    """Replace scaffold markers with a produce/receive-valid body at HEAD, keeping the measured tree."""
     clean, _ = validator.extract(HERE / "fixture-clean.md")
+    if scaffold.is_file():
+        measured, _ = validator.extract(scaffold)
+        clean["created_at"] = measured["created_at"]
+        clean["repository"].update(measured["repository"])
     clean["repository"]["head"] = head
     clean["repository"]["branch"] = branch
     body = (
@@ -1556,6 +1576,7 @@ def close_session_cases():
         )
         assert result.returncode != 0, "should fail without state_file"
         assert "state_file" in result.stdout, result.stdout
+        bad_config.unlink()
 
         # Filled packet at the close HEAD passes produce and receive.
         filled = _fill_packet(packet_path, head_after)
@@ -1598,6 +1619,17 @@ def open_session_cases():
             }],
         }), encoding="utf-8")
 
+        skip_config = repo / "skip-state.json"
+        skip_config.write_text(json.dumps({
+            "state_file": ".claude/never-written-state.json",
+            "close_commit": {"contains": "RITUAL:"},
+            "packet_dir": "packets",
+            "receiver_checks": [{
+                "name": "clean-tree",
+                "command": "git diff --quiet && git diff --cached --quiet",
+            }],
+        }), encoding="utf-8")
+
         closed = subprocess.run(
             ["python", str(close_py),
              "--config", str(config),
@@ -1626,19 +1658,8 @@ def open_session_cases():
         assert receipt["state_read"]["objective"] == "Finish the feature"
         assert receipt["state_read"]["next_action"]["task"] == "Run tests"
 
-        # State write skipped: config names a path that was never written.
-        # Keep the tree clean so the failure is the missing doctrine, not a
-        # dirty-tree receiver check.
-        skip_config = repo / "skip-state.json"
-        skip_config.write_text(json.dumps({
-            "state_file": ".claude/never-written-state.json",
-            "close_commit": {"contains": "RITUAL:"},
-            "packet_dir": "packets",
-            "receiver_checks": [{
-                "name": "clean-tree",
-                "command": "git diff --quiet && git diff --cached --quiet",
-            }],
-        }), encoding="utf-8")
+        # State write skipped: config names a path that was never written. It
+        # was in place before the close, so the tree did not change since.
         result = subprocess.run(
             ["python", str(open_py), str(filled),
              "--config", str(skip_config),
@@ -1779,8 +1800,8 @@ def same_head_change_cases():
             if dirty:
                 (repo / "tracked.txt").write_text("two\n", encoding="utf-8")
             head = validator.git(repo, "rev-parse", "HEAD")
-            manifest, _ = validator.extract(packet)
-            _set_manifest(packet, claims=claims, repository={**manifest["repository"], "head": head})
+            _set_manifest(packet, claims=claims)
+            _record_status(repo, packet)
             payload = json.loads(config.read_text(encoding="utf-8"))
             payload["trusted_probe_commands"] = list(trusted)
             config.write_text(json.dumps(payload), encoding="utf-8")
@@ -1825,6 +1846,223 @@ def same_head_change_cases():
     once = "git tag ran-once"  # a second run fails: a probe with no command after it runs once
     code, receipt = receive(None, [_claim("command", once), tracked], trusted=(once,))
     assert code == 0, receipt
+
+
+def _build_tree(root: Path, spec: dict, plain: bool = False) -> None:
+    """Build the tree fixture-tree-digest.json describes. `plain` leaves out what Windows does not have."""
+    def write(files: list[dict]) -> None:
+        for file in files:
+            path = root / file["path"]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(bytes.fromhex(file["hex"]))
+    root.mkdir()
+    for args in (["init", "-q", "-b", "main", "--object-format=sha1"], ["config", "user.email", "t@example.com"],
+                 ["config", "user.name", "T"], ["config", "core.autocrlf", "false"]):
+        validator.git(root, *args)
+    write(spec["committed"])
+    validator.git(root, "add", "-A")
+    validator.git(root, "commit", "-qm", "base")
+    write(spec["staged"])
+    validator.git(root, "add", "-A")
+    write(spec["changed"])
+    for path in spec["deleted"]:
+        (root / path).unlink()
+    if not plain:
+        for path in spec["executable"]:
+            (root / path).chmod(0o755)
+        (root / spec["link"]["path"]).symlink_to(spec["link"]["to"])
+
+
+def tree_digest_cases():
+    """The digest is the one the TypeScript side computes, and each kind of change moves it."""
+    spec = json.loads((HERE / "fixture-tree-digest.json").read_text(encoding="utf-8"))
+    digest = lambda root: validator.TreeDigest(root, spec["excludes"]).value
+    with tempfile.TemporaryDirectory() as tmp:
+        plain = Path(tmp) / "plain"
+        _build_tree(plain, spec, plain=True)
+        assert digest(plain) == spec["plain"], digest(plain)
+        if os.name == "nt":
+            return
+        root = Path(tmp) / "tree"
+        _build_tree(root, spec)
+        assert digest(root) == spec["digest"], digest(root)
+
+        write = lambda name, data: (root / name).write_bytes(data)
+        swap_link = lambda to: ((root / "a link").unlink(), (root / "a link").symlink_to(to))
+        for label, change, undo in (
+            ("a second edit", lambda: write("a file.txt", b"six\r\n"), lambda: write("a file.txt", b"two\r\n")),
+            ("a line ending", lambda: write("a file.txt", b"two\n"), lambda: write("a file.txt", b"two\r\n")),
+            ("a file git calls clean", lambda: write("untouched/deep.txt", b"x"), lambda: write("untouched/deep.txt", b"sme\n")),
+            ("an untracked file", lambda: write("new folder/größe.txt", b"x"), lambda: write("new folder/größe.txt", b"new\n")),
+            ("a file added to an untracked folder", lambda: write("new folder/two", b""), lambda: (root / "new folder/two").unlink()),
+            ("the executable bit", lambda: (root / "tool.sh").chmod(0o644), lambda: (root / "tool.sh").chmod(0o755)),
+            ("where a link points", lambda: swap_link("tool.sh"), lambda: swap_link("a file.txt")),
+            ("a link replaced by its target's bytes", lambda: ((root / "a link").unlink(), write("a link", b"a file.txt")),
+             lambda: swap_link("a file.txt")),
+            ("a deleted file that is back", lambda: write("gone.txt", b"one\n"), lambda: (root / "gone.txt").unlink()),
+            ("the staged content", lambda: validator.git(root, "add", "staged.txt"), None),
+        ):
+            before = digest(root)
+            change()
+            assert digest(root) != before, f"not seen: {label}"
+            if undo:
+                undo()
+                assert digest(root) == before, f"not the same after it was put back: {label}"
+
+        before = digest(root)
+        write("ignored.txt", b"x")
+        write("packets/20260101T000000Z-aaaa.md", b"x")
+        os.utime(root / "a file.txt", (1, 1))
+        assert digest(root) == before, "an ignored file, a packet or a date alone moved the digest"
+        write('odd "name"\t\\.txt', b"1")
+        os.mkfifo(root / "untouched/pipe")
+        with open(os.fsencode(root) + b"/bytes-\xff", "wb") as handle:
+            handle.write(b"1")
+        for name in ('odd "name"\t\\.txt'.encode(), b"bytes-\xff"):
+            before = digest(root)
+            with open(os.fsencode(root) + b"/" + name, "wb") as handle:
+                handle.write(b"2")
+            assert digest(root) != before, f"not seen: {name!r}"
+
+
+def tree_digest_quiet_cases():
+    """Taking the digest runs no program the repository names, writes no index, and never reads without limit."""
+    if os.name == "nt":
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp) / "repo"
+        repo.mkdir()
+        _init_repo(repo)
+        ran = Path(tmp) / "ran"
+        hook = Path(tmp) / "hook.sh"
+        hook.write_text(f"#!/bin/sh\necho x >> '{ran}'\ncat\n", encoding="utf-8")
+        hook.chmod(0o755)
+        (repo / ".gitattributes").write_text("*.txt filter=f diff=f\n", encoding="utf-8")
+        (repo / "f.txt").write_text("one\n", encoding="utf-8")
+        validator.git(repo, "add", "-A")
+        validator.git(repo, "commit", "-qm", "f")
+        config = (repo / ".git" / "config").read_bytes()
+        for key in ("filter.f.clean", "filter.f.process", "diff.f.textconv", "diff.f.command", "diff.external", "core.fsmonitor"):
+            validator.git(repo, "config", key, str(hook))
+        (repo / "f.txt").write_text("two\n", encoding="utf-8")
+        os.utime(repo / "README.md", (1, 1))
+        index = (repo / ".git" / "index").read_bytes()
+        stamp = (repo / ".git" / "index").stat().st_mtime_ns
+        full = validator.TreeDigest(repo)
+        assert not ran.exists(), "the digest ran a program from the repository's config"
+        assert ((repo / ".git" / "index").read_bytes(), (repo / ".git" / "index").stat().st_mtime_ns) == (index, stamp)
+        assert full.unread == 0
+        (repo / ".git" / "config").write_bytes(config)
+
+        (repo / "big.bin").write_bytes(b"1" * 100)
+        small = validator.TreeDigest(repo, limit=99)
+        assert small.unread == 1, "only the file over the limit is left unread"
+        (repo / "big.bin").write_bytes(b"2" * 101)
+        assert validator.TreeDigest(repo, limit=99).value != small.value, "a size change over the limit was not seen"
+        (repo / "big.bin").write_bytes(b"3" * 100)
+        os.utime(repo / "big.bin", (5, 5))
+        assert validator.TreeDigest(repo, limit=99).value != small.value, "a new date over the limit was not seen"
+        assert validator.TreeDigest(repo, limit=60).unread >= 1
+
+        sub = Path(tmp) / "sub"
+        sub.mkdir()
+        _init_repo(sub)
+        validator.git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "sub")
+        for change in (lambda: (repo / "sub/README.md").write_text("in\n", encoding="utf-8"),
+                       lambda: (repo / "sub/README.md").write_text("on\n", encoding="utf-8"),
+                       lambda: validator.git(repo / "sub", "-c", "user.name=T", "-c", "user.email=t@e.x", "commit", "-q", "--allow-empty", "-m", "x")):
+            before = validator.TreeDigest(repo).value
+            change()
+            assert validator.TreeDigest(repo).value != before, "a change inside a submodule was not seen"
+
+        def locked(*_args):
+            raise PermissionError("locked")
+        validator.open = locked  # shadows the builtin: root reads a file no matter its mode
+        try:
+            validator.TreeDigest(repo)
+        except validator.PacketError as exc:
+            assert "cannot read .gitattributes, so a later change to it could not be seen" in str(exc), exc
+        else:
+            raise AssertionError("a file that cannot be read was passed over")
+        finally:
+            del validator.open
+
+
+def later_edit_cases():
+    """No acceptance outlives an edit made after the close at the same HEAD, seen by `git status` or not."""
+    def close(tmp: str, script: str, dirty: bool) -> tuple[Path, Path, Path]:
+        repo = Path(tmp) / "repo"
+        repo.mkdir()
+        _init_repo(repo)
+        (repo / "b.txt").write_text("one\n", encoding="utf-8")
+        config = _cache_config(repo, "boundary.json", [], None)
+        validator.git(repo, "add", "-A")
+        validator.git(repo, "commit", "-qm", "b")
+        (repo / "packets").mkdir()
+        (repo / "packets" / "README.md").write_text("ours\n", encoding="utf-8")
+        if dirty:
+            (repo / "b.txt").write_text("two\n", encoding="utf-8")
+            (repo / "new").mkdir()
+            (repo / "new" / "one.txt").write_text("1\n", encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, str(_pair_script(script)), "--config", str(config), "--repo-root", str(repo),
+             "--objective", "o", "--next-action", "n", "--purpose", "p"], text=True, capture_output=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+        packet = next((repo / "packets").glob("2*.md"))
+        manifest, _ = validator.extract(packet)
+        assert ("tree_digest" in manifest["repository"]) == dirty, manifest["repository"]
+        assert bool(manifest["repository"]["status_porcelain"]) == dirty, manifest["repository"]
+        return repo, _fill_packet(packet, manifest["repository"]["head"]), config
+
+    edits = {
+        "a second edit": (lambda repo: (repo / "b.txt").write_text("six\n", encoding="utf-8"), "b.txt"),
+        "a file added to an untracked folder": (lambda repo: (repo / "new" / "two.txt").write_text("2\n", encoding="utf-8"), "new/two.txt"),
+    }
+    for script in ("close_session.py", "snapshot_state.py"):
+        for label, (edit, name) in edits.items():
+            with tempfile.TemporaryDirectory() as tmp:
+                repo, packet, config = close(tmp, script, dirty=True)
+                code, receipt = _receive_receipt(repo, config, packet)
+                assert code == 0 and receipt["notes"] == [], f"control, nothing changed: {receipt}"
+                old = (repo / "b.txt").read_bytes()
+                time.sleep(0.02)
+                edit(repo)
+                code, receipt = _receive_receipt(repo, config, packet)
+                assert code == 2 and receipt["packet_assertions_held"] is False, f"accepted after {label}: {receipt}"
+                assert any(e.startswith("tree drift: ") and f"since then: {name}." in e for e in receipt["errors"]), receipt
+                (repo / "b.txt").write_bytes(old)
+                (repo / "new" / "two.txt").unlink(missing_ok=True)
+                code, receipt = _receive_receipt(repo, config, packet)
+                assert code == 0, f"refused after it was put back: {receipt}"
+
+                # a packet from before the key: accepted, with one note
+                manifest, _ = validator.extract(packet)
+                old_shape = {k: v for k, v in manifest["repository"].items() if k != "tree_digest"}
+                _set_manifest(packet, repository=old_shape)
+                code, receipt = _receive_receipt(repo, config, packet)
+                assert code == 0 and len(receipt["notes"]) == 1 and "no tree_digest" in receipt["notes"][0], receipt
+                _set_manifest(packet, repository={**old_shape, "status_porcelain": validator.git(repo, "status", "--porcelain")})
+                code, receipt = _receive_receipt(repo, config, packet)
+                assert code == 0, f"v4.4.1 recorded the packet directory too: {receipt}"
+                for value in (None, "", 1, "v1:" + "0" * 63, "v2:" + "0" * 64, "v1:" + "0" * 64 + "\n", ["x"]):
+                    _set_manifest(packet, repository={**old_shape, "tree_digest": value})
+                    code, receipt = _receive_receipt(repo, config, packet)
+                    assert code == 2 and any("tree_digest must be" in e for e in receipt["errors"]), (value, receipt)
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, packet, config = close(tmp, script, dirty=True)
+            with open(repo / "new" / "huge.bin", "wb") as handle:
+                handle.truncate(validator.DIGEST_LIMIT + 1)
+            _set_manifest(packet, repository={**validator.extract(packet)[0]["repository"], **validator.measure_tree(repo, "packets")})
+            code, receipt = _receive_receipt(repo, config, packet)
+            assert code == 0 and receipt["notes"] == [
+                "1 file(s) were compared by size and modification time only: tree_digest reads at most 256 MB"], receipt
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, packet, config = close(tmp, script, dirty=False)
+            code, receipt = _receive_receipt(repo, config, packet)
+            assert code == 0 and receipt["notes"] == [], f"control, a clean tree: {receipt}"
+            (repo / "b.txt").write_text("two\n", encoding="utf-8")
+            code, receipt = _receive_receipt(repo, config, packet)
+            assert code == 2 and any(e.startswith("status drift: ") for e in receipt["errors"]), receipt
 
 
 def _flip_script(tmp: str) -> Path:
@@ -1888,6 +2126,7 @@ def cache_binding_cases():
             sub.mkdir()
             repo, packet, config = _prepared_repo(str(sub), [check], cache_path)
             (repo / "ok.txt").write_text(content, encoding="utf-8")
+            _record_status(repo, packet)
             receipts.append(_receive_receipt(repo, config, packet))
         assert receipts[0][0] == 0, receipts[0]
         assert receipts[1][0] == 2, f"repository b was served repository a's pass: {receipts[1]}"
@@ -2095,6 +2334,7 @@ def cache_input_identity_cases():
                 (inputs / "haslinks").write_text("", encoding="utf-8")
                 (inputs / "link").symlink_to(target)
                 (inputs / "dead").symlink_to(Path(tmp) / "nowhere")
+            _record_status(repo, packet)
             code, receipt = _receive_receipt(repo, config, packet)
             assert code == 0 and receipt["checks"][0]["status"] == "passed", (what, receipt)
             change(inputs)
@@ -2227,6 +2467,9 @@ def producer_revision_cases():
 if __name__ == "__main__":
     container_cases()
     same_head_change_cases()
+    tree_digest_cases()
+    tree_digest_quiet_cases()
+    later_edit_cases()
     expect_structure("fixture-clean.md", True)
     expect_structure("fixture-missing-field.md", False)
     expect_structure("fixture-stale.md", True)
@@ -2282,7 +2525,7 @@ if __name__ == "__main__":
               "cache-close-shared, "
               "cache-atomic, cache-path-confined, utf8-output, utf8-git-output, "
               "utf8-snapshot, utf8-close-git, check-timeout, "
-              "revision-binding, cache-binding, cache-after-move, move-then-undo, cache-version, producer-revision, unknown-config-key, unreadable-check, repeated-key, fixed-probe")
+              "revision-binding, cache-binding, cache-after-move, move-then-undo, cache-version, producer-revision, unknown-config-key, unreadable-check, repeated-key, fixed-probe, tree-digest, tree-digest-quiet, later-edit")
     # no-drift appears in the pass roster only when parity was actually
     # compared; a single-card install reports NOT VERIFIED above instead.
     print(roster + ", no-drift" if parity_verified else roster)

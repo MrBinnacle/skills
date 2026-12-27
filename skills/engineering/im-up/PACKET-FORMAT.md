@@ -70,6 +70,40 @@ SESSION-PACKET-V1 -->
 - `skills_dispatched.source` states whether telemetry or model recall supplied the list.
 - The receiver accepts or rejects the packet with an explicit receipt.
 
+## Uncommitted work
+
+`status_porcelain` is `git status --porcelain` without the packet directory. The
+receiver compares it, and a difference is refused as `status drift`. That text
+stays the same after a second edit to a file that was already changed, so a
+producer that closes on a tree with uncommitted work also writes
+`repository.tree_digest`: `v1:` and 64 hex digits. At the same HEAD the receiver
+computes it again and refuses a difference as `tree drift`. The reason names the
+files written since `created_at`, when there are any. A clean tree has no digest.
+
+The digest is one sha256 over git's index and, for every tracked file and every
+untracked file that git does not ignore, its path and what is on disk: the
+sha256 of its raw bytes, whether it is executable, or where a link points. The
+packet directory is left out. Git is asked only for its index and for names, so
+no clean filter, diff driver or fsmonitor hook runs and the index is not
+written. The packet holds the hash only, never a file's content or a diff.
+
+- A packet without the key, from v4.4.1 or earlier, stays valid. Its receipt
+  has a note that a later edit to an already changed file cannot be seen. A
+  malformed key is refused.
+- One digest reads at most 256 MB. A file that does not fit is held by its size
+  and modification time, and the receipt says how many were. Such a file is
+  refused after its date changes, even when its bytes did not.
+- A file that cannot be read stops the close or the open, with its name.
+- A submodule counts with its own HEAD, index and files. Another repository
+  inside this one that is not a submodule counts only by its name, because git
+  does not look inside it either.
+- Not seen: an ignored file, and an edit that git was told to overlook
+  (`assume-unchanged`, `skip-worktree`) in a tree that was clean at the close.
+- The digest is for one machine. A copy of the tree with the same bytes, index
+  and modes gives the same value. A copy with other line endings, or one moved
+  between Windows and a system with executable bits, may not, and the packet is
+  then refused. Commit the work before moving it.
+
 ## Optional fields
 
 A producer may add two keys to the manifest. The scripts in this package
@@ -101,7 +135,8 @@ mode also carries:
 - `summary`: the same finding in plain words, last in the receipt.
 
 A verdict binds to one state of the tree. HEAD, the branch and the content of
-every tracked file that differs from HEAD are read before the first claim
+every tracked file that differs from HEAD, or that git was told to overlook,
+are read before the first claim
 probe, after each command probe, after each receiver check, and after the
 last one, in both modes. At the first read that differs from the first, no
 later probe or check runs and nothing more is cached. The packet is rejected,
@@ -117,7 +152,7 @@ another command ran after them, then paths and commits. A claim that no longer
 holds rejects the packet.
 
 This does not detect a change made and undone inside one probe or one check,
-a change to an untracked file that no claim names, a branch or tag created
+a change that a check makes to an untracked file no claim names, a branch or tag created
 without switching to it, or a move of another worktree's branch. A cached pass is
 not bound to the HEAD and branch it was stored at: it is served wherever its
 key matches, until its inputs change or it is a week old.
@@ -213,8 +248,8 @@ owner must authorise the command in the config.
 ## Unknown config keys
 
 A key that no tool reads, such as `receiver_check` for `receiver_checks`, refuses
-the close and the open. The check it meant would never run. The same holds for a
-key given twice, and for a `receiver_checks` entry with no command.
+the close and the open. The check it meant would never run. A comment kept in an
+extra key is refused too: remove it. The same holds for a key given twice, and for a `receiver_checks` entry with no command.
 
 ## Receiver checks must be able to fail
 
