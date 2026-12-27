@@ -99,6 +99,13 @@ describe("verifyParked (real git repo)", () => {
     expect(await probe()).toHaveLength(1);
   }, GIT_TIMEOUT);
 
+  test("worktree-exists fails for the folder of another repository", async () => {
+    const { root } = await makeRepo();
+    const { root: other } = await makeRepo();
+    const result = await verifyParked({ data: parkedPacket([entry("worktree-exists", other)]), repoRoot: root, exec: nodeExec });
+    expect(result.errors).toEqual([`parked[0] worktree-exists probe failed: ${other} (parked for later)`]);
+  }, GIT_TIMEOUT);
+
   test("receive mode rejects a packet whose parked entry no longer holds", async () => {
     const { root, head } = await makeRepo();
     const m = parkedPacket([entry("branch-exists", "deleted-meanwhile")]);
