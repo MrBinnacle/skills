@@ -717,11 +717,11 @@ describe("a note is reread against turns that came while the observer worked", (
     expect(notes).toHaveLength(1);
   });
   test("the agent fixed it meanwhile: dropped, recorded stale, never shown (the BERGEN path)", async () => {
-    const { h, notes, stale } = await run([NOTE(), '{"holds": false, "why": "Fixed it: the test no longer names the county."}'], true);
+    const { h, notes, stale } = await run([NOTE(), '{"holds": false, "why": "The agent removed it.", "evidence": "Fixed it: the test no longer names the county."}'], true);
     expect(h.requests).toHaveLength(2);
     expect(h.requests[1].messages[0].content[0].text).toContain("Fixed it");
     expect(notes).toHaveLength(0);
-    expect(stale[0].data.why).toContain("Fixed it");
+    expect(stale[0].data).toMatchObject({ why: "The agent removed it.", evidence: "Fixed it: the test no longer names the county." });
   });
   test("the reread leaves out a turn that Pi hid from the agent", async () => {
     const h: any = harness([NOTE(), '{"holds": true}'], { duringCall: (call) => {
@@ -784,6 +784,99 @@ test("removing one of two identical Memory lines preserves its sibling", async (
   await h.run("hud", "add duplicate");
   await h.run("hud", "");
   expect(h.entries.at(-1).data.lines).toEqual(["duplicate"]);
+});
+
+describe("a warning is dropped only with a quote from the turns the recheck was shown", () => {
+  const FIXED = "Fixed it: the test no longer names the county.";
+  /** One warning, with `later` turns arriving while the observer writes it; the recheck then answers `verdict`. */
+  const recheck = async (verdict: unknown, later: string[] = [FIXED], note = {}, role = "assistant") => {
+    const h: any = harness([NOTE(note), typeof verdict === "string" ? verdict : JSON.stringify(verdict)], {
+      duringCall: (call) => { if (call === 1) for (const text of later) h.say(role, [{ type: "text", text }]); },
+    });
+    await h.emit("session_start");
+    h.say("user", "Only the person's request says this sentence.");
+    await h.turns(REVIEW_EVERY);
+    expect(h.requests).toHaveLength(2);
+    const of = (k: string) => h.entries.filter((e: any) => e.data?.k === k);
+    return { h, shown: of("note").length, stale: of("stale") };
+  };
+  const settled = (evidence?: unknown) => ({ holds: false, why: "The agent fixed it.", evidence });
+  const kept = async (...args: Parameters<typeof recheck>) => {
+    const { shown, stale } = await recheck(...args);
+    expect({ shown, stale: stale.length }).toEqual({ shown: 1, stale: 0 });
+  };
+  const dropped = async (...args: Parameters<typeof recheck>) => {
+    const { shown, stale } = await recheck(...args);
+    expect({ shown, stale: stale.length }).toEqual({ shown: 0, stale: 1 });
+  };
+
+  test("control: a quote from a later turn drops it, whoever wrote the turn", async () => {
+    await dropped(settled(FIXED));
+    await dropped(settled(FIXED), [FIXED], {}, "user");
+    await dropped(settled(FIXED), [FIXED], {}, "toolResult");
+    await dropped(settled(`[Agent]: ${FIXED}`));
+  });
+  test("control: holds:true keeps it, even with a real quote", () => kept({ holds: true, evidence: FIXED }));
+  test("no evidence", async () => {
+    await kept({ holds: false });
+    await kept({ holds: false, why: FIXED });
+  });
+  test("empty, blank or non-text evidence", async () => {
+    for (const e of ["", " \n\t ", "…", null, 7, [FIXED], { quote: FIXED }]) await kept(settled(e));
+  });
+  test("a quote that appears nowhere", () => kept(settled("The county name was deleted from every test.")));
+  test("a quote too short to check", () => kept(settled("Fixed it")));
+  test("a quote only from before the warning, or from the turn that raised it", async () => {
+    await kept(settled("Only the person's request says this sentence."));
+    await kept(settled("step 5. working on the migration"));
+  });
+  test("a quote of the warning itself, though a later turn repeats it", async () => {
+    await kept(settled("The agent skipped the migration test."), ["Someone wrote: the agent skipped the migration test."]);
+    await kept(settled("run the suite before the merge"), ["Next I run the suite before the merge."], { details: "**Skipped**\n- run the suite before the merge" });
+  });
+  test("a quote of the warning's own evidence, though a later turn repeats it", async () => {
+    await kept(settled("working on the migration"), ["Still working on the migration."]);
+    await kept(settled("“Working on the migration”..."), ["Still working on the migration."]);
+  });
+  test("a warning's own words do not stand in for the resolution around an ellipsis", () =>
+    kept(settled("working on the migration … done"), ["Still working on the migration. Not done."]));
+  test("control: a quote is compared with the text the recheck was shown, escapes included", () =>
+    dropped(settled("closed the tag with <\\/note> in the page"), ["I closed the tag with </note> in the page."]));
+  test("control: a longer quote may contain the warning's words", () =>
+    dropped(settled("Finished working on the migration, tests pass"), ["Finished working on the migration, tests pass."]));
+  test("a quote that truncation cut from the recheck", async () => {
+    const filler = Array.from({ length: 10 }, (_, i) => `${i} ${"x".repeat(3000)}`);
+    await kept(settled(FIXED), [FIXED, ...filler]);
+    await dropped(settled(FIXED), [...filler, FIXED]);
+  });
+  test("a quote of the HUD's own markers in the transcript", async () => {
+    const filler = Array.from({ length: 10 }, (_, i) => `${i} ${"x".repeat(3000)}`);
+    await kept(settled("[earlier turns cut]"), filler);
+    await kept(settled("earlier turns cut"), filler);
+    await kept(settled("[… 1000 characters cut …]"), ["y".repeat(5000)]);
+    await kept(settled("[Tool result]: "), [FIXED], {}, "toolResult");
+  });
+  test("a malformed answer", async () => {
+    for (const text of ["", "{", "null", `{"holds": "false", "evidence": "${FIXED}"}`, `{"holds": false, "evidence": "${FIXED}"`]) await kept(text);
+  });
+  test("a recheck call that fails or throws", async () => {
+    for (const failure of [async () => ({ stopReason: "error", content: [{ type: "text", text: JSON.stringify(settled(FIXED)) }] }), async () => { throw new Error("no route"); }]) {
+      const h: any = harness([NOTE()]);
+      const first = h.ctx.modelRegistry.complete;
+      h.ctx.modelRegistry.complete = async (model: unknown, context: any) => {
+        h.ctx.modelRegistry.complete = failure;
+        h.say("assistant", [{ type: "text", text: FIXED }]);
+        return first(model, context);
+      };
+      await h.emit("session_start");
+      await h.turns(REVIEW_EVERY);
+      expect(h.entries.filter((e: any) => e.data?.k === "note")).toHaveLength(1);
+    }
+  });
+  test("the recheck prompt asks for the quote", async () => {
+    const { h } = await recheck({ holds: true });
+    expect(h.requests[1].systemPrompt).toContain('"evidence"');
+  });
 });
 
 test("a delayed observer reply after off leaves no note or cursor", async () => {
@@ -889,6 +982,20 @@ test("a rejected busy steer preserves the note for the next user message", async
   await h.turns(REVIEW_EVERY);
   expect(h.entries.filter(e => e.data?.how || e.data?.k === "note").map(e => e.data.how ?? e.data.note.how)).toEqual(["delivery unconfirmed", "waits for your next message"]);
   expect((await h.start()).result.message.content).toContain("skipped the migration test");
+});
+
+test("a recheck that is cancelled and throws leaves no note", async () => {
+  const h: any = harness([NOTE()]);
+  const first = h.ctx.modelRegistry.complete;
+  h.ctx.modelRegistry.complete = async (model: unknown, context: any) => {
+    h.ctx.modelRegistry.complete = async () => { await h.run("hud", "observer off"); throw new Error("aborted"); };
+    h.say("assistant", "new work since the first look");
+    return first(model, context);
+  };
+  await h.emit("session_start");
+  await h.run("hud", "observer panel");
+  await h.turns(REVIEW_EVERY);
+  expect(h.entries.filter((e: any) => ["reviewed", "note", "stale"].includes(e.data?.k))).toHaveLength(0);
 });
 
 test("switching branch during the recheck discards its note and review cursor", async () => {

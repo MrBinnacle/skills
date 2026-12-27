@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { grounded, newest, recordOf, OUTPUT_TOKENS, parseRecheck, parseReply, PROMPT_VERSION, quoted, RECHECK, recheckMessage, repeats, serialize, SYSTEM, TRANSCRIPT_CHARS, userMessage, Watch, type Msg } from "./observer";
+import { grounded, newest, recordOf, OUTPUT_TOKENS, parseRecheck, parseReply, PROMPT_VERSION, quoted, RECHECK, recheckMessage, repeats, serialize, settles, SYSTEM, TRANSCRIPT_CHARS, userMessage, Watch, type Msg } from "./observer";
 import { type Kit, openNotes, Panel, Question } from "./panel";
 import { type Approved, CLOSED, clip, fold, type How, isOpen, type Mark, MEMORY_MAX, memoryText, type Note, type Rec, requestText, SECTION, same, type State, statusOf, TYPE } from "./state";
 
@@ -403,23 +403,30 @@ export default function (pi: ExtensionAPI) {
 
   // The statechart in the README: the agent keeps working while the observer answers, so turns
   // that arrived meanwhile are read before a note is shown, and again if more arrive during that
-  // read. A note they settled is recorded as stale and never shown.
-  async function stillHolds(c: ExtensionContext, note: { line: string; details: string }, readUpTo: string, signal: AbortSignal): Promise<boolean> {
+  // read. A note is recorded as stale and never shown only when the answer quotes the later turns it
+  // was shown; any other answer keeps the note.
+  async function stillHolds(c: ExtensionContext, note: { line: string; details: string; evidence: string }, readUpTo: string, signal: AbortSignal): Promise<boolean> {
     for (let pass = 0; pass < RECHECKS_MAX; pass++) {
       const branch = c.sessionManager.getBranch() as unknown as EntryLike[];
       const turns = serialize(msgs(branch.slice(branch.findIndex((e) => e.id === readUpTo) + 1), branch), TYPE);
       if (!turns.trim()) return true;
       readUpTo = branch.at(-1)!.id;
-      const reply = await c.modelRegistry.complete(
-        c.model!,
-        { systemPrompt: RECHECK, messages: [{ role: "user", content: [{ type: "text", text: recheckMessage(note, newest(turns, TRANSCRIPT_CHARS)) }], timestamp: Date.now() }] },
-        { signal, maxTokens: OUTPUT_TOKENS, cacheRetention: "none", sessionId: `${TYPE}-recheck-${Date.now()}` },
-      );
-      if (signal.aborted) return false;
-      if (reply.stopReason === "error" || reply.stopReason === "aborted") return true; // the note was grounded; a failed check keeps it
-      const v = parseRecheck(reply.content.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("\n"));
-      if (!v.holds) {
-        add({ k: "stale", line: note.line, why: v.why, version: PROMPT_VERSION });
+      const later = newest(turns, TRANSCRIPT_CHARS);
+      let v: ReturnType<typeof parseRecheck>;
+      try {
+        const reply = await c.modelRegistry.complete(
+          c.model!,
+          { systemPrompt: RECHECK, messages: [{ role: "user", content: [{ type: "text", text: recheckMessage(note, later) }], timestamp: Date.now() }] },
+          { signal, maxTokens: OUTPUT_TOKENS, cacheRetention: "none", sessionId: `${TYPE}-recheck-${Date.now()}` },
+        );
+        if (signal.aborted) return false;
+        if (reply.stopReason === "error" || reply.stopReason === "aborted") return true; // the note was grounded; a failed check keeps it
+        v = parseRecheck(reply.content.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("\n"));
+      } catch {
+        return true; // a check that throws keeps it too; review drops it if the look was cancelled
+      }
+      if (!v.holds && settles(v.evidence, note, later)) {
+        add({ k: "stale", line: note.line, why: v.why, evidence: v.evidence, version: PROMPT_VERSION });
         return false;
       }
     }

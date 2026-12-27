@@ -30,8 +30,8 @@ export type Rec =
   | { k: "how"; key: string; how: How }
   | { k: "mark"; key: string; mark: Mark }
   | { k: "reviewed"; upTo: string }
-  /** A drafted note the later turns had already settled: kept for the record, never shown. */
-  | { k: "stale"; line: string; why: string; version: string };
+  /** A drafted note the later turns had already settled: kept for the record, never shown. `evidence` is the quote that dropped it; older records have none. */
+  | { k: "stale"; line: string; why: string; evidence?: string; version: string };
 
 export type State = {
   log: Thought[];

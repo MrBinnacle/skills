@@ -146,8 +146,10 @@ describe("grounded", () => {
   });
 });
 
-test("parseRecheck: only an explicit holds:false drops a note", () => {
-  expect(parseRecheck('{"holds": false, "why": "fixed"}')).toEqual({ holds: false, why: "fixed" });
+test("parseRecheck: only an explicit holds:false with a quote can drop a note", () => {
+  expect(parseRecheck('{"holds": false, "why": "fixed", "evidence": "I fixed the test"}')).toEqual({ holds: false, why: "fixed", evidence: "I fixed the test" });
+  expect(parseRecheck('{"holds": false, "why": "fixed"}').holds).toBe(true);
+  expect(parseRecheck('{"holds": false, "evidence": "  "}').holds).toBe(true);
   expect(parseRecheck('{"holds": true}').holds).toBe(true);
   expect(parseRecheck("garbage").holds).toBe(true);
   expect(parseRecheck('{"holds": "no"}').holds).toBe(true);
