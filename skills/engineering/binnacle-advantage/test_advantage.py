@@ -352,7 +352,7 @@ class Advantage(unittest.TestCase):
     def test_a_line_between_breaking_and_its_list_does_not_take_the_mark_away(self):
         for notes in ("**Breaking:**\n\nYou must change these:\n\n- One\n- Two", "Breaking changes:\n\nYou must change these:\n- One\n- Two",
                       "**Breaking:**\n- One\n\nAlso these:\n- Two", "**Breaking**\n\n**CLI**\n- One\n\n**API**\n- Two", "Breaking changes:\n- One\n\n**API**\n- Two",
-                      "**Breaking:**\n\n```sh\nrun --x\n```\n\n- One\n- Two"):
+                      "**Breaking:**\n\n```sh\nrun --x\n```\n\n- One\n- Two", "**Breaking:**\n```\nrun --x\n```\n- One\n- Two"):
             with self.subTest(notes):
                 self.assertLessEqual({"One", "Two"}, set(self.rest(notes + "\n\n### Fixed\n\n- Tidy the help text")))
                 self.assertIn("1 marked", self.run_tool("mark", "demo", self.ids()["One"], "irrelevant", "read"))
@@ -371,10 +371,11 @@ class Advantage(unittest.TestCase):
                 self.assertEqual(len(texts), 3 if block.startswith("- ") else 2)
                 self.assertIn("NOT CHECKED: 1.0.5 stands in a code block", self.listed)
         self.entries("## 1.1.0\n\n- Added a thing:\n\n  ```sh\n  run\n  ```\n")
+        self.assertEqual(self.entries("## 1.1.0\n\nWrite this:\n```\nhooks:\n  - run\n\nmore: {\n}\n```\n"), [("1.1.0", "Write this", "``` hooks: - run more: { } ```")])
         self.assertNotIn("code block", self.listed)  # control: an ordinary block needs no remark
 
     def test_a_code_block_with_no_end_hides_no_release(self):
-        for after in ("", "- Then\n\n```js\nrun()\n```\n", "- Then\n\n```\nrun()\n```\n"):
+        for after in ("", "- Then\n\n```js\nrun()\n```\n", "- Then\n\n```\nrun()\n```\n", "- Then\n\n```js\nrun()\n"):
             with self.subTest(after):
                 found = self.entries(f"## 1.2.0\n\n- Added a thing:\n\n```sh\nrun --x\n\n- Second\n\n## 1.1.0\n\n- Removed `--foo-bar`\n{after}")
                 self.assertIn(("1.1.0", "", "Removed `--foo-bar`"), found)
@@ -383,7 +384,7 @@ class Advantage(unittest.TestCase):
 
     def test_an_ordinary_entry_is_still_settled_with_the_rest(self):
         for notes in ("### Changed\n\n- The help text is shorter", "- Fixed the help breaking long lines", "### Non-breaking changes\n\n- Tidy the help text",
-                      "- A non-breaking change to the help", "**Breaking:**\n- Gone\n\n**Fixed:**\n- Tidy the help text", "Breaking changes:\n- Gone\n\nOther changes:\n- Tidy the help text", "The help text is shorter."):
+                      "- A non-breaking change to the help", "**Breaking:**\n- Gone\n\n**Fixed:**\n- Tidy the help text", "**Breaking:**\n\nYou must change this:\n- Gone\n\n**Fixed:**\n- Tidy the help text", "Breaking changes:\n- Gone\n\nOther changes:\n- Tidy the help text", "The help text is shorter."):
             with self.subTest(notes):
                 left = [text for text in self.rest(notes) if text != "Gone"]
                 self.assertEqual(left, [])
@@ -905,6 +906,7 @@ Source: https://code.claude.com/docs/en/changelog
             ("notes.md", "claude is a tool. Run other --output-format json.\n"),
             ("run.json", '{"claude": 1, "other": "other --output-format json"}\n'),
             ("run.sh", "claude -p 'x' & other --output-format json\n"),
+            ("run.sh", "true >& claude --output-format json\n"),
             ("run.sh", "true &> claude --output-format json\n"),
             ("run.sh", "TOOL=claude other --output-format json\n"),
             ("run.sh", "TOOL='/usr/bin/claude' other --output-format json\n"),

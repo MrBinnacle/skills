@@ -228,11 +228,9 @@ def parse(text: str) -> list[dict]:
     for n, line in enumerate(lines):
         if n in code and not line.strip():
             continue
-        leads = current and prose and re.search(r":[*_\s]*$|^\*\*[^*]+\*\*$", current["text"])
+        leads = current and prose and not re.search("```|~~~", current["text"]) and re.search(r":[*_\s]*$|^\*\*[^*]+\*\*$", current["text"])
         heading, mark, indent = HEADING.match(line), re.match(r"(##+|#(?=\s))\s*(.*)", line), len(line) - len(line.lstrip())
         bullet = re.match(r"[-*+]\s+\S", line.strip()) and indent <= (depth if current and not prose else 3)  # deeper ones are parts of it
-        if n in code and version:
-            heading = mark = bullet = None
         if n in code and (not version or current and not leads):
             if current:
                 current["text"] += " " + line.strip()
@@ -243,7 +241,6 @@ def parse(text: str) -> list[dict]:
             trail, current = [t for t in trail if t[0] < len(mark[1])] + [(len(mark[1]), mark[2].strip("# "))], None
             if version:
                 heads[version].append(trail[-1][1])
-            led = False
         elif not line.strip():
             gap = True
             continue
@@ -254,8 +251,9 @@ def parse(text: str) -> list[dict]:
         else:
             if leads:
                 kind = 7 if current["text"].endswith(("**", "**:")) else 8
-                last = max((at for at, t in enumerate(trail) if t[0] == kind or t[0] == 8 and not BREAKING.search(t[1])), default=len(trail))
-                trail = trail[:len(trail) if led else last] + [(kind, current["text"].strip("*_: "))]
+                # It replaces the last of its own kind. A bold one also replaces a plain one, unless that says breaking.
+                own = [at for at, t in enumerate(trail) if t[0] == kind] or [at for at, t in enumerate(trail) if t[0] == 8 and not BREAKING.search(t[1])]
+                trail = trail[:own[-1] if own and not led else len(trail)] + [(kind, current["text"].strip("*_: "))]
                 changes.pop()
             led = bool(leads)
             current = {"version": version, "section": " / ".join(title for _, title in trail), "text": line.strip()[1 if bullet else 0:].strip()}
