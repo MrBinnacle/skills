@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { type Snapshot, snapshotPacket, validateFilled } from "./close";
@@ -198,5 +198,168 @@ describe("branch store: the bytes committed are the bytes validated", () => {
     expect(published.message).toContain("stray.md");
     expect(await refExists(root, `refs/heads/${REF}`)).toBe(false);
     expect(await refExists(bare, `refs/heads/${REF}`)).toBe(false);
+  }, SLOW);
+});
+
+describe("branch store: a packet reaches only its own project's repository", () => {
+  const worktreeOf = (root: string) => join(root, "var", "session-log-worktree");
+  const at = (worktree: string) => config({ store: { kind: "branch", ref: REF, worktree } });
+  const attempt = (root: string, cfg: PacketConfig) => snapshotPacket({ repoRoot: root, config: cfg, objective: "x", exec: nodeExec });
+  const publish = (root: string, cfg: PacketConfig, snap: Snapshot) =>
+    publishPacket({ repoRoot: root, config: cfg, path: snap.path, text: readFileSync(snap.path, "utf-8"), exec: nodeExec });
+  const packetsIn = (dir: string) => readdirSync(dir).filter((name) => name.endsWith(".md"));
+
+  /** Project B with a store of its own, holding one pushed packet. */
+  async function otherProject() {
+    const { root } = await makeRepo("another project");
+    const bare = await makeRemote(root);
+    const snap = await close(root, config());
+    await publish(root, config(), snap);
+    return { root, bare, worktree: worktreeOf(root), tip: await git(bare, "rev-parse", REF), names: packetsIn(worktreeOf(root)) };
+  }
+
+  test("another project's store with the same branch name is refused before a packet is written there", async () => {
+    const b = await otherProject();
+    const { root } = await makeRepo();
+    const bare = await makeRemote(root);
+    const result = await attempt(root, at(b.worktree));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("belongs to another repository");
+    expect(packetsIn(b.worktree)).toEqual(b.names);
+    expect(await git(b.bare, "rev-parse", REF)).toBe(b.tip);
+
+    // Control: the same project with a path of its own publishes to its own origin and to no other.
+    const own = at(join(root, "var", "own-store"));
+    const snap = await close(root, own);
+    expect((await publish(root, own, snap)).status).toBe("pushed");
+    expect(await git(bare, "ls-tree", "--name-only", REF)).toBe(basename(snap.path));
+    expect(await git(b.bare, "rev-parse", REF)).toBe(b.tip);
+  }, SLOW);
+
+  test("a store swapped for another project's between close and publish is refused; nothing is committed or pushed", async () => {
+    const b = await otherProject();
+    const { root } = await makeRepo();
+    const bare = await makeRemote(root);
+    const snap = await close(root, config());
+    const text = readFileSync(snap.path, "utf-8");
+    renameSync(worktreeOf(root), `${worktreeOf(root)}-moved`);
+    await git(b.root, "worktree", "move", b.worktree, worktreeOf(root));
+    writeFileSync(snap.path, text);
+    const published = await publish(root, config(), snap);
+    expect(published.status).toBe("refused");
+    expect(published.message).toContain("belongs to another repository");
+    expect(await git(b.root, "rev-parse", REF)).toBe(b.tip);
+    expect(await git(b.bare, "rev-parse", REF)).toBe(b.tip);
+    expect(await refExists(bare, `refs/heads/${REF}`)).toBe(false);
+  }, SLOW);
+
+  test("a store that starts to push elsewhere after the commit is not pushed", async () => {
+    const b = await otherProject();
+    const { root } = await makeRepo();
+    const bare = await makeRemote(root);
+    await git(root, "config", "extensions.worktreeConfig", "true");
+    // Another machine's packet is on origin, so the first push is refused and publish retries after a rebase.
+    const other = await cloneRepo(bare);
+    const chain = config({ chain: true });
+    const snap = await close(root, chain);
+    await publish(other, chain, await close(other, chain, 1));
+    const tip = await git(bare, "rev-parse", REF);
+    for (const step of ["commit", "rebase"]) {
+      const redirect: Exec = async (command, args, options) => {
+        const result = await nodeExec(command, args, options);
+        if (args[0] === step) await git(worktreeOf(root), "config", "--worktree", "remote.origin.pushurl", b.bare);
+        return result;
+      };
+      const next = step === "commit" ? snap : await close(root, chain, 2);
+      const published = await publishPacket({ repoRoot: root, config: chain, path: next.path, exec: redirect });
+      expect(published.status).toBe("unpushed");
+      expect(published.message).toContain("different origin");
+      expect(await git(b.bare, "rev-parse", REF)).toBe(b.tip);
+      expect(await git(bare, "rev-parse", REF)).toBe(tip);
+      await git(worktreeOf(root), "config", "--worktree", "--unset", "remote.origin.pushurl");
+    }
+  }, SLOW);
+
+  test("a store on another branch is refused at publish, before the commit", async () => {
+    const { root } = await makeRepo();
+    const bare = await makeRemote(root);
+    const snap = await close(root, config());
+    await git(worktreeOf(root), "checkout", "-q", "--orphan", "other");
+    const published = await publish(root, config(), snap);
+    expect(published.status).toBe("refused");
+    expect(published.message).toContain("is on other, not session-log");
+    expect(await refExists(bare, `refs/heads/${REF}`)).toBe(false);
+  }, SLOW);
+
+  test("a private clone of this project, on a branch of the same name, is not its store", async () => {
+    const { root } = await makeRepo();
+    const bare = await makeRemote(root);
+    await publish(root, config(), await close(root, config()));
+    const tip = await git(bare, "rev-parse", REF);
+    writeFileSync(join(root, "next"), "x");
+    await git(root, "add", "next");
+    await git(root, "commit", "-qm", "next");
+    const clone = await cloneRepo(bare);
+    await git(clone, "checkout", "-q", REF);
+    const result = await attempt(root, at(clone));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("belongs to another repository");
+    expect(await git(bare, "rev-parse", REF)).toBe(tip);
+  }, SLOW);
+
+  test("a copy of the store's directory is not the registered worktree", async () => {
+    const { root } = await makeRepo();
+    await makeRemote(root);
+    await publish(root, config(), await close(root, config()));
+    writeFileSync(join(root, "next"), "x");
+    await git(root, "add", "next");
+    await git(root, "commit", "-qm", "next");
+    const copy = join(root, "var", "copy");
+    cpSync(worktreeOf(root), copy, { recursive: true });
+    const result = await attempt(root, at(copy));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("not a registered worktree");
+  }, SLOW);
+
+  test("a store whose own push address differs from the project's is refused before a packet is written", async () => {
+    const b = await otherProject();
+    const { root } = await makeRepo();
+    await makeRemote(root);
+    await publish(root, config(), await close(root, config()));
+    writeFileSync(join(root, "next"), "x");
+    await git(root, "add", "next");
+    await git(root, "commit", "-qm", "next");
+    const before = packetsIn(worktreeOf(root));
+    await git(root, "config", "extensions.worktreeConfig", "true");
+    await git(worktreeOf(root), "config", "--worktree", "remote.origin.pushurl", b.bare);
+    const result = await attempt(root, config());
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("different origin");
+    expect(packetsIn(worktreeOf(root))).toEqual(before);
+    expect(await git(b.bare, "rev-parse", REF)).toBe(b.tip);
+
+    // Control: with the same address again, the same store accepts the next packet.
+    await git(worktreeOf(root), "config", "--worktree", "--unset", "remote.origin.pushurl");
+    expect((await publish(root, config(), await close(root, config(), 5))).status).toBe("pushed");
+  }, SLOW);
+
+  test("a relative origin, which git resolves against the store's own directory, is refused; the absolute one is pushed", async () => {
+    const { root } = await makeRepo();
+    const bare = await makeRemote(root);
+    // From the project `../<name>` is its origin. From the store it names a directory inside the project.
+    await git(root, "remote", "set-url", "origin", `../${basename(bare)}`);
+    const decoy = join(root, "var", basename(bare));
+    mkdirSync(decoy, { recursive: true });
+    await git(decoy, "init", "-q", "--bare");
+    writeFileSync(join(root, ".git", "info", "exclude"), "/var/\n");
+    const result = await attempt(root, config());
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("absolute origin URL");
+    expect(await refExists(decoy, `refs/heads/${REF}`)).toBe(false);
+
+    await git(root, "remote", "set-url", "origin", bare);
+    expect((await publish(root, config(), await close(root, config()))).status).toBe("pushed");
+    expect(await refExists(bare, `refs/heads/${REF}`)).toBe(true);
+    expect(await refExists(decoy, `refs/heads/${REF}`)).toBe(false);
   }, SLOW);
 });

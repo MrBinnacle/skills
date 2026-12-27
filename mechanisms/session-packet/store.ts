@@ -3,8 +3,8 @@
  * each packet to an orphan branch through a private worktree and pushes it to origin, so a packet
  * reaches the next machine without entering the code history. No Pi imports.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { publishScan } from "./packet";
 import { dirPackets, type Exec, type ExecResult, git, isInsideRelative, networkGit, type StoredPacket } from "./repo";
 import type { PacketConfig } from "./settings";
@@ -106,16 +106,69 @@ async function excludeLocally(exec: Exec, repoRoot: string, worktree: string): P
   appendFileSync(file, `${current && !current.endsWith("\n") ? "\n" : ""}${line}\n`);
 }
 
+type BranchStore = Extract<ResolvedStore, { kind: "branch" }>;
+
+/** The path as the filesystem spells it, so two spellings of one directory compare equal. */
+function real(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+/**
+ * Where a push to origin from `cwd` goes. Git resolves a relative URL against the worktree it runs
+ * in, so the same setting can name one repository from the project and another from the store.
+ */
+async function pushUrls(exec: Exec, cwd: string): Promise<string[]> {
+  const result = await run(exec, cwd, "remote", "get-url", "--push", "--all", "origin");
+  if (result.code !== 0) return [];
+  const local = (url: string) => !isAbsolute(url) && !/^[^/\\]*:/.test(url);
+  return result.stdout.split(/\r?\n/).filter(Boolean).map((url) => (local(url) ? real(resolve(cwd, url)) : url));
+}
+
+/**
+ * Why `worktree` is not this project's own store, or undefined when it is. A branch name is not an
+ * identity: another project's store, or a private clone, can sit at the configured path on a branch
+ * of the same name, and the packet would then be committed and pushed there. The worktree must be
+ * registered in this repository on the store branch, share its git directory, and push where this
+ * project pushes.
+ */
+async function storeMismatch(exec: Exec, repoRoot: string, store: BranchStore): Promise<string | undefined> {
+  const { ref, worktree } = store;
+  const branch = (await run(exec, worktree, "branch", "--show-current")).stdout.trim();
+  if (branch !== ref) return `the branch store worktree ${worktree} is on ${branch || "a detached HEAD"}, not ${ref}`;
+  const commonDir = async (cwd: string) => {
+    const result = await run(exec, cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    return result.code === 0 ? real(result.stdout.trim()) : undefined;
+  };
+  const [own, theirs] = [await commonDir(repoRoot), await commonDir(worktree)];
+  if (!own || own !== theirs) {
+    return `the branch store worktree ${worktree} belongs to another repository (${theirs ?? "unreadable"}), not to this project's (${own ?? "unreadable"}). ` +
+      "Point sessionPacket.store.worktree at a path of this project's own";
+  }
+  const listed = (await git(exec, repoRoot, "worktree", "list", "--porcelain")).split(/\r?\n/)
+    .flatMap((line) => (line.startsWith("worktree ") ? [real(line.slice("worktree ".length))] : []));
+  if (!listed.includes(real(worktree))) return `the branch store worktree ${worktree} is not a registered worktree of this repository`;
+  const [project, private_] = [await pushUrls(exec, repoRoot), await pushUrls(exec, worktree)];
+  if (project.join("\n") !== private_.join("\n")) {
+    return `a push from the branch store worktree ${worktree} goes to a different origin than a push from this project does. ` +
+      "Give both the same absolute origin URL";
+  }
+  return undefined;
+}
+
 /**
  * Make the store's private worktree if it is absent: from the local store branch, else from
- * origin's, else as a new orphan branch. An existing worktree must be on the store branch.
+ * origin's, else as a new orphan branch. Throws unless the worktree is this project's own store.
  */
-export async function ensureStoreWorktree(args: { repoRoot: string; store: Extract<ResolvedStore, { kind: "branch" }>; exec: Exec }): Promise<void> {
+export async function ensureStoreWorktree(args: { repoRoot: string; store: BranchStore; exec: Exec }): Promise<void> {
   const { repoRoot, store, exec } = args;
   const { ref, worktree } = store;
   if (existsSync(join(worktree, ".git"))) {
-    const branch = (await run(exec, worktree, "branch", "--show-current")).stdout.trim();
-    if (branch !== ref) throw new Error(`the branch store worktree ${worktree} is on ${branch || "a detached HEAD"}, not ${ref}`);
+    const wrong = await storeMismatch(exec, repoRoot, store);
+    if (wrong) throw new Error(wrong);
     return;
   }
   await requireOrphanCapableGit(exec, repoRoot);
@@ -126,6 +179,8 @@ export async function ensureStoreWorktree(args: { repoRoot: string; store: Extra
   else if (await refExists(exec, repoRoot, `refs/remotes/origin/${ref}`)) {
     await git(exec, repoRoot, "worktree", "add", "-q", "--track", "-b", ref, worktree, `origin/${ref}`);
   } else await git(exec, repoRoot, "worktree", "add", "-q", "--orphan", "-b", ref, worktree);
+  const wrong = await storeMismatch(exec, repoRoot, store);
+  if (wrong) throw new Error(wrong);
 }
 
 export interface PublishResult {
@@ -138,7 +193,8 @@ export interface PublishResult {
  * Commit an accepted packet to the store branch and push it. The bytes committed are the bytes
  * validated: the blob is written first, compared with `text` (the bytes produce mode accepted),
  * scanned, and only then staged, and the commit is refused unless the staged set is exactly that
- * one file. A failed push never refuses; a non-fast-forward is resolved by fetch and rebase, which
+ * one file. The worktree is checked again here, before anything is written and before each push,
+ * because it can be moved or replaced after the close made it. A failed push never refuses; a non-fast-forward is resolved by fetch and rebase, which
  * cannot conflict because every packet file name is unique.
  */
 export async function publishPacket(args: {
@@ -156,6 +212,8 @@ export async function publishPacket(args: {
   const name = basename(args.path);
   const refuse = (why: string): PublishResult => ({ status: "refused", message: `refusing to commit ${name} to ${ref}: ${why}` });
 
+  const wrong = await storeMismatch(exec, args.repoRoot, store);
+  if (wrong) return refuse(`${wrong}. Nothing was committed or pushed.`);
   const blob = await git(exec, worktree, "hash-object", "-w", "--", name);
   const bytes = (await run(exec, worktree, "cat-file", "blob", blob)).stdout;
   if (args.text !== undefined && bytes !== args.text) {
@@ -177,10 +235,13 @@ export async function publishPacket(args: {
   if (commit.code !== 0) return { status: "failed", message: `store commit of ${name} failed: ${firstLine(commit)}` };
 
   const push = () => networkGit(exec, worktree, "push", "--no-verify", "-q", "-u", "origin", `refs/heads/${ref}:refs/heads/${ref}`);
+  const moved = () => storeMismatch(exec, args.repoRoot, store);
   const unpushed = (why: string): PublishResult => ({
     status: "unpushed",
     message: `packet ${name} committed to ${ref} but unpushed: ${why}. The next open reports it unpushed; push ${ref} when origin is reachable.`,
   });
+  let elsewhere = await moved();
+  if (elsewhere) return unpushed(elsewhere);
   const first = await push();
   if (first.code === 0) return { status: "pushed", message: `packet ${name} committed to ${ref} and pushed to origin` };
   const fetchNote = await fetchStore(exec, worktree, ref);
@@ -190,6 +251,8 @@ export async function publishPacket(args: {
     await run(exec, worktree, "rebase", "--abort");
     return unpushed(`rebase onto origin/${ref} failed: ${firstLine(rebase)}`);
   }
+  elsewhere = await moved();
+  if (elsewhere) return unpushed(elsewhere);
   const second = await push();
   if (second.code !== 0) return unpushed(firstLine(second));
   return { status: "pushed", message: `packet ${name} committed to ${ref} and pushed to origin after fetch and rebase onto origin/${ref}` };
