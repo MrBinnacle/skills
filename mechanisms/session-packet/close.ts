@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { latestPacketId } from "./chain";
+import { treeDigest } from "./digest";
 import { END, extract, type Manifest, SCAFFOLD_MARKER, START } from "./packet";
 import { type Exec, git, identityDrift, repoIdentity, statusPorcelain, unclaimedHeadErrors, validateCloseCommit, validateUnclaimedHead } from "./repo";
 import type { PacketConfig } from "./settings";
@@ -98,6 +99,7 @@ export async function snapshotPacket(args: {
   }
 
   const head = await git(exec, repoRoot, "rev-parse", "HEAD");
+  const statusText = await statusPorcelain(exec, repoRoot, statusExcludes(config));
   const measured = {
     packet_id: packetId,
     created_at: utcIso(now),
@@ -106,7 +108,9 @@ export async function snapshotPacket(args: {
       root: repoRoot,
       branch: await git(exec, repoRoot, "branch", "--show-current"),
       head,
-      status_porcelain: await statusPorcelain(exec, repoRoot, statusExcludes(config)),
+      status_porcelain: statusText,
+      // `git status` reads the same after a second edit to a changed file; the digest does not.
+      ...(statusText ? { tree_digest: (await treeDigest(exec, repoRoot, statusExcludes(config))).value } : {}),
     },
     tests: results.map((r) => ({ command: r.command, exit_code: r.exit_code, status: r.status, observed_at: observedAt, head })),
   };

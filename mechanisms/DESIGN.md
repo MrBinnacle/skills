@@ -85,7 +85,9 @@ The gate cuts a shell command into segments at its control operators (`&&`, `||`
 `;`, `&`, newline) after blanking quoted text, and tests each `checkCommands` pattern against each
 segment. A matching segment counts as a passing check only when no `||` comes before it and only
 `&&` comes after it: Pi runs `bash -c` without `pipefail`, so `npm test | tail`, `npm test; echo`
-or `npm test || true` exits 0 when the tests fail. The default patterns start with `^`, so the
+or `npm test || true` exits 0 when the tests fail. A command that ends the shell first, such as
+`exit 0`, also discredits what follows it, behind `if`, `then`, `do` and the like as well: in
+`if true; then exit 0; fi; npm test` the tests never run. The default patterns start with `^`, so the
 tool must be the segment's command word and `echo npm test` is not a check. The name must also end
 there: `npm run test:unit` is a check, `make test-fixtures` and `npm run check-in` are not. A passing
 check covers the edits recorded before it started, so an edit that lands while it runs stays

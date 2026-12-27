@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import os
+import posixpath
 import re
 import signal
 import stat
@@ -38,6 +39,9 @@ CONFIG_KEYS = (
     "close_commit", "wake_conditions", "receiver_check_cache",
 )
 SCAFFOLD_MARKER = "__REQUIRED__"
+TREE_DIGEST = re.compile(r"v1:[0-9a-f]{64}")
+# Bytes one tree digest reads. A file that does not fit is held by its size and modification time.
+DIGEST_LIMIT = 256 * 1024 * 1024
 # A commit's own id, whole or shortened. A name such as HEAD moves to other commits.
 COMMIT_ID = re.compile(r"[0-9a-fA-F]{7,64}")
 PLACEHOLDER_TOKENS = ("TODO", "TBD")
@@ -179,6 +183,182 @@ def identity_drift(entry: RepoIdentity, final: RepoIdentity) -> list[str]:
         f"branch {entry[1]!r} -> {final[1]!r}. A probe or check changed it, so "
         "no verdict binds to one revision."
     ]
+
+
+# Asks git for its index and its lists of names only: that runs no clean filter, diff driver or
+# fsmonitor hook and writes no index.
+QUIET_GIT = ("git", "--no-optional-locks", "-c", "core.fsmonitor=false")
+ESCAPES = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
+
+
+def tree_excludes(repo_root: Path, *paths) -> list[str]:
+    """`paths` inside the repository, relative to its root with forward slashes."""
+    excludes = []
+    for path in paths:
+        try:
+            relative = Path(os.path.relpath(repo_root / path, repo_root)).as_posix()
+        except ValueError:  # another drive
+            continue
+        if relative != "." and relative.split("/")[0] != "..":
+            excludes.append(relative)
+    return excludes
+
+
+def status_porcelain(repo_root: Path, excludes: list[str] = []) -> str:
+    """`git status --porcelain` without the packets: a packet must not make itself stale."""
+    pathspec = ["--", ":/", *(f":(exclude,literal){path}" for path in excludes)] if excludes else []
+    result = subprocess.run(
+        [*QUIET_GIT, "status", "--porcelain", *pathspec], cwd=repo_root, capture_output=True,
+        encoding="utf-8", errors="replace",
+    )
+    if result.returncode != 0:
+        raise PacketError(result.stderr.strip() or "git status failed")
+    return result.stdout.rstrip()
+
+
+def _git_lines(top: Path, *args: str) -> list[bytes]:
+    result = subprocess.run([*QUIET_GIT, *args], cwd=top, capture_output=True)
+    if result.returncode != 0:
+        raise PacketError(result.stderr.decode("utf-8", "replace").strip() or f"git {args[0]} failed")
+    return [line for line in result.stdout.split(b"\n") if line]
+
+
+def _name_bytes(printed: bytes) -> bytes:
+    """The bytes of a name as git prints it: a name with odd characters is quoted, with escapes."""
+    if not printed.startswith(b'"'):
+        return printed
+    raw = re.sub(
+        r"\\([0-7]{3}|.)",
+        lambda m: chr(int(m[1], 8)) if len(m[1]) == 3 else ESCAPES.get(m[1], m[1]),
+        printed[1:-1].decode("latin-1"),
+    )
+    return raw.encode("latin-1")
+
+
+class TreeDigest:
+    """One hash over what `git status` cannot tell apart: the bytes behind each path it names.
+
+    The same tree gives the same value in mechanisms/session-packet/digest.ts; both are tested
+    against fixture-tree-digest.md. Every tracked file is read, not only the ones git calls
+    modified: without its filters git cannot say which those are.
+
+    `value` is the digest, `files` every file on disk that went in with the time its content or mode
+    last changed, and `unread` counts the files held by size and time only.
+    """
+
+    def __init__(self, repo_root: Path, excludes: list[str] = [], limit: int | None = None):
+        self.left = DIGEST_LIMIT if limit is None else limit
+        self.unread = 0
+        self.files: list[tuple[str, float]] = []
+        self.value = self._digest(repo_root, excludes, self.files)
+
+    def _digest(self, repo_root: Path, excludes: list[str], files: list[tuple[str, float]]) -> str:
+        top = Path(git(repo_root, "rev-parse", "--show-toplevel"))
+        prefix = git(repo_root, "rev-parse", "--show-prefix")
+        skipped = [os.fsencode(posixpath.normpath(posixpath.join(prefix, path))) for path in excludes]
+
+        def kept(name: bytes) -> bool:
+            return not any(name == path or name.startswith(path + b"/") for path in skipped)
+
+        total = hashlib.sha256()
+        paths: set[bytes] = set()
+        submodules: set[bytes] = set()
+        for line in _git_lines(top, "ls-files", "-s"):
+            entry, _, printed = line.partition(b"\t")
+            name = _name_bytes(printed)
+            if not kept(name):
+                continue
+            total.update(entry + b" " + name + b"\0")
+            paths.add(name)
+            if entry.startswith(b"160000 "):
+                submodules.add(name)
+        for line in _git_lines(top, "ls-files", "-o", "--exclude-standard"):
+            name = _name_bytes(line).removesuffix(b"/")
+            if kept(name):
+                paths.add(name)
+        total.update(b"\0")
+        for name in sorted(paths):
+            shown = name.decode("utf-8", "replace")
+            path = os.fsencode(top) + b"/" + name
+            try:
+                try:
+                    found = os.lstat(path)
+                except (FileNotFoundError, NotADirectoryError):
+                    held = "missing"
+                else:
+                    held = self._held(path, found, name in submodules)
+                    files.append((shown, max(found.st_mtime, found.st_ctime)))
+            except OSError as exc:
+                raise PacketError(f"cannot read {shown}, so a later change to it could not be seen: {exc}") from exc
+            total.update(name + b"\0" + held.encode("ascii") + b"\0")
+        return "v1:" + total.hexdigest()
+
+    def _held(self, path: bytes, found: os.stat_result, is_submodule: bool) -> str:
+        mode = found.st_mode
+        if stat.S_ISDIR(mode):
+            if not is_submodule or not os.path.exists(path + b"/.git"):
+                return "directory"
+            root = Path(os.fsdecode(path))
+            head = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD"], cwd=root, capture_output=True, text=True)
+            return f"submodule {head.stdout.strip()} {self._digest(root, [], [])}"
+        if stat.S_ISLNK(mode):
+            return "link " + hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
+        if not stat.S_ISREG(mode):
+            return "other"
+        # Git's own rule, the owner's bit. Windows has no such bit, and its runtimes invent different ones.
+        kind = "executable" if os.name != "nt" and mode & 0o100 else "file"
+        if found.st_size > self.left:
+            self.unread += 1
+            return f"{kind} unread {found.st_size} {found.st_mtime_ns // 1_000_000}"
+        self.left -= found.st_size
+        with open(path, "rb") as handle:
+            return f"{kind} {hashlib.sha256(handle.read()).hexdigest()}"
+
+
+def measure_tree(repo_root: Path, packet_dir) -> dict[str, str]:
+    """The manifest fields that record uncommitted work. A clean tree needs no digest."""
+    excludes = tree_excludes(repo_root, packet_dir)
+    status = status_porcelain(repo_root, excludes)
+    if not status:
+        return {"status_porcelain": ""}
+    return {"status_porcelain": status, "tree_digest": TreeDigest(repo_root, excludes).value}
+
+
+def compare_tree(data: dict, repo_root: Path, excludes: list[str]) -> tuple[list[str], list[str]]:
+    """Refuse a packet whose uncommitted content is not the tree's. Returns (errors, notes)."""
+    expected = data.get("repository", {})
+    recorded = str(expected.get("status_porcelain") or "").strip()
+    status = status_porcelain(repo_root, excludes)
+    # Up to v4.4.1 the packet directory was not left out of the recorded text.
+    if recorded not in (status.strip(), status_porcelain(repo_root).strip()):
+        return [f"status drift: packet={recorded!r} current={status.strip()!r}"], []
+    if not status:
+        return [], []
+    if "tree_digest" not in expected:
+        return [], ["this packet has no tree_digest, so a later edit to a file that was already "
+                    "changed at the close cannot be seen"]
+    if not TREE_DIGEST.fullmatch(str(expected["tree_digest"])):
+        return [], []  # validate_structure refuses it
+    now = TreeDigest(repo_root, excludes)
+    notes = [
+        f"{now.unread} file(s) were compared by size and modification time only: tree_digest reads "
+        f"at most {DIGEST_LIMIT // 1024 // 1024} MB"
+    ] if now.unread else []
+    if now.value == expected["tree_digest"]:
+        return [], notes
+    created = str(data.get("created_at"))
+    try:
+        # A time in whole seconds was cut off, so count from the end of that second: name no innocent file.
+        since = datetime.fromisoformat(created.replace("Z", "+00:00")).timestamp() + ("." not in created)
+    except ValueError:
+        since = float("inf")
+    names = [name for name, changed in now.files if changed >= since]
+    more = f" and {len(names) - 5} more" if len(names) > 5 else ""
+    named = f" Files written since then: {', '.join(names[:5])}{more}." if names else ""
+    return [
+        "tree drift: the uncommitted content is not what it was when the packet was written."
+        f"{named} Put it back, or close again."
+    ], notes
 
 
 def load_json(text: str):
@@ -459,6 +639,10 @@ def validate_structure(data: dict, text: str) -> list[str]:
     for key in ("root", "branch", "head", "status_porcelain"):
         if key not in repo:
             errors.append(f"missing repository field: {key}")
+    if "tree_digest" in repo and not (
+        isinstance(repo["tree_digest"], str) and TREE_DIGEST.fullmatch(repo["tree_digest"])
+    ):
+        errors.append("repository.tree_digest must be `v1:` and 64 hex digits")
     next_action = data.get("next_action", {})
     for key in ("task", "purpose"):
         if not nonempty(next_action.get(key)):
@@ -526,9 +710,9 @@ def validate_recorded_checks(data: dict) -> list[str]:
 
 def validate_repository(
     data: dict, repo_root: Path, allowed_commands: set[str] | None = None,
-    entry_identity: RepoIdentity | None = None,
+    entry_identity: RepoIdentity | None = None, excludes: list[str] | None = None,
 ) -> tuple[list[str], list[str]]:
-    """Check the packet's branch, HEAD and claim probes against the tree.
+    """Check the packet's branch, HEAD, uncommitted content and claim probes against the tree.
 
     With `entry_identity`, probing stops at the first command probe that ends
     away from it (MRB-350, MRB-372): a later probe could put the tree back and
@@ -544,6 +728,10 @@ def validate_repository(
         errors.append(f"stale HEAD: packet={expected.get('head')} current={current_head}")
     if expected.get("branch") != current_branch:
         errors.append(f"branch drift: packet={expected.get('branch')} current={current_branch}")
+    if expected.get("head") == current_head:
+        tree_errors, tree_notes = compare_tree(data, repo_root, excludes or [])
+        errors.extend(tree_errors)
+        notes.extend(tree_notes)
     for claim in data.get("claims", []):
         if claim.get("status") != "verified":
             continue
@@ -984,8 +1172,10 @@ def main() -> int:
         if malformed:
             pass  # claims and tests in the wrong container cannot be read, so nothing could check them
         elif args.repo_root:
+            root = args.repo_root.resolve()
+            excludes = tree_excludes(root, (config or {}).get("packet_dir") or ".", args.packet.resolve())
             repo_errors, repo_notes = validate_repository(
-                data, args.repo_root.resolve(), trusted_commands(config), entry_identity
+                data, root, trusted_commands(config), entry_identity, excludes
             )
             errors.extend(repo_errors)
             notes.extend(repo_notes)

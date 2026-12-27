@@ -16,12 +16,11 @@ packet opened here) was not tested end to end; the Python fixtures pass the stru
    first. Then `/packet-close` measures that HEAD. The `closeCommit.contains` and unclaimed-HEAD
    refusals enforce this order (with `chain` on, the chain checks replace the unclaimed-HEAD
    refusal). Because no state file exists, `/packet-open` does not return a `state_read`.
-3. **`status_porcelain` is checked.** `validate_packet.py` records it but never compares it. This
-   port compares it with the live tree after trimming whitespace, and a mismatch is `status drift`. The
-   packet directory is excluded from both the recorded value and the compared value
-   (`git status --porcelain -- . ':(exclude)<dir>'`). Without this exclusion, the packet file would
-   make its own packet stale. With a branch store, the store's worktree is excluded too. With
-   `headPolicy: "ancestor"`, the status is compared only while HEAD is unchanged.
+3. **The status text covers a branch store too.** Both tools compare `status_porcelain`, and
+   `tree_digest` when the tree had uncommitted work ([PACKET-FORMAT.md](../../skills/engineering/im-down/PACKET-FORMAT.md),
+   "Uncommitted work"). Both leave out the packet directory, because the packet file would otherwise
+   make its own packet stale. This port also leaves out a branch store's worktree. With
+   `headPolicy: "ancestor"`, both values are compared only while HEAD is unchanged.
 4. **The fill cannot change the measured facts.** In produce mode, validation of the filled packet
    also refuses a change to `packet_id`, `created_at`, `repository` or `tests`. These are the values
    that `/packet-close` measured. With `chain` on, `previous_packet_id` is a measured fact too.
@@ -102,7 +101,7 @@ Every git network call also runs with `-c credential.interactive=never -c core.a
 "core.sshCommand=ssh -o BatchMode=yes"`, so a credential prompt with no terminal to answer it
 fails at once instead of hanging the session. A branch change is a note
 (`branch changed: ...`), not `branch drift`, so a packet closed on a feature branch can be opened on
-main after the merge. While HEAD has moved, `status_porcelain` is not compared, and a note says so.
+main after the merge. While HEAD has moved, `status_porcelain` and `tree_digest` are not compared, and a note says so.
 
 ### `chain: true`
 
@@ -211,6 +210,7 @@ shape as `pi.exec`.
 |---|---|
 | `packet.ts` | Extracts the manifest. Holds the structure, placeholder and recorded-check rules and the always-zero lint. |
 | `repo.ts` | Holds the git assertions (branch, HEAD, porcelain status, path/commit/command probes), the close-commit check, the unclaimed-HEAD check and the shell runner. |
+| `digest.ts` | Holds `tree_digest`: one hash over the uncommitted content, equal to the Python validator's. |
 | `head.ts` | Holds the `ancestor` head policy and the default `gh` squash-merge probe. |
 | `parked.ts` | Holds the receive-mode probes for `parked[]`. |
 | `chain.ts` | Holds the packet chain: the newest packet id and the two-heads note. |

@@ -93,6 +93,11 @@ def main() -> int:
         for report in red:
             print(report, file=sys.stderr)
         return 1
+    try:
+        measured = validator.measure_tree(root, config["packet_dir"])
+    except validator.PacketError as exc:
+        print(f"refusing to write a packet: {exc}", file=sys.stderr)
+        return 1
     packet_dir = root / config["packet_dir"]
     packet_dir.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc)
@@ -103,7 +108,7 @@ def main() -> int:
         "repository": {
             "root": str(root), "branch": git(root, "branch", "--show-current"),
             "head": git(root, "rev-parse", "HEAD"),
-            "status_porcelain": git(root, "status", "--porcelain"),
+            **measured,
         },
         "tests": tests,
         "skills_dispatched": {"source": "model-reported", "items": []},
