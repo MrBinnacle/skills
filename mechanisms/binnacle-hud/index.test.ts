@@ -367,6 +367,7 @@ describe("observer setting", () => {
     writeFileSync(settingsPath(), text);
     const h = harness([NOTE()]);
     await h.emit("session_start");
+    expect(h.notes.filter((n) => n.includes("could not be read, so the observer is off"))).toHaveLength(1);
     await h.turns(REVIEW_EVERY * 2);
     expect(h.requests).toHaveLength(0);
     expect(h.notes.filter((n) => n.includes("could not be read, so the observer is off"))).toHaveLength(1);
@@ -374,6 +375,63 @@ describe("observer setting", () => {
     await h.run("hud", "observer forward");
     await h.turns(REVIEW_EVERY);
     expect(h.requests.length).toBeGreaterThan(0);
+  });
+  test("turning the observer off in one window stops it in every window that is open", async () => {
+    const other = harness([NOTE()]);
+    await other.emit("session_start");
+    const h = harness();
+    await h.emit("session_start");
+    await h.run("hud", "observer off");
+    await other.turns(REVIEW_EVERY * 2);
+    expect(other.requests).toHaveLength(0);
+    await h.run("hud", "observer panel");
+    await other.turns(REVIEW_EVERY);
+    expect(other.requests.length).toBeGreaterThan(0);
+  });
+  test("off in another window during a look: no second paid call, and the note found stays with the person", async () => {
+    const h = harness([NOTE()], {
+      idle: false,
+      duringCall: () => {
+        h.entries.push({ type: "message", id: "later", message: { role: "assistant", content: [{ type: "text", text: "More work." }] } });
+        writeFileSync(settingsPath(), '{"observer":"off"}');
+      },
+    });
+    await h.emit("session_start");
+    await h.run("hud", "observer forward");
+    await h.turns(REVIEW_EVERY);
+    expect(h.requests).toHaveLength(1);
+    expect(h.sent).toHaveLength(0);
+    expect(h.entries.find((e: any) => e.data?.k === "note").data.note.how).toBe("for you only");
+    await h.run("hud", "observer forward");
+  });
+  test("panel in another window during a look: the note found is not forwarded", async () => {
+    const h = harness([NOTE()], { idle: false, duringCall: () => writeFileSync(settingsPath(), '{"observer":"panel"}') });
+    await h.emit("session_start");
+    await h.run("hud", "observer forward");
+    await h.turns(REVIEW_EVERY);
+    expect(h.sent).toHaveLength(0);
+    expect(h.entries.find((e: any) => e.data?.k === "note").data.note.how).toBe("for you only");
+    await h.run("hud", "observer forward");
+  });
+  test("panel in another window: a note waiting here does not ride along with the next message", async () => {
+    const h = harness([NOTE()]);
+    await h.emit("session_start");
+    await h.run("hud", "observer forward");
+    await h.turns(REVIEW_EVERY);
+    const how = () => h.entries.filter((e: any) => e.data?.k === "how").map((e: any) => e.data.how);
+    expect(how()).toEqual([]);
+    writeFileSync(settingsPath(), '{"observer":"panel"}');
+    await h.emit("before_agent_start", { messageType: "user", systemPromptOptions: {} });
+    expect(how()).toEqual(["for you only"]);
+    await h.run("hud", "observer forward");
+  });
+  test("a setting damaged while a window is open stops its observer, and says so once", async () => {
+    const h = harness([NOTE()]);
+    await h.emit("session_start");
+    writeFileSync(settingsPath(), "{");
+    await h.turns(REVIEW_EVERY * 2);
+    expect(h.requests).toHaveLength(0);
+    expect(h.notes.filter((n) => n.includes("could not be read, so the observer is off"))).toHaveLength(1);
   });
   test("a new install, with no settings file, starts in panel with no warning", async () => {
     rmSync(settingsPath(), { force: true });

@@ -369,7 +369,20 @@ export default function (pi: ExtensionAPI) {
     };
   }
 
+  function setMode(next: Mode) {
+    mode = next;
+    // A note still waiting for a message stays with the person once forwarding stops.
+    if (next !== "forward") for (const n of state.notes.filter((x) => x.how === "waits for your next message")) add({ k: "how", key: n.key, how: "for you only" });
+  }
+  /** The setting is shared by every open window, so read it again before each paid call and each forward. */
+  function syncMode(c: ExtensionContext) {
+    const saved = readMode();
+    if (!saved && mode !== "off") c.ui.notify(`Binnacle: the observer setting could not be read, so the observer is off. Nothing is sent for review. Set it again with /hud observer off, panel or forward. File: ${settingsPath()}`, "warning");
+    if ((saved ?? "off") !== mode) setMode(saved ?? "off");
+  }
+
   async function review(c: ExtensionContext) {
+    syncMode(c);
     if (looking || mode === "off" || !c.hasUI || !c.model) return;
     const branch = c.sessionManager.getBranch() as unknown as EntryLike[];
     const look = lookAt(branch);
@@ -410,6 +423,8 @@ export default function (pi: ExtensionAPI) {
       const branch = c.sessionManager.getBranch() as unknown as EntryLike[];
       const turns = serialize(msgs(branch.slice(branch.findIndex((e) => e.id === readUpTo) + 1), branch), TYPE);
       if (!turns.trim()) return true;
+      syncMode(c);
+      if (mode === "off") return true; // turned off in another window: no more paid calls, and the grounded note is still shown
       readUpTo = branch.at(-1)!.id;
       const later = newest(turns, TRANSCRIPT_CHARS);
       let v: ReturnType<typeof parseRecheck>;
@@ -437,6 +452,7 @@ export default function (pi: ExtensionAPI) {
   // A note the agent already stated is for the person only. Otherwise a busy agent gets it
   // before its next model call; an idle one gets it with the person's next message.
   function deliver(c: ExtensionContext, note: Note) {
+    syncMode(c);
     const forward = !note.agentKnows && mode === "forward";
     const steer = forward && !c.isIdle();
     // Saved before Pi gets it, so a note Pi holds always has a record.
@@ -499,11 +515,10 @@ export default function (pi: ExtensionAPI) {
     leaveBranch();
     ctx = c;
     prompts = [];
-    const saved = readMode();
-    mode = saved ?? "off";
-    if (!saved) c.ui.notify(`Binnacle: the observer setting could not be read, so the observer is off. Nothing is sent for review. Set it again with /hud observer off, panel or forward. File: ${settingsPath()}`, "warning");
     permit = undefined;
     refold();
+    mode = DEFAULT_MODE;
+    syncMode(c);
     void loadKit();
   });
   pi.on("session_tree", async (_e, c) => {
@@ -525,6 +540,7 @@ export default function (pi: ExtensionAPI) {
     refold();
     if (event.messageType !== "user") return;
     prompts.push(Date.now());
+    syncMode(c);
     paint();
     const waiting = mode === "forward" ? state.notes.filter((n) => n.how === "waits for your next message" && !CLOSED.has(n.mark)) : [];
     const given = waiting.filter((n) => {
@@ -653,9 +669,7 @@ export default function (pi: ExtensionAPI) {
           return c.ui.notify(`Could not save observer settings. Still ${mode}.`, "error");
         }
         if (mode !== want) cancelReview();
-        mode = want;
-        // A note still waiting for a message stays with the person once forwarding stops.
-        if (want !== "forward") for (const n of state.notes.filter((x) => x.how === "waits for your next message")) add({ k: "how", key: n.key, how: "for you only" });
+        setMode(want);
         return c.ui.notify(`Observer ${want === "off" ? "off" : want === "panel" ? "on, no automatic forwarding" : "on, notes may go to the agent"}. This applies to every session.`, "info");
       }
       if (word === "add") {
