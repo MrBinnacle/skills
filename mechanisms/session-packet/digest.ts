@@ -1,7 +1,7 @@
 /**
  * One hash over what `git status` cannot tell apart: the bytes behind each path it names. The same
  * tree gives the same value here and in validate_packet.py (`tree_digest`); both are tested
- * against skills/engineering/im-up/fixture-tree-digest.json.
+ * against skills/engineering/im-up/fixture-tree-digest.md.
  *
  * Git is asked only for its index and its lists of names, which runs no clean filter, diff driver
  * or fsmonitor hook and writes no index. This module reads the bytes itself. Every tracked file is

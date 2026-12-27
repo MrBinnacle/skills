@@ -39,10 +39,10 @@ CONFIG_KEYS = (
     "close_commit", "wake_conditions", "receiver_check_cache",
 )
 SCAFFOLD_MARKER = "__REQUIRED__"
-# A commit's own id, whole or shortened. A name such as HEAD moves to other commits.
 TREE_DIGEST = re.compile(r"v1:[0-9a-f]{64}")
 # Bytes one tree digest reads. A file that does not fit is held by its size and modification time.
 DIGEST_LIMIT = 256 * 1024 * 1024
+# A commit's own id, whole or shortened. A name such as HEAD moves to other commits.
 COMMIT_ID = re.compile(r"[0-9a-fA-F]{7,64}")
 PLACEHOLDER_TOKENS = ("TODO", "TBD")
 LIST_PREFIX = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+|>\s*)*")
@@ -239,7 +239,7 @@ class TreeDigest:
     """One hash over what `git status` cannot tell apart: the bytes behind each path it names.
 
     The same tree gives the same value in mechanisms/session-packet/digest.ts; both are tested
-    against fixture-tree-digest.json. Every tracked file is read, not only the ones git calls
+    against fixture-tree-digest.md. Every tracked file is read, not only the ones git calls
     modified: without its filters git cannot say which those are.
 
     `value` is the digest, `files` every file on disk that went in with the time its content or mode

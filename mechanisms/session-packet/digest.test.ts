@@ -13,7 +13,7 @@ interface Fixture {
   link: { path: string; to: string }; excludes: string[]; digest: string; plain: string;
 }
 // The Python suite builds the same tree and expects the same values.
-const FIXTURE: Fixture = JSON.parse(readFileSync(join(import.meta.dir, "../../skills/engineering/im-up/fixture-tree-digest.json"), "utf-8"));
+const FIXTURE: Fixture = JSON.parse(readFileSync(join(import.meta.dir, "../../skills/engineering/im-up/fixture-tree-digest.md"), "utf-8").split("```")[1].replace(/^json/, ""));
 const WINDOWS = process.platform === "win32";
 
 async function buildTree(plain: boolean): Promise<string> {

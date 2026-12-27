@@ -1405,7 +1405,7 @@ SHARED_PARITY_CONTRACT = (
     "fixture-missing-field.md",
     "fixture-red-check.md",
     "fixture-stale.md",
-    "fixture-tree-digest.json",
+    "fixture-tree-digest.md",
     "test_validate_packet.py",
     "validate_packet.py",
 )
@@ -1849,7 +1849,7 @@ def same_head_change_cases():
 
 
 def _build_tree(root: Path, spec: dict, plain: bool = False) -> None:
-    """Build the tree fixture-tree-digest.json describes. `plain` leaves out what Windows does not have."""
+    """Build the tree fixture-tree-digest.md describes. `plain` leaves out what Windows does not have."""
     def write(files: list[dict]) -> None:
         for file in files:
             path = root / file["path"]
@@ -1875,7 +1875,7 @@ def _build_tree(root: Path, spec: dict, plain: bool = False) -> None:
 
 def tree_digest_cases():
     """The digest is the one the TypeScript side computes, and each kind of change moves it."""
-    spec = json.loads((HERE / "fixture-tree-digest.json").read_text(encoding="utf-8"))
+    spec = json.loads((HERE / "fixture-tree-digest.md").read_text(encoding="utf-8").split("```")[1].removeprefix("json"))
     digest = lambda root: validator.TreeDigest(root, spec["excludes"]).value
     with tempfile.TemporaryDirectory() as tmp:
         plain = Path(tmp) / "plain"
