@@ -12,7 +12,7 @@ installed users when a version is released, not on every merge to `main`. See
 
   Two related cases in the same function are fixed. A store worktree that left the store branch before the push is refused; before, the packet went to the other branch and the result still said "pushed". A relative `origin` URL is refused with a branch store, because git resolves it against the store's own directory; use an absolute URL.
 
-  Action for installed users: if you use the branch store on v4.4.0 or earlier, set the store to `{ "kind": "dir" }` until you have v4.4.1. Then check that `sessionPacket.store.worktree` names a path that no other project uses, and look in that worktree's history for packets from another project.
+  Action for installed users: on Pi, run `pi install git:github.com/MrBinnacle/skills@v4.4.1`, then restart every open Pi window. If you installed it for one project with `-l`, run it in that project and add `-l`. `pi update` does not move a version you pinned, such as `@v4.4.0`, and still says that packages are up to date. If you use the branch store on v4.4.0 or earlier, set the store to `{ "kind": "dir" }` until you have v4.4.1. Then check that `sessionPacket.store.worktree` names a path that no other project uses, and look in that worktree's history for packets from another project.
 
 ## v4.4.0 - 2026-11-30
 
