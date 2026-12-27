@@ -296,10 +296,11 @@ await scenario("trusted project, policy path is a dangling link: blocked, no mod
 
 {
   const p = repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")), trusted: false });
-  git(p.cwd, "config", "core.sparseCheckout", "true");
-  await scenario("refused policy and a failing review copy: the error still gives the refusal", p,
+  git(p.cwd, "config", "core.sparseCheckout", "true"); // A copy, had one been started, would fail on this.
+  await scenario("refused policy: blocked before a review copy is started", p,
     { "claude-opus-5-5": honest(), "openai/rev": honest() }, {},
-    (r) => want([r.errors.length === 1 && r.errors[0].includes("ignored") && r.errors[0].includes("sparse") && r.errors[0].includes("No model was called"), `error: ${r.errors[0]}`],
+    (r) => want([one(r)?.status === "blocked" && one(r).statusReason.includes("ignored") && one(r).statusReason.includes("No model was called"), `reason: ${one(r)?.statusReason}`],
+      [r.errors.length === 0 && one(r)?.receipt.tree === "(not read)", `no copy: ${r.errors[0]}`],
       [!r.calls["openai/rev"] && !r.calls["claude-opus-5-5"], "no reviewer call"]));
 }
 

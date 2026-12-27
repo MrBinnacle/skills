@@ -33,7 +33,7 @@ import {
   type Submission,
 } from "./review";
 import { implementerFamilies, parseReviewerConfig, type Responder, type ReviewerConfig, selectReviewer } from "./select";
-import { currentReceipt, type Receipt, sameReceipt, takeSnapshot } from "./snapshot";
+import { currentReceipt, type Receipt, refs, sameReceipt, takeSnapshot } from "./snapshot";
 
 /** Used when the project configures no `reviewer` candidates; it may share the author's family. */
 const REVIEWER_MODEL = { provider: "anthropic", id: "claude-opus-5-5", thinking: "high" } as const;
@@ -199,16 +199,27 @@ async function runReview(
   const root = (await git(pi, ctx.cwd, ["rev-parse", "--show-toplevel"], signal)).trim();
   const policy = loadRole(ctx, root); // fails before anything is copied
 
-  const snapshot = await takeSnapshot(root, base, signal).catch((e: Error) => {
-    // A refusal already decided must not be hidden behind a snapshot failure.
-    throw policy.refused ? new Error(`${policy.refused} No model was called. (The review copy also failed: ${e.message})`) : e;
-  });
+  if (policy.refused) {
+    // Decided already, so no copy is made and no file of the change is read.
+    const reason = `${policy.refused} No model was called.`;
+    const at = await refs(root, base, signal).catch((e: Error) => {
+      throw new Error(`${reason} (The base could not be read either: ${e.message})`);
+    });
+    return {
+      reviewId: newReviewId(), base, head: at.head.slice(0, 7), receipt: { ...at, tree: "(not read)" }, model: "(none)",
+      selection: { requested: "(none)", thinking: "-", reason: policy.refused, rejected: [], limits: { maxCostUsd: null, dataScope: null, maxRetries: MAX_RETRIES } },
+      status: "blocked", statusReason: reason, filesRead: [], findings: [],
+      observed: { models: [], thinking: [], costSource: "none" }, cost: 0, current: true,
+    };
+  }
+
+  const snapshot = await takeSnapshot(root, base, signal);
   try {
     // The policy must be the same after the copy, so it governs the content that was frozen.
     if (JSON.stringify(loadRole(ctx, root)) !== JSON.stringify(policy)) {
       throw new Error(`${CONFIG_PATH} or the project's trust changed while the review copy was made; nothing was sent. Run the review again.`);
     }
-    const { role, note, refused } = policy;
+    const { role, note } = policy;
     const { receipt } = snapshot;
     const head = receipt.head.slice(0, 7);
     const brief = buildBrief({ task: request.task, base, head, tree: receipt.tree, diff: snapshot.diff, context: request.context });
@@ -229,7 +240,6 @@ async function runReview(
     let model;
     let thinking: string;
     let selection: Selection;
-    if (refused) return blocked(refused);
     if (!role) {
       model = ctx.modelRegistry.find(REVIEWER_MODEL.provider, REVIEWER_MODEL.id);
       const why = note ?? `${CONFIG_PATH} configures no reviewer`;

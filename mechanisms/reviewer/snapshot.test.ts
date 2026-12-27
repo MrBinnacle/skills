@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { currentReceipt, type Snapshot, sameReceipt, takeSnapshot } from "./snapshot";
@@ -135,13 +135,78 @@ describe("takeSnapshot", () => {
     const r = repo();
     writeFileSync(join(r, ".gitattributes"), "*.dat filter=up diff=hide\n");
     git(r, "config", "filter.up.smudge", "sed s/stored/SMUDGED/");
-    git(r, "config", "filter.up.clean", "cat");
     git(r, "config", "diff.hide.textconv", "echo hidden");
     writeFileSync(join(r, "x.dat"), "stored text\n");
     const s = await snap(r);
     expect(readFileSync(join(s.dir, "x.dat"), "utf-8")).toBe("stored text\n");
     expect(s.diff).toContain("+stored text");
     expect(s.diff).not.toContain("hidden");
+  });
+
+  const marked = (r: string) => existsSync(join(r, ".git", "ran"));
+  test.each(["clean", "process"])("a %s filter never runs, and a change that needs it is refused by name", async (kind) => {
+    const r = repo();
+    git(r, "config", `filter.my.tool.${kind}`, "sh -c 'touch .git/ran; cat'");
+    git(r, "config", "filter.my.tool.required", "true");
+    writeFileSync(join(r, "a.txt"), "two\n");
+    // Control: the driver is configured, as `git lfs install` leaves it, but no file uses it.
+    expect(readFileSync(join((await snap(r)).dir, "a.txt"), "utf-8")).toBe("two\n");
+    writeFileSync(join(r, ".gitattributes"), "*.bin filter=my.tool\n");
+    writeFileSync(join(r, "new file.bin"), "x\n");
+    await expect(takeSnapshot(r, "HEAD")).rejects.toThrow('new file.bin goes through the git filter "my.tool"');
+    await expect(currentReceipt(r, "HEAD")).rejects.toThrow("new file.bin");
+    expect(marked(r)).toBe(false);
+    if (kind === "clean") {
+      git(r, "add", "-A"); // Control: git itself would have run it.
+      expect(marked(r)).toBe(true);
+    }
+  });
+
+  test("a filter an ignored file or no program stands behind does not stop a review", async () => {
+    const r = repo();
+    writeFileSync(join(r, ".gitattributes"), "*.env filter=on\n*.txt filter=unset\n");
+    git(r, "config", "filter.on.clean", "touch .git/ran");
+    writeFileSync(join(r, "x.env"), "k\n");
+    writeFileSync(join(r, "a.txt"), "two\n");
+    expect((await snap(r)).diff).toContain("+two");
+    expect(marked(r)).toBe(false);
+  });
+
+  test("a submodule's own filter does not run either", async () => {
+    const r = repo();
+    const sub = repo();
+    git(r, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "sub");
+    const s = join(r, "sub");
+    git(s, "config", "filter.x.clean", "sh -c 'touch ran-in-sub; cat'");
+    writeFileSync(join(s, ".gitattributes"), "*.txt filter=x\n");
+    writeFileSync(join(s, "a.txt"), "two\n");
+    await snap(r);
+    expect(existsSync(join(s, "ran-in-sub"))).toBe(false);
+  });
+
+  test("the tree is the one `git add -A` gives, whatever changed kind, name or nesting", async () => {
+    const r = repo();
+    const nested = repo();
+    git(r, "-c", "protocol.file.allow=always", "submodule", "add", "-q", nested, "sub");
+    for (const [p, text] of [["was-file", "f"], ["was-dir/in", "d"], ["gone", "g"], ["dir/keep", "k"]]) {
+      mkdirSync(join(r, p, ".."), { recursive: true });
+      writeFileSync(join(r, p), text);
+    }
+    git(r, "add", ".");
+    git(r, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "more");
+    rmSync(join(r, "was-file"));
+    mkdirSync(join(r, "was-file"));
+    writeFileSync(join(r, "was-file", "now in a folder"), "x");
+    rmSync(join(r, "was-dir"), { recursive: true });
+    writeFileSync(join(r, "was-dir"), "now a file");
+    rmSync(join(r, "gone"));
+    writeFileSync(join(r, "caf\u00e9 \u65e5"), "y");
+    execFileSync("git", ["clone", "-q", nested, join(r, "nested")]);
+    writeFileSync(join(r, "sub", "a.txt"), "moved\n");
+    git(join(r, "sub"), "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "sub moves on");
+    const tree = await currentTree(r);
+    git(r, "-c", "advice.addEmbeddedRepo=false", "add", "-A");
+    expect(tree).toBe(git(r, "write-tree"));
   });
 
   test("tracking follows the live index: an untracked-with-rm---cached file stays out, a force-added one stays in", async () => {

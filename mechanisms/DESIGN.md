@@ -147,10 +147,10 @@ untrusted project and the pattern mode. It also checks that an aborted run is no
 ## Reviewer selection and content receipt
 
 A review is tied to the content it read. Before the reviewer starts, the extension builds a git
-tree from the working tree with `git add -A` and `git write-tree`. It uses a private index and a
+tree from the working tree, the one `git add -A` and `git write-tree` would give. It uses a private index and a
 private object directory, with the repository's objects as an alternate, an empty hooks
-directory, no filesystem monitor and no replace refs. So building the tree writes nothing into
-the live `.git`, runs no hook, and a replacement object cannot change the bytes a tree id names.
+directory, no filesystem monitor, no replace refs and no filter program. So building the tree writes nothing into
+the live `.git`, runs no hook or filter, and a replacement object cannot change the bytes a tree id names.
 The private index starts with the live index's paths and modes (`ls-files -s` into
 `update-index --index-info`), so a file removed with `git rm --cached` stays out and a
 force-added one stays in. It carries none of the live index's flags or stat data, so an
@@ -162,7 +162,10 @@ tree id names. The reviewer session runs in that directory. Its `read`, `grep`, 
 tools refuse any path that leaves the directory, through `..`, an absolute path, `~` or a link.
 The brief's diff is `git diff --no-ext-diff --no-textconv <base> <tree>`, so no local helper
 shapes it, and untracked files appear in it with their content. A sparse checkout is refused, and
-so is a path name that is not valid UTF-8. The policy is read before the copy is made and again
+so is a path name that is not valid UTF-8. So is a change with a file that goes through a clean
+filter, such as Git LFS: the filter is a program git would run in the live checkout, so it is
+never run, and without it the file's stored form is unknown. The policy is read before the copy is
+made, and a policy that refuses the review ends it there, before any copy. It is read again
 after it, and a change between the two refuses the review before anything is sent. The result
 carries `receipt`: the full base commit, HEAD and tree id.
 
@@ -172,8 +175,7 @@ three differs from the receipt, `current` is false and `nominal` becomes `degrad
 review. A diff cut to fit the brief also gives `degraded`, because the copy holds no base
 versions of the hunks that were cut. Ignored files, such as a `.env`, are not in the copy.
 
-Limits: the tree is git's stored form. Clean filters, such as Git LFS, run while it is built, as
-they do for `git add`, and a change to line endings alone may not register as drift. A symlink
+Limits: the tree is git's stored form, so a change to line endings alone may not register as drift. A symlink
 becomes a file holding its target. Submodules appear as commit ids, not files. Git output is
 buffered whole, up to 256 MB.
 

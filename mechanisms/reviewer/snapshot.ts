@@ -74,6 +74,41 @@ async function privateEnv(root: string, dir: string, signal?: AbortSignal): Prom
   };
 }
 
+/** Names of the filter drivers that would start a program when git stores a file. */
+async function filterDrivers(root: string, env: Env, signal?: AbortSignal): Promise<string[]> {
+  const list = await git(root, ["config", "--null", "--list"], env, signal);
+  const names = list.split("\0").map((entry) => /^filter\.([^\n]*)\.(?:clean|process)\n[^]/.exec(entry)?.[1]);
+  return [...new Set(names.filter((n): n is string => n !== undefined))];
+}
+
+/** Settings that leave every driver with no program, added to any the caller's environment already carries. */
+function withoutFilters(drivers: string[]): Env {
+  const off: Env = {};
+  let n = Number(process.env.GIT_CONFIG_COUNT) || 0;
+  for (const d of drivers) {
+    for (const [key, value] of [["clean", ""], ["process", ""], ["required", "false"]]) {
+      off[`GIT_CONFIG_KEY_${n}`] = `filter.${d}.${key}`;
+      off[`GIT_CONFIG_VALUE_${n++}`] = value;
+    }
+  }
+  return { ...off, GIT_CONFIG_COUNT: String(n) };
+}
+
+/**
+ * A filter is any program the project or the person configured, and git runs it inside the live
+ * checkout, so it could write there. None is run. Without it the stored form of its files is
+ * unknown, so a change that holds such a file is refused.
+ */
+async function refuseFiltered(root: string, env: Env, drivers: string[], paths: Buffer, signal?: AbortSignal): Promise<void> {
+  if (drivers.length === 0 || paths.length === 0) return;
+  const attrs = (await gitRaw(root, ["check-attr", "-z", "--stdin", "filter"], env, signal, paths)).toString("utf-8").split("\0");
+  for (let i = 0; i + 2 < attrs.length; i += 3) {
+    if (drivers.includes(attrs[i + 2])) {
+      throw new Error(`${attrs[i]} goes through the git filter "${attrs[i + 2]}", a program that would run in your checkout. The reviewer runs none, so it cannot copy this file as git stores it.`);
+    }
+  }
+}
+
 /**
  * The working tree's git tree. The private index starts with the live index's paths and modes,
  * so what is tracked is what the developer tracks (a `git rm --cached` file stays out, a
@@ -83,14 +118,24 @@ async function privateEnv(root: string, dir: string, signal?: AbortSignal): Prom
 async function writeWorkingTree(root: string, env: Env, signal?: AbortSignal): Promise<string> {
   const staged = await gitRaw(root, ["ls-files", "-s", "-z"], undefined, signal);
   await gitRaw(root, ["update-index", "-z", "--index-info"], env, signal, staged);
-  await git(root, ["add", "-A"], env, signal);
+  const drivers = await filterDrivers(root, env, signal);
+  const tracked = await gitRaw(root, ["ls-files", "-z", "--cached"], env, signal);
+  const untracked = await gitRaw(root, ["ls-files", "-z", "--others", "--exclude-standard"], env, signal);
+  await refuseFiltered(root, env, drivers, Buffer.concat([tracked, untracked]), signal);
+  // The same tree `git add -A` gives, but `git add` also runs `git status` inside each submodule, with that
+  // submodule's own filters. A nested repository is listed with a trailing slash that update-index refuses.
+  // Tracked paths go first, so a file that became a folder has left the index before the folder's files enter it.
+  const unfiltered = { ...env, ...withoutFilters(drivers) };
+  await gitRaw(root, ["update-index", "-z", "--remove", "--stdin"], unfiltered, signal, tracked);
+  const added = Buffer.from(untracked.toString("latin1").replaceAll("/\0", "\0"), "latin1");
+  await gitRaw(root, ["update-index", "-z", "--add", "--stdin"], unfiltered, signal, added);
   return (await git(root, ["write-tree"], env, signal)).trim();
 }
 
 const revParse = async (root: string, rev: string, signal?: AbortSignal) =>
   (await git(root, ["rev-parse", "--verify", "--end-of-options", rev], undefined, signal)).trim();
 
-async function refs(root: string, base: string, signal?: AbortSignal) {
+export async function refs(root: string, base: string, signal?: AbortSignal) {
   return { base: await revParse(root, `${base}^{commit}`, signal), head: await revParse(root, "HEAD", signal) };
 }
 
@@ -146,9 +191,8 @@ async function exportTree(root: string, env: Env, tree: string, dir: string, sig
 /**
  * Freeze the change under review. `base` comes from the model, so it is resolved with
  * `--end-of-options` and must name a commit. Throws when there is nothing to review or the
- * checkout is sparse (files outside the cone would look deleted).
- * Limits: clean filters (such as Git LFS) run while the tree is built, as they do for `git add`;
- * a change to line endings alone may not change the stored blobs.
+ * checkout is sparse (files outside the cone would look deleted), or when a file goes through a
+ * clean filter such as Git LFS, which is never run. Limit: a change to line endings alone may not change the stored blobs.
  */
 export async function takeSnapshot(root: string, base: string, signal?: AbortSignal): Promise<Snapshot> {
   const sparse = await git(root, ["config", "--bool", "--default", "false", "core.sparseCheckout"], undefined, signal);
@@ -159,7 +203,7 @@ export async function takeSnapshot(root: string, base: string, signal?: AbortSig
     const { base: baseSha, head } = await refs(root, base, signal);
     const env = await privateEnv(root, tmp, signal);
     const tree = await writeWorkingTree(root, env, signal);
-    const diff = await git(root, ["diff", "--no-ext-diff", "--no-textconv", "--end-of-options", baseSha, tree], env, signal);
+    const diff = await git(root, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--end-of-options", baseSha, tree], env, signal);
     if (!diff.trim()) throw new Error(`Nothing to review: the working tree matches ${base}.`);
     const dir = join(tmp, "files");
     mkdirSync(dir);
