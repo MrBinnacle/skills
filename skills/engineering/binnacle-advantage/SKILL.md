@@ -27,7 +27,7 @@ Release notes are never the whole update. Before you call it considered, answer 
 4. **What does it touch here?** Code by `--against`, and the live setup below.
 5. **Does it still work?** Run what they rely on, before and after. This is the only answer for a silent release, a server-side change, or a new default model: the tool's built-in instructions can change with the model and no note says so.
 
-The run prints what it checked and what it did not. Tell the user about every NOT CHECKED you leave open. Never report it as no news.
+The run prints what it checked and what it did not. Tell the user about every NOT CHECKED you leave open. Never report it as no news. Under `your code`, compare the number of files read and the kinds left out with the project the user means. "0 identifier matches" covers only the files read. "Your code was not assessed" means none was: scan the right folder. Use `--against none` only when there is no code to check.
 
 Find out how their setup really runs: version, shell, model, thinking level, extensions, what is switched off and why. Read it from the machine, not from an old note. If Python is missing, read the changelog yourself and say the record was not kept.
 
@@ -68,7 +68,7 @@ python <skill folder>/advantage.py close <tool>
 
 Once you have read the list, `mark <tool> rest irrelevant "reason"` settles what is left (`deferred` and `redundant` work too). It skips their own code, breaking changes, dated ones and shortened pages: each of those needs its own reason.
 
-When a later release undoes something they applied, the engine opens it again under OPEN AGAIN. The earlier decision stays in the history. `test` keeps a change open. `close` moves the baseline forward only when nothing is open, and names what the round never read. The next run that can read it starts from where that source stopped. If you are interrupted, run `delta` again: settled changes stay settled.
+When a later release undoes something they applied, the engine opens it again under OPEN AGAIN. The earlier decision stays in the history. `test` keeps a change open. `close` moves the baseline forward only when nothing is open, and names what the round never read. The next run that can read it starts from where that source stopped. Neither `mark <tool> rest` nor `close` works on a round where no file of theirs was read. A decision covers only the folders that were read when it was made: scan another project and the changes it names open again, also after a close. If you are interrupted, run `delta` again: settled changes stay settled.
 
 ## Tell them
 

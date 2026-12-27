@@ -165,7 +165,7 @@ class Advantage(unittest.TestCase):
     def test_changes_settled_before_a_close_stay_settled_on_an_earlier_since(self):
         ids = self.settle_and_close()
         out = self.delta("--since", "1.9.0")
-        self.assertIn("3 changes, 3 already settled, 0 touch your code", out)
+        self.assertIn("3 changes, 3 already settled, no open change touches your code", out)
         self.assertNotIn("TOUCHES YOUR CODE", out)
         record = self.record()
         self.assertEqual(record["baseline"], "2.1.0")
@@ -261,6 +261,7 @@ class Advantage(unittest.TestCase):
 
     def real(self, *extra, log=None, docs="none", ok=True):
         self.log.write_text(log or self.REAL, encoding="utf-8")
+        extra = extra if "--against" in extra else (*extra, "--against", "none")  # these cases have no code to check
         return self.run_tool("delta", "claude-code", "--changelog", str(self.log), "--installed", "2.1.352", "--docs", docs, *extra, ok=ok)
 
     def real_ids(self):
@@ -281,7 +282,7 @@ class Advantage(unittest.TestCase):
         return str(path)
 
     def test_what_alters_behaviour_leads_and_a_breaking_line_is_never_cut(self):
-        out = self.real("--all-surfaces", "--width", "60")
+        out = self.real("--all-surfaces")
         order = [out.index(x) for x in ("Changed (breaking)", "Reverted letting", "Changed the default", "Added `sandbox", "Fixed `/copy`")]
         self.assertEqual(order, sorted(order))
         self.assertIn("which accepts `between_tools`", out)
@@ -472,12 +473,14 @@ Source: https://code.claude.com/docs/en/changelog
         self.assertNotIn("claude-fable-5", out)
         self.assertNotRegex(out, r"touches claude-opus-4:")  # 4 is not 4.8
 
+    SHORT = "JanFebMarAprMayJunJulAugSepOctNovDec"
+
     def news(self, *posts, feed=False):
         page = self.root / "news"
         days = [(datetime.date.today() - datetime.timedelta(days=ago), slug, title) for ago, slug, title in posts]
         page.write_text("<rss><channel>" + "".join(f"<item><title>{t}</title><link>https://example.com/{s}</link><pubDate>{email.utils.format_datetime(datetime.datetime(d.year, d.month, d.day))}</pubDate></item>"
                         for d, s, t in days) + "</channel></rss>" if feed else
-                        "".join(f'<span class="x">{'JanFebMarAprMayJunJulAugSepOctNovDec'[d.month * 3 - 3:d.month * 3]} {d.day}, {d.year}</span><h2 class="y"><a href="/changelog/{s}">{t}</a></h2>' for d, s, t in days), encoding="utf-8")
+                        "".join(f'<span class="x">{self.SHORT[d.month * 3 - 3:d.month * 3]} {d.day}, {d.year}</span><h2 class="y"><a href="/changelog/{s}">{t}</a></h2>' for d, s, t in days), encoding="utf-8")
         return str(page)
 
     def test_announcements_are_listed_from_a_page_or_a_feed_and_old_ones_are_not(self):
@@ -578,6 +581,160 @@ Source: https://code.claude.com/docs/en/changelog
         self.delta("--since", "1.9.0")
         out = self.run_tool("delta", "demo", "--changelog", str(self.log))
         self.assertIn(f"NOT CHECKED: pass --against. Matches below are from {datetime.date.today()}", out)
+
+    # The project scanned first is the wrong one, the round is settled, then the right project is scanned.
+    # Everything below must hold whether the wrong project is empty or looks real.
+    WRONG = {"empty": {}, "unsupported": {"app.go": "oldHookName()\n"}, "too large": {"big.ts": "x" * 1_000_001},
+             "real": {"app.js": "somethingElse()\n", "README.md": "Another project.\n"}}
+
+    def wrong(self, kind):
+        """A fresh record and a wrong project of this kind."""
+        for kept in (self.root / "state").glob("*"):
+            kept.unlink()
+        folder = self.root / f"wrong {kind}"
+        folder.mkdir(exist_ok=True)
+        for name, text in self.WRONG[kind].items():
+            (folder / name).write_text(text, encoding="utf-8")
+        return folder
+
+    def look(self, *folders, ok=True):
+        return self.run_tool("delta", "demo", "--changelog", str(self.log), "--against", *map(str, folders), ok=ok)
+
+    def start(self, kind):
+        return self.run_tool("delta", "demo", "--changelog", str(self.log), "--since", "1.9.0", "--against", str(self.wrong(kind)))
+
+    def assert_lead(self, out):
+        self.assertIn("1 touch your code", out)
+        self.assertIn("ext.ts:2", out[out.index("TOUCHES YOUR CODE"):])
+
+    def test_a_project_with_nothing_to_read_is_not_assessed_and_cannot_settle_in_bulk_or_close(self):
+        for kind in ("empty", "unsupported", "too large"):
+            with self.subTest(kind):
+                out = self.start(kind)
+                self.assertIn("your code was not assessed", out)
+                self.assertIn("NOT CHECKED: no file this tool reads under", out)
+                self.assertNotIn("0 touch", out)
+                self.assertNotIn("identifier matches", out)
+                self.assertIn("No file of yours was read", self.run_tool("mark", "demo", "rest", "irrelevant", "nothing here", ok=False))
+                self.assertIn("No file of yours was read", self.run_tool("status", "demo"))
+                self.run_tool("mark", "demo", ",".join(self.ids().values()), "irrelevant", "nothing here")
+                self.assertIn("baseline stays at 1.9.0", self.run_tool("close", "demo", ok=False))
+                self.assertEqual((self.record()["baseline"], self.record()["history"]), ("1.9.0", []))
+                self.assert_lead(self.look(self.code))
+
+    def test_a_wrong_project_that_looks_real_cannot_hide_the_lead_in_the_right_one(self):
+        for closed in (False, True):
+            with self.subTest(closed=closed):
+                out = self.start("real")
+                self.assertIn("0 identifier matches in the 2 files read", out)
+                self.run_tool("mark", "demo", ",".join(self.ids().values()), "irrelevant", "nothing here")
+                if closed:
+                    self.run_tool("close", "demo")
+                    self.assertEqual(self.record()["baseline"], "2.1.0")
+                out = self.look(self.code)
+                self.assert_lead(out)
+                self.assertIn("you settled it as irrelevant on", out)
+                self.assertIn("before these files were read: nothing here", out)
+                self.assertNotIn("Plain change", out)  # what names nothing here stays settled
+                self.assert_lead(self.look(self.code))  # and it stays until it is settled
+                self.assertIn("still open", self.run_tool("close", "demo", ok=False))
+                if closed:
+                    self.assertEqual({c["disposition"] for c in self.record()["history"][0]["changes"]}, {"irrelevant"})
+
+    def test_a_decision_covers_every_project_it_was_made_for_and_no_other(self):
+        self.start("real")
+        self.run_tool("mark", "demo", ",".join(self.ids().values()), "irrelevant", "nothing here")
+        self.run_tool("close", "demo")
+        self.look(self.code)
+        self.run_tool("mark", "demo", self.ids()["Renamed"], "applied", "moved to the new name")
+        self.run_tool("close", "demo")
+        for folders in ((self.root / "wrong real",), (self.code,), (self.code / "ext.ts",), (self.code, self.root / "wrong real")):
+            self.assertIn("0 changes", self.look(*folders))
+        third = self.root / "code two"  # its name starts like a folder that was read
+        third.mkdir()
+        (third / "ext.ts").write_text("oldHookName\n", encoding="utf-8")
+        self.assertIn("1 touch your code", self.look(third))
+        fourth = self.root / "fourth"  # a line that says it was replaced is listed for reading, as on a first scan
+        fourth.mkdir()
+        (fourth / "NOTES.md").write_text("This replaces `oldHookName`.\n", encoding="utf-8")
+        self.run_tool("mark", "demo", self.ids()["Renamed"], "applied", "moved to the new name")
+        self.run_tool("close", "demo")
+        self.assertIn("NOTES.md:1", self.look(fourth))
+        self.assertIn("moved to the new name", self.run_tool("show", "demo", self.ids()["Renamed"]))
+
+    def test_two_projects_that_both_use_a_name_do_not_open_each_other_again(self):
+        other = self.root / "other.ts"  # a project can be one file
+        other.write_text("oldHookName\n", encoding="utf-8")
+        for target in (other, self.code):
+            self.assertIn("1 touch your code", self.look(target) if target != other else self.look(target, "--since", "1.9.0"))
+            self.run_tool("mark", "demo", ",".join(self.ids().values()), "irrelevant", "read")
+            self.run_tool("close", "demo")
+        for target in (other, self.code, other):
+            self.assertIn("0 changes", self.look(target))
+
+    def test_a_wider_folder_brings_in_only_what_was_not_read_before(self):
+        self.ship("src/a.ts", "plain\n")
+        self.ship("tests/b.ts", "oldHookName\n")
+        self.run_tool("delta", "demo", "--changelog", str(self.log), "--since", "1.9.0", "--against", str(self.code / "src"))
+        self.run_tool("mark", "demo", "rest", "irrelevant", "src does not use them")
+        self.run_tool("mark", "demo", self.ids()["Renamed"], "irrelevant", "src does not use it")
+        self.run_tool("close", "demo")
+        self.assertIn("0 changes", self.look(self.code / "src"))
+        self.assertIn("1 touch your code", self.look(self.code))
+
+    def test_the_last_project_scanned_in_a_round_does_not_speak_for_the_one_before(self):
+        wrong = self.wrong("real")
+        self.delta("--since", "1.9.0")
+        self.look(wrong)
+        self.run_tool("mark", "demo", ",".join(self.ids().values()), "irrelevant", "nothing in the second")
+        self.run_tool("close", "demo")
+        self.assert_lead(self.look(self.code))
+
+    def test_one_folder_that_could_not_be_assessed_is_named_beside_one_that_was(self):
+        empty = self.wrong("empty")
+        out = self.delta(str(empty), "--since", "1.9.0")
+        self.assertIn("1 touch your code", out)
+        self.assertIn(f"NOT CHECKED: no file this tool reads under {empty}", out)
+        self.run_tool("mark", "demo", ",".join(self.ids().values()), "irrelevant", "read")
+        self.assertIn(f"your code under {empty}", self.run_tool("close", "demo"))
+        (empty / "a.ts").write_text("shinyThing\n", encoding="utf-8")
+        self.assertIn("1 touch your code", self.look(self.code, empty))
+
+    def test_a_run_says_how_much_it_read_and_what_it_left_out(self):
+        for name in ("main.go", "util.go", "LICENSE", "package-lock.json", "node_modules/x/index.js", "auth/login.ts"):
+            self.ship(name, "oldHookName\n")
+        out = self.delta("--since", "1.9.0")
+        line = next(line for line in out.splitlines() if line.startswith("  your code"))
+        self.assertIn("1 file read", line)
+        self.assertIn("NOT CHECKED: 5 files not opened (.go 2, changelogs and lock files 1, credential-like names 1, no extension 1)", line)
+        self.assertIn(f"folders skipped: auth{os.sep}, node_modules{os.sep}", line)
+
+    def test_new_changes_are_not_settled_on_the_strength_of_an_older_scan(self):
+        self.settle_and_close()
+        self.log.write_text("## 2.2.0\n- Changed `freshThing`\n" + LOG, encoding="utf-8")
+        out = self.run_tool("delta", "demo", "--changelog", str(self.log))
+        self.assertIn("your code was not assessed", out)
+        self.run_tool("mark", "demo", "rest", "irrelevant", "read", ok=False)
+        self.look(self.code)
+        self.run_tool("mark", "demo", "rest", "irrelevant", "read")
+        self.run_tool("close", "demo")
+        self.assertEqual(self.record()["baseline"], "2.2.0")
+
+    def test_no_change_is_settled_with_a_part_of_it_unseen(self):
+        long = "Improved a thing " + "and another " * 200 + "TAILMARK"
+        self.log.write_text(f"## 3.0.0\n- {long}\n- Windows: {long}\n- macOS: {long}\n- Fixed skills: {long}\n", encoding="utf-8")
+        self.ship("SKILL.md", "x\n")
+        self.assertEqual(self.delta("--since", "2.1.0").count("TAILMARK"), 4)
+        self.assertEqual(self.run_tool("status", "demo").count("TAILMARK"), 4)
+
+    def test_no_code_to_check_has_to_be_said_and_still_hides_nothing(self):
+        out = self.run_tool("delta", "demo", "--changelog", str(self.log), "--since", "1.9.0", "--against", "none")
+        self.assertIn("your code was not assessed", out)
+        self.assertIn("NOT CHECKED: turned off with --against none", out)
+        self.run_tool("mark", "demo", ",".join(self.ids().values()), "irrelevant", "no code yet")
+        self.assertIn("your code", self.run_tool("close", "demo"))
+        self.assertEqual(self.record()["baseline"], "2.1.0")
+        self.assert_lead(self.look(self.code))
 
     def settle_all(self):
         self.run_tool("mark", "claude-code", ",".join(self.real_changes()), "irrelevant", "read")

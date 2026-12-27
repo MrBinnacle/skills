@@ -428,26 +428,36 @@ def settled_before(extra: list[dict], known: dict[str, dict]) -> None:
                 break
 
 
-def scan(paths: list[str], wanted: set[str], skip: Path | None = None) -> tuple[dict[str, list[str]], list[str]]:
-    """Where each name appears in your files, and what could not be read. A line that says the name was replaced is marked so.
+def scan(paths: list[str], wanted: set[str], skip: Path | None = None) -> tuple[dict[str, list[str]], list[str], dict[str, set[str]], dict[str, int]]:
+    """Where each name appears in your files, what could not be read, the files read under each path, and what was left out by kind.
+    A line that says the name was replaced is marked so.
     Files that look like credentials are never opened.
     The folder in skip (the tool's own record) is never read, so the record cannot count as your code."""
     hits: dict[str, list[str]] = {}
     unread: list[str] = []
+    read: dict[str, set[str]] = {}
+    left: dict[str, int] = {}
     skip = skip.resolve() if skip else None
     pattern = re.compile(r"(?<![\w])(" + ("|".join(sorted(map(re.escape, wanted), key=len, reverse=True)) or "(?!)") + r")(?!\w|-\d(?!\d{7}))")
     for start in paths:
         root = Path(os.path.abspath(Path(start).expanduser()))
         if not root.exists():
             sys.exit(f"--against path not found: {root}")
+        reached = read.setdefault(str(root), set())
         walk = [(str(root.parent), [], [root.name])] if root.is_file() else os.walk(root, onerror=lambda error: unread.append(str(error.filename)))
         for folder, dirs, files in walk:
+            for d in dirs:
+                if d in SKIP_DIRS or SECRET.search(d):
+                    left[f"{d}{os.sep}"] = left.get(f"{d}{os.sep}", 0) + 1
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not SECRET.search(d) and Path(folder, d).resolve() != skip]
             for name in files:
                 path = Path(folder, name)
                 if skip and path.resolve().parent == skip:
                     continue
                 if path.suffix not in TEXT or SECRET.search(name) or name.startswith(("CHANGELOG", "package-lock")):
+                    kind = ("credential-like names" if SECRET.search(name) else "changelogs and lock files" if path.suffix in TEXT
+                            else path.suffix or "no extension")
+                    left[kind] = left.get(kind, 0) + 1
                     continue
                 try:
                     if path.stat().st_size > 1_000_000:
@@ -457,6 +467,7 @@ def scan(paths: list[str], wanted: set[str], skip: Path | None = None) -> tuple[
                 except OSError:
                     unread.append(str(path))
                     continue
+                reached.add(str(path))
                 for number, line in enumerate(lines, 1):
                     for found in pattern.findall(line):
                         name = rf"(?<!\w){re.escape(found)}(?!\w)"
@@ -464,7 +475,51 @@ def scan(paths: list[str], wanted: set[str], skip: Path | None = None) -> tuple[
                         place = f"{path}:{number}{PAST if past else ''}"
                         if place not in hits.setdefault(found, []):
                             hits[found].append(place)
-    return hits, unread
+    return hits, unread, read, left
+
+
+def left_out(left: dict[str, int]) -> str:
+    """What a search did not open, most frequent first. Folders are named, because a whole part of a project can sit in one."""
+    folders = sorted(name for name in left if name.endswith(os.sep))
+    kinds = sorted((name for name in left if name not in folders), key=lambda name: (-left[name], name))
+    total = sum(left[k] for k in kinds)
+    said = [f"{total} file{'s' * (total != 1)} not opened ({', '.join(f'{k} {left[k]}' for k in kinds[:5])}{', ...' if len(kinds) > 5 else ''})"] if kinds else []
+    if folders:
+        said.append(f"folders skipped: {', '.join(folders[:5])}" + (f" and {len(folders) - 5} more" if len(folders) > 5 else ""))
+    return "; ".join(said)
+
+
+def inside(place: str, folders: list[str]) -> bool:
+    """True when a path, with or without a line number, is one of these or lies under one."""
+    place = os.path.normcase(place)
+    return any(place.startswith((f"{base}:", base.rstrip(os.sep) + os.sep)) for base in map(os.path.normcase, folders))
+
+
+def widen(record: dict, settled: dict[str, dict], names: dict[str, set[str]], touched: dict[str, list[str]]) -> list[dict]:
+    """A decision covers only the folders that were read when it was made. When a settled change names something in a file
+    outside them, open it again, whatever project was read before. The history keeps the first decision."""
+    opened = []
+    for ident, change in settled.items():
+        if "covers" not in change:
+            continue
+        new = [p for n in names[ident] for p in touched.get(n, []) if not inside(p, change["covers"])]
+        if new:
+            was = {k: change.get(k, "") for k in ("disposition", "reason", "on")} | {"unseen": True}
+            again = copy.deepcopy(change)
+            again.update(disposition="test", reason="found in files that were not read when you settled it",
+                         on=str(datetime.date.today()), was=[*change.get("was", []), was])
+            opened.append(again)
+            record["changes"][ident] = again
+    return opened
+
+
+def unassessed(record: dict) -> bool:
+    """True when some change in this round was never looked for in your code, and you did not say there is no code to check."""
+    return record.get("code") != "none" and any(not c.get("searched") for c in record["changes"].values())
+
+
+NO_CODE = ("No file of yours was read for these changes, so nothing is known about your code. Run delta again with --against and "
+           "the folders that hold it, or with --against none if there is no code to check.")
 
 
 def builds(paths: list[str]) -> dict[str, str]:
@@ -574,9 +629,10 @@ def only_named(change: dict) -> bool:
 
 
 def show(change: dict, width: int | None) -> None:
-    """One change. With no width, all of it: every changed line of a page and every place a name appears."""
-    width = max(width, 1000) if width and rank(change) <= 1 else width  # never cut a breaking or undone change
-    whole = not width or len(change["text"]) <= width
+    """One change. With no width, all of it: every changed line of a page and every place a name appears.
+    Only a changed page is ever cut, and it says so and cannot be settled in bulk: nothing is settled with a part unseen."""
+    width = width and max(width, 700)  # the length past which shortened() keeps a page out of a bulk mark
+    whole = not width or not change.get("lines") or len(change["text"]) <= width
     text = change["text"] if whole else change["text"][: width - 3] + "..."
     section = change.get("due") or change["section"]
     label = f"[{section}] " if section else ""
@@ -597,7 +653,7 @@ def show(change: dict, width: int | None) -> None:
         more = f" (+{len(places) - 2} more)" if width and len(places) > 2 else ""
         print(f"           {'named: ' if change.get('group') == 'named' else 'touches '}{name}: {', '.join(places[:2] if width else places)}{more}")
     for was in change.get("was", []):
-        print(f"           you settled it as {was['disposition']} on {was['on']}: {was['reason']}")
+        print(f"           you settled it as {was['disposition']} on {was['on']}{', before these files were read' if was.get('unseen') else ''}: {was['reason']}")
     if change.get("undone_by") or not width and change.get("disposition"):
         print(f"           {change['disposition']}: {change.get('reason', '')}")
 
@@ -712,12 +768,19 @@ def delta(args) -> int:
     reopen(record, window)
     window += [c for i, c in record["changes"].items() if i not in current and is_open(c)]
     wanted = {c["id"]: names_in(c["text"]) | set(c.get("names", [])) | feature_in(c) for c in window}
-    touched, unread = scan(args.against, set().union(*wanted.values(), set()), state_file(args.subject).parent)
-    roots = [Path(os.path.abspath(Path(a).expanduser())) for a in args.against]
+    without_code = args.against == ["none"]
+    against = [] if without_code else args.against
     # A change settled in an earlier round stays settled; close moved it into history.
     closed = {c["id"]: c for round_ in history for c in round_["changes"]}
+    settled = {i: c for i, c in {**closed, **record["changes"]}.items() if not is_open(c)}
+    wanted.update({i: names_in(c["text"]) | set(c.get("names", [])) | feature_in(c) for i, c in settled.items() if i not in wanted})
+    touched, unread, read_here, left_here = scan(against, set().union(*wanted.values(), set()), state_file(args.subject).parent)
+    roots = [Path(os.path.abspath(Path(a).expanduser())) for a in against]
+    examined = sorted(root for root, files in read_here.items() if files)
+    count = len(set().union(*read_here.values(), set()))
+    window += [c for c in widen(record, settled, wanted, touched) if c["id"] not in {w["id"] for w in window}]
     for change in window:
-        keep = ("disposition", "reason", "on", "undone_by", "was")
+        keep = ("disposition", "reason", "on", "undone_by", "was", "covers")
         if change["id"] not in record["changes"] and change["id"] in closed:
             change.update({k: closed[change["id"]][k] for k in keep if k in closed[change["id"]]})
             continue
@@ -731,9 +794,19 @@ def delta(args) -> int:
         change.pop("touches", None)
         if found := {n: places for n, places in found.items() if places}:
             change["touches"] = found
+        change["searched"] = kept.get("searched", [])
         record["changes"][change["id"]] = change
     if roots:
-        searched = f"searched for shared names under {', '.join(args.against)}"
+        for change in record["changes"].values():
+            change["searched"] = examined
+        searched = f"{count} file{'s' * (count != 1)} read, searched for shared names under {', '.join(against)}"
+        if not examined:
+            searched = f"NOT CHECKED: no file this tool reads under {', '.join(against)}. Your project could not be assessed"
+        elif empty := [root for root in read_here if root not in examined]:
+            searched += f"; NOT CHECKED: no file this tool reads under {', '.join(empty)}"
+            owed.append(f"your code under {', '.join(empty)}")
+        if left_here:
+            searched += f"; NOT CHECKED: {left_out(left_here)}"
         if unread:
             searched += f"; NOT CHECKED: could not read {', '.join(unread[:3])}" + (f" and {len(unread) - 3} more" if len(unread) > 3 else "")
             owed.append(f"{len(unread)} of your files")
@@ -741,13 +814,16 @@ def delta(args) -> int:
         if left := sorted(set(record.get("against", [])) - set(map(str, roots))):
             searched += f"; not searched this time: {', '.join(left)}"
         record.update(against=sorted(map(str, roots)), scanned=today)
+    elif without_code:
+        searched = "NOT CHECKED: turned off with --against none"
+        owed.append("your code")
     else:
         searched = "NOT CHECKED: pass --against" + (f". Matches below are from {record['scanned']}" if record.get("scanned") else "")
         owed.append("your code")
     if args.without is not None:
         record["without"] = [] if args.without == ["none"] else args.without
     away = {} if args.all_surfaces else elsewhere(args.subject, record.get("without", []))
-    record.update(baseline=record["baseline"] or start, installed=here, latest=latest, owed=owed)
+    record.update(baseline=record["baseline"] or start, installed=here, latest=latest, owed=owed, code="none" if without_code else "asked")
     if args.changelog:
         record["changelog"] = args.changelog
     if args.docs:
@@ -755,7 +831,7 @@ def delta(args) -> int:
     if args.news:
         record["news"] = args.news
 
-    ships = builds(args.against)
+    ships = builds(against)
     pending = [c for c in window if is_open(c)]
     undone = [c for c in pending if reopened(c)]
     fresh = [c for c in pending if not reopened(c)]
@@ -779,7 +855,15 @@ def delta(args) -> int:
     silent = [v for v in releases if all(says_nothing(c["text"]) for c in notes if c["version"] == v)]
     ahead = " (update available)" if here and key(latest) > key(here) else ""
     print(f"{args.subject}: installed {here or 'unknown'}, latest {latest}{ahead}, looking from {start}")
-    print(f"{len(window)} changes, {len(window) - len(pending)} already settled, {len(yours)} touch your code"
+    if yours or named:
+        said = f"{len(yours)} touch your code"
+    elif not examined:
+        said = "your code was not assessed"
+    elif any(touched.get(n) for c in window for n in wanted[c["id"]]):
+        said = "no open change touches your code"
+    else:
+        said = f"0 identifier matches in the {count} file{'s' * (count != 1)} read"
+    print(f"{len(window)} changes, {len(window) - len(pending)} already settled, {said}"
           + (f", {len(undone)} open again" if undone else "")
           + (f", {len(named)} named in your files" if named else "")
           + (f", {len(built)} more about what you build ({', '.join(sorted(ships))})" if built else ""))
@@ -813,7 +897,7 @@ def delta(args) -> int:
         for kind in sorted(ships):
             print(f"  {kind}: {ships[kind]}")
         for change in sorted(built, key=rank):
-            show(change, args.width if rank(change) == 5 else 400)
+            show(change, 400)
     if told:
         print("\nANNOUNCED BY THE MAKER")
         for change in told:
@@ -829,13 +913,13 @@ def delta(args) -> int:
     if rest:
         print("\nEVERYTHING ELSE")
         for change in sorted(rest, key=rank):
-            show(change, args.width)
+            show(change, 400)
     if far:
         print("\nON SURFACES YOU DO NOT RUN (--all-surfaces mixes these back in)")
         for name in dict.fromkeys(apart[c["id"]] for c in far):
             print(f"  {name}: {away[name]}")
         for change in sorted(far, key=rank):
-            show(change, args.width)
+            show(change, 400)
     print(f"\nRecord: {path}")
     return 0
 
@@ -848,6 +932,8 @@ def mark(args) -> int:
         # Settling many at once is for what you read and set aside. Your own code and breaking changes each get a reason.
         if args.disposition not in BULK:
             sys.exit(f"'{args.ids}' settles many changes at once, so it takes only {', '.join(BULK)}. Nothing was marked.")
+        if unassessed(record):
+            sys.exit(f"{NO_CODE} Nothing was marked.")
         idents = [i for i, c in record["changes"].items() if c.get("disposition") is None and c.get("group") != "yours"
                   and rank(c) > 1 and not shortened(c) and (args.ids == "rest" or c.get("group") == "elsewhere")]
     else:
@@ -856,7 +942,9 @@ def mark(args) -> int:
         if unknown:
             sys.exit(f"No such change: {', '.join(unknown)}. Nothing was marked.")
     for ident in idents:
-        record["changes"][ident].update(disposition=args.disposition, reason=args.reason, on=str(datetime.date.today()))
+        change = record["changes"][ident]
+        change.update(disposition=args.disposition, reason=args.reason, on=str(datetime.date.today()),
+                      covers=sorted({*change.get("covers", []), *change.get("searched", [])}))
     save(record)
     left = sum(map(is_open, record["changes"].values()))
     print(f"{len(idents)} marked {args.disposition}; {left} open" + (". Run status to see them." if left and args.ids in ("rest", "elsewhere") else ""))
@@ -883,6 +971,8 @@ def status(args) -> int:
     for change in record["changes"].values():
         counts[change.get("disposition") or "undecided"] = counts.get(change.get("disposition") or "undecided", 0) + 1
     print(f"{args.subject}: baseline {record['baseline']}, seen to {record.get('latest')}; {counts or 'nothing open'}")
+    if unassessed(record):
+        print(NO_CODE)
     for change in record["changes"].values():
         if is_open(change):
             show(change, 160)
@@ -896,6 +986,8 @@ def close(args) -> int:
     pending = [c for c in record["changes"].values() if is_open(c)]
     if pending:
         sys.exit(f"{len(pending)} changes are still open, so the baseline stays at {record['baseline']}. Run status.")
+    if unassessed(record):
+        sys.exit(f"{NO_CODE} The baseline stays at {record['baseline']}.")
     record["history"].append({"from": record["baseline"], "to": record["latest"], "on": str(datetime.date.today()),
                               "changes": list(record["changes"].values())})
     # Only what was really read counts as covered. The next run reads the rest from where that source stopped.
@@ -929,8 +1021,7 @@ def main() -> int:
     sub.add_argument("--changelog", help="a local file or an https URL")
     sub.add_argument("--docs", help="documentation to compare with the notes: a file, an https URL, or 'none'; remembered")
     sub.add_argument("--news", help="the maker's announcements: an RSS file, an https URL of one, or 'none'; remembered")
-    sub.add_argument("--against", nargs="*", default=[], help="your own code and settings to check")
-    sub.add_argument("--width", type=int, default=180)
+    sub.add_argument("--against", nargs="*", default=[], help="your own code and settings to check, or 'none' when there is no code to check")
     sub.add_argument("--without", type=lambda s: s.split(","), metavar="NAMES",
                      help=f"surfaces you do not run, joined with commas, remembered: {', '.join(SURFACES)}; 'none' clears the list")
     sub.add_argument("--all-surfaces", action="store_true", help="list every change together, whatever surface it names")
