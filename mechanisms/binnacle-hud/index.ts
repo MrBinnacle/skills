@@ -200,7 +200,7 @@ export default function (pi: ExtensionAPI) {
       if (index >= 0) add({ k: "draft", lines: lines.filter((_, i) => i !== index) });
     });
     if (state.log.length) rows.set("Forget a thought", async () => {
-      const recent = state.log.slice(-10).reverse();
+      const recent = [...state.log].reverse();
       const options = recent.map((t, i) => `${i + 1}. ${t.text}`);
       const pick = await c.ui.select("Forget which thought?", options);
       const hit = pick === undefined ? undefined : recent[options.indexOf(pick)];

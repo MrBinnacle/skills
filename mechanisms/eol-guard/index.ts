@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { createEolGuard, type EolGuard, repoRelativePath } from "./eol";
+import { type Commit, createEolGuard, type EolGuard, parseNameStatus } from "./eol";
 
 function report(ctx: ExtensionContext, message: string): void {
   if (ctx.hasUI) ctx.ui.notify(message, "warning");
@@ -15,6 +15,7 @@ function report(ctx: ExtensionContext, message: string): void {
  */
 export default function (pi: ExtensionAPI) {
   let guard: EolGuard | undefined;
+  let newCommits: () => Promise<Commit[]> = async () => [];
 
   pi.on("session_start", async (_event, ctx) => {
     const top = await pi.exec("git", ["rev-parse", "--show-toplevel"], { cwd: ctx.cwd });
@@ -24,6 +25,36 @@ export default function (pi: ExtensionAPI) {
       return;
     }
     const root = resolve(top.stdout.trim());
+
+    const git = (...args: string[]) => pi.exec("git", args, { cwd: root });
+    // stdout is decoded text; `\r` survives decoding, which is all the count needs.
+    const bytes = (r: { code: number; stdout: string }) => (r.code === 0 ? new TextEncoder().encode(r.stdout) : undefined);
+    const changes = async (...revs: string[]) => {
+      const r = await git("diff", "--name-status", "--no-ext-diff", "-M", "-z", ...revs, "--");
+      return r.code === 0 ? parseNameStatus(r.stdout) : undefined;
+    };
+
+    // HEAD's reflog, newest first. It says how HEAD moved, so a checkout, pull or rebase that brings in someone
+    // else's endings is not read as this session's conversion; `git commit` writes "commit" or "commit (amend)".
+    const moves = async (...limit: string[]) => {
+      const r = await git("log", "-g", "--no-show-signature", "--date=raw", "--format=%H%x09%gd%x09%gs", ...limit, "HEAD", "--");
+      return r.code === 0 ? r.stdout.split(/\r?\n/).filter(Boolean) : [];
+    };
+    let seen: string | undefined = (await moves("-1"))[0];
+    newCommits = async () => {
+      const latest = (await moves("-1"))[0];
+      if (latest === seen) return [];
+      const all = await moves();
+      const since = seen === undefined ? all.length : all.indexOf(seen);
+      seen = latest;
+      const commits: Commit[] = [];
+      for (let i = since - 1; i >= 0; i--) {
+        const [to, , how] = all[i]!.split("\t");
+        const from = all[i + 1]?.split("\t")[0];
+        if (from && /^commit( \(amend\))?:/.test(how ?? "")) commits.push({ from, to: to!, changes: await changes(from, to!) });
+      }
+      return commits;
+    };
 
     guard = createEolGuard({
       async readWorking(rel) {
@@ -37,19 +68,15 @@ export default function (pi: ExtensionAPI) {
         // --filters applies the checkout conversion (core.autocrlf, .gitattributes eol), so HEAD is
         // read as the working tree would hold it; `git show` gives the raw blob, which is LF under
         // autocrlf=true and would mark every untouched CRLF checkout as converted.
-        const r = await pi.exec("git", ["cat-file", "--filters", `HEAD:${rel}`], { cwd: root });
-        // stdout is decoded text; `\r` survives decoding, which is all the count needs.
-        return r.code === 0 ? new TextEncoder().encode(r.stdout) : undefined;
+        return bytes(await git("cat-file", "--filters", `HEAD:${rel}`));
       },
-      async changedFiles() {
-        const r = await pi.exec("git", ["-c", "core.quotePath=false", "diff", "--name-only", "HEAD"], { cwd: root });
-        return r.code === 0 ? r.stdout.split(/\r?\n/).filter((l) => l.length > 0) : [];
-      },
-      toRepoPath(path) {
-        return repoRelativePath(root, ctx.cwd, path);
-      },
-      async gitShowsEndingChange(rel) {
-        const numstat = (...flags: string[]) => pi.exec("git", ["diff", "--numstat", ...flags, "HEAD", "--", rel], { cwd: root });
+      // Both sides come from git here, so what it stores is compared, with no checkout conversion.
+      readCommitted: async (commit, rel) => bytes(await git("cat-file", "blob", `${commit}:${rel}`)),
+      // Before the first commit there is no HEAD, and nothing to compare with.
+      changedFiles: async () => (await changes("HEAD")) ?? ((await git("rev-parse", "-q", "--verify", "HEAD")).code === 0 ? undefined : []),
+      newCommits: () => newCommits(),
+      async gitShowsEndingChange({ path, was }) {
+        const numstat = (...flags: string[]) => git("--literal-pathspecs", "diff", "--numstat", "-M", ...flags, "HEAD", "--", ...new Set([was, path]));
         const [plain, ignoringCr] = await Promise.all([numstat(), numstat("--ignore-cr-at-eol")]);
         return plain.code !== 0 || ignoringCr.code !== 0 || plain.stdout !== ignoringCr.stdout;
       },
@@ -57,7 +84,9 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("before_agent_start", async () => {
-    guard?.runStarted();
+    if (!guard) return;
+    guard.runStarted();
+    await newCommits(); // commits the person made between runs are theirs
   });
 
   pi.on("tool_result", async (event) => {

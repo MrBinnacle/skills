@@ -9,7 +9,7 @@ const agentDir = mkdtempSync(join(tmpdir(), "binnacle-hud-agent-"));
 process.env.PI_CODING_AGENT_DIR = agentDir;
 afterAll(() => rmSync(agentDir, { recursive: true, force: true }));
 import { REVIEW_EVERY } from "./observer";
-import { SECTION, TYPE } from "./state";
+import { fold, LOG_MAX, SECTION, TYPE } from "./state";
 
 type Handler = (...args: any[]) => any;
 
@@ -97,6 +97,28 @@ describe("Log", () => {
     await h.emit("session_start");
     await h.run("log", "call the bank");
     expect(h.entries.at(-1)).toMatchObject({ customType: TYPE, data: { k: "thought", text: "call the bank" } });
+  });
+
+  test("Forget offers every kept thought, newest first, and forgets the one picked, also between two that read the same", async () => {
+    const h = harness();
+    await h.emit("session_start");
+    for (let i = 1; i <= LOG_MAX; i++) await h.run("log", i === 1 || i === 50 ? "same" : `t${i}`);
+    const kept = () => fold(h.entries as any, h.entries as any).log;
+    const forget = async (choose: (options: string[]) => string | undefined) => {
+      let offered: string[] = [];
+      h.ctx.ui.select = async (title: string, options: string[]) => (title === "Forget which thought?" ? choose((offered = options)) : "Forget a thought");
+      await h.run("hud", "");
+      return offered;
+    };
+    const before = kept();
+    const offered = await forget((o) => o.find((x) => x.endsWith(". same"))); // the newer of the two
+    expect(offered).toHaveLength(LOG_MAX);
+    expect(offered[0]).toBe(`1. t${LOG_MAX}`);
+    expect(kept()).toEqual(before.filter((_, i) => i !== 49));
+    await forget((o) => o.at(-1));
+    expect(kept()).toEqual(before.filter((_, i) => i !== 49 && i !== 0));
+    await forget(() => undefined);
+    expect(kept()).toHaveLength(LOG_MAX - 2);
   });
 });
 

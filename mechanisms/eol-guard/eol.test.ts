@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { countEol, createEolGuard, isUniformConversion, kindOf, repoRelativePath, type EolGuardDeps } from "./eol";
+import { countEol, createEolGuard, isUniformConversion, kindOf, parseNameStatus, type EolGuardDeps } from "./eol";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const LF3 = "a\nb\nc\n";
@@ -28,24 +28,26 @@ function fakeDeps(head: Record<string, string>, working: Record<string, string>,
   return {
     readWorking: async (p) => (p in working ? enc(working[p]) : undefined),
     readHead: async (p) => (p in head ? enc(head[p]) : undefined),
-    changedFiles: async () => changed,
-    toRepoPath: (p) => (p.startsWith("/outside/") ? undefined : p.replace(/^\.\//, "")),
+    readCommitted: async () => undefined,
+    changedFiles: async () => changed.map((path) => ({ path, was: path })),
+    newCommits: async () => [],
     gitShowsEndingChange: async () => true,
   };
 }
 
 describe("eol guard", () => {
   test("a write that converted a tracked LF file to CRLF gets a note naming the file and both counts", async () => {
-    const guard = createEolGuard(fakeDeps({ "a.md": LF3 }, { "a.md": CRLF3 }, []));
+    const guard = createEolGuard(fakeDeps({ "a.md": LF3, "b.md": LF3 }, { "a.md": CRLF3, "b.md": CRLF3 }, ["a.md", "b.md"]));
     guard.runStarted();
     const note = await guard.toolFinished("write", { path: "a.md" }, false);
     expect(note).toContain("a.md");
     expect(note).toContain("LF-only (3 lines) at HEAD");
     expect(note).toContain("CRLF-only (3 lines)");
+    expect(note).not.toContain("b.md"); // another file's conversion waits for a call that could have made it
   });
 
   test("an edit that kept the endings, or touched an untracked or outside file, stays quiet", async () => {
-    const guard = createEolGuard(fakeDeps({ "a.md": LF3 }, { "a.md": LF3 + "d\n", "new.md": CRLF3 }, []));
+    const guard = createEolGuard(fakeDeps({ "a.md": LF3 }, { "a.md": LF3 + "d\n", "new.md": CRLF3 }, ["a.md"]));
     guard.runStarted();
     expect(await guard.toolFinished("edit", { path: "a.md" }, false)).toBeUndefined();
     expect(await guard.toolFinished("write", { path: "new.md" }, false)).toBeUndefined();
@@ -93,7 +95,15 @@ describe("eol guard", () => {
     expect(await over.toolFinished("bash", { command: "ls" }, false)).toContain("not checked");
   });
 
-  test("a failed tool call and a non-file, non-shell tool are ignored", async () => {
+  test("above 200 files in a new commit, it is not checked, and the guard says so once per run", async () => {
+    const changes = Array.from({ length: 201 }, (_, i) => ({ path: `f${i}.md`, was: `f${i}.md` }));
+    const guard = createEolGuard({ ...fakeDeps({}, {}, []), newCommits: async () => [{ from: "a", to: "b", changes }] });
+    guard.runStarted();
+    expect(await guard.toolFinished("bash", { command: "x" }, false)).toContain("201 files changed in a new commit");
+    expect(await guard.toolFinished("bash", { command: "x" }, false)).toBeUndefined();
+  });
+
+  test("a failed write and a non-file, non-shell tool are ignored", async () => {
     const guard = createEolGuard(fakeDeps({ "a.md": LF3 }, { "a.md": CRLF3 }, ["a.md"]));
     guard.runStarted();
     expect(await guard.toolFinished("write", { path: "a.md" }, true)).toBeUndefined();
@@ -101,19 +111,13 @@ describe("eol guard", () => {
   });
 });
 
-describe("repoRelativePath", () => {
-  test("a child directory whose name starts with two dots is inside the repository", () => {
-    expect(repoRelativePath("/r/p", "/r/p", "..foo/a.ts")).toBe("..foo/a.ts");
-    expect(repoRelativePath("/r/p", "/r/p/src", "../..foo/a.ts")).toBe("..foo/a.ts");
-  });
-
-  test("the root, its parent and a sibling are not repository files", () => {
-    expect(repoRelativePath("/r/p", "/r/p", ".")).toBeUndefined();
-    expect(repoRelativePath("/r/p", "/r/p", "..")).toBeUndefined();
-    expect(repoRelativePath("/r/p", "/r/p", "../p2/a.ts")).toBeUndefined();
-  });
-
-  test("a nested file comes back in slash form", () => {
-    expect(repoRelativePath("/r/p", "/r/p", "src/a.ts")).toBe("src/a.ts");
+describe("parseNameStatus", () => {
+  test("names come back as they are, and a rename keeps its old name", () => {
+    expect(parseNameStatus('M\0q"uo\nte.txt\0R080\0old.txt\0dir/new.txt\0D\0gone.txt\0')).toEqual([
+      { path: 'q"uo\nte.txt', was: 'q"uo\nte.txt' },
+      { path: "dir/new.txt", was: "old.txt" },
+      { path: "gone.txt", was: "gone.txt" },
+    ]);
+    expect(parseNameStatus("")).toEqual([]);
   });
 });
