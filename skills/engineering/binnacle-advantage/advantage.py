@@ -69,13 +69,15 @@ MONTHS = ("January", "February", "March", "April", "May", "June", "July", "Augus
 SHORT = [month[:3] for month in MONTHS]
 MONTH = "(" + "|".join(f"{month[:3]}(?:{month[3:]})?" for month in MONTHS) + r"|Sept)\.?"
 NTH = r"(\d{1,2})(?:st|nd|rd|th)?"
-# January 31, 2027 or Jan 31 2027; 31 January 2027; 2027-01-31, but not the end of a longer name such as model-2027-01-31.
-DATE = re.compile(rf"\b{MONTH}\s+{NTH},?\s+(20\d\d)\b|\b{NTH}\s+{MONTH},?\s+(20\d\d)\b|(?<![\w-])(20\d\d)-(\d\d)-(\d\d)(?![\d-])", re.I)
+# January 31, 2027 or Jan 31 2027; 31 January 2027; 01/31/2027 or 31/01/2027; 2027-01-31, but not the end of a longer name such as model-2027-01-31.
+DATE = re.compile(rf"\b{MONTH}\s+{NTH},?\s+(20\d\d)\b|\b{NTH}\s+{MONTH},?\s+(20\d\d)\b|(?<![\w-])(20\d\d)-(\d\d)-(\d\d)(?![\d-])"
+                  r"|(?<![\w/])(\d{1,2})/(\d{1,2})/(20\d\d)(?![\w/])", re.I)
 PAGE = re.compile(r"^# (.+)\n+Source: (\S+)$", re.M)
 DISPOSITIONS = ("applied", "test", "deferred", "irrelevant", "redundant", "unsafe")
 OPEN = (None, "test")
 VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?")
-HEADING = re.compile(r"^#{1,3}\s+\[?v?(" + VERSION.pattern + r")\]?")
+# Some notes name a release by two numbers. That counts only when nothing but a date follows, so "2.0 highlights" is no release.
+HEADING = re.compile(r"^#{1,3}\s+\[?v?(" + VERSION.pattern + r"|\d+\.\d+(?=\]?(?:\([^)\s]*\))?\s*(?:$|[-\u2013\u2014(]\s*(?:20)?\d|20\d\d-)))\]?")
 SKIP_DIRS = {"node_modules", ".git", "sessions", "__pycache__", "dist", "backups", "missions", "cache"}
 SECRET = re.compile(r"auth|secret|token|credential|\.env|\.pem$|\.key$", re.I)
 TEXT = {".ts", ".js", ".mjs", ".cjs", ".tsx", ".py", ".sh", ".ps1", ".json", ".md", ".toml", ".yaml", ".yml", ".rs"}
@@ -120,7 +122,7 @@ def key(version: str) -> tuple:
     """SemVer order: 3.0.0-beta.2 < 3.0.0-beta.10 < 3.0.0-rc.1 < 3.0.0."""
     core, _, pre = version.partition("-")
     parts = tuple((0, int(p), "") if p.isdecimal() else (1, 0, p) for p in pre.split(".")) if pre else ()
-    return (*map(int, core.split(".")), pre == "", parts)
+    return (*map(int, (core.split(".") + ["0"])[:3]), pre == "", parts)
 
 
 def state_file(subject: str) -> Path:
@@ -303,13 +305,15 @@ def due(text: str) -> str | None:
     # "Not sooner than" is a promise that nothing happens before that day, not a day when something does.
     for found in DATE.finditer(re.sub(rf"\bnot (?:sooner|before|earlier) than (?:{DATE.pattern})", "", text, flags=re.I)):
         one, two, three = filter(None, found.groups())
-        year, month, day = (one, two, three) if len(one) == 4 and one.isdigit() else (three, two, one) if one.isdigit() else (three, one, two)
-        try:
-            when = datetime.date(int(year), int(month) if month.isdigit() else SHORT.index(month[:3].title()) + 1, int(day))
-        except ValueError:
-            continue
-        if today < when <= today + datetime.timedelta(days=400):
-            days.append(when)
+        # 03/04/2027 can be either order, so both days count and the earlier one still ahead is named.
+        for year, month, day in ([(one, two, three)] if len(one) == 4 and one.isdigit() else [(three, one, two), (three, two, one)] if "/" in found[0]
+                                 else [(three, two, one) if one.isdigit() else (three, one, two)]):
+            try:
+                when = datetime.date(int(year), int(month) if month.isdigit() else SHORT.index(month[:3].title()) + 1, int(day))
+            except ValueError:
+                continue
+            if today < when <= today + datetime.timedelta(days=400):
+                days.append(when)
     return min(days).isoformat() if days else None
 
 
@@ -477,19 +481,23 @@ def read_docs(text: str, notes: str, start: str, latest: str) -> tuple[list[dict
     tied to a release in this window. A name documented without a version cannot be dated, so it is not found."""
     found, pages = {}, pages_in(text)
     for title, link, body in pages:
-        lead = ""
+        lead = heading = ""
         for line in body.splitlines():
             plain = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line).strip(" >|\t").replace("**", "")
             if not plain:
                 continue
+            if re.match(r"#+ ", plain):
+                heading = plain.lstrip("# ")
             item = re.match(r"[*-] ", plain)
             if not item:
                 lead = plain if plain.endswith(":") else ""
             statement = f"{lead + ' ' if item and lead else ''}{plain[2:] if item else plain}"
             change = {"version": latest, "section": "", "text": f"{title}: {statement}", "link": link, "source": "docs", "event": event(statement)}
             if day := due(plain):
-                change.update(section=day, due=day)
-                found.setdefault((link or title, day, change["event"]), change)
+                change.update(section=day, due=day, under=heading)
+                first = found.setdefault((link or title, day, change["event"]), change)
+                if first["under"] != heading:  # the same words in another section can end another thing
+                    found.setdefault((link or title, day, change["event"], heading), {**change, "text": f"{title}, under {heading}: {statement}"})
                 continue
             cited = next((v for v in VERSION.findall(plain) if key(start) < key(v) <= key(latest)), None)
             if cited and any(n not in notes for n in names_in(plain if "`" in plain else f"`{plain}`")):
@@ -1230,14 +1238,22 @@ def main() -> int:
         sub.set_defaults(run=run)
         return sub
 
+    class Once(argparse.Action):
+        """An option given twice would drop the first value without a word."""
+        def __call__(self, parser, args, value, option=None):
+            if self.dest in vars(args).setdefault("given", set()):
+                parser.error(f"{option} was given twice, and only one can be read. Join the texts in one file, or run once for each.")
+            args.given.add(self.dest)
+            setattr(args, self.dest, value)
+
     sub = add("delta", delta)
-    sub.add_argument("--since", type=lambda s: s if VERSION.fullmatch(s) else sys.exit("--since needs a version such as 1.8.0"))
-    sub.add_argument("--installed")
-    sub.add_argument("--changelog", help="a local file or an https URL")
-    sub.add_argument("--docs", help="documentation to compare with the notes: a file, an https URL, or 'none'; remembered")
-    sub.add_argument("--news", help="the maker's announcements: an RSS file, an https URL of one, or 'none'; remembered")
+    sub.add_argument("--since", action=Once, type=lambda s: s if re.fullmatch(VERSION.pattern + r"|\d+\.\d+", s) else sys.exit("--since needs a version such as 1.8.0"))
+    sub.add_argument("--installed", action=Once)
+    sub.add_argument("--changelog", action=Once, help="a local file or an https URL")
+    sub.add_argument("--docs", action=Once, help="documentation to compare with the notes: a file, an https URL, or 'none'; remembered")
+    sub.add_argument("--news", action=Once, help="the maker's announcements: an RSS file, an https URL of one, or 'none'; remembered")
     sub.add_argument("--against", nargs="*", action="extend", default=[], help="your own code and settings to check, or 'none' when there is no code to check")
-    sub.add_argument("--without", type=lambda s: s.split(","), metavar="NAMES",
+    sub.add_argument("--without", action=Once, type=lambda s: s.split(","), metavar="NAMES",
                      help=f"surfaces you do not run, joined with commas, remembered: {', '.join(SURFACES)}; 'none' clears the list")
     sub.add_argument("--all-surfaces", action="store_true", help="list every change together, whatever surface it names")
     sub = add("mark", mark)

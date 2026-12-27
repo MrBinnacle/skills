@@ -441,6 +441,19 @@ class Advantage(unittest.TestCase):
                          [("1.1.0", "Added", "One goes on - part more"), ("1.1.0", "Added", "Two"), ("1.1.0", "Fixed", "Three")])
         self.assertIn(hashlib.sha256(b"1.1.0 One goes on - part more").hexdigest()[:12], self.record()["changes"])
 
+    def test_a_release_named_by_two_numbers_is_a_release(self):
+        for heading in ("## 2.0", "## [2.0]", "## v2.0 - 2026-12-01", "## [2.0](https://example.com/2.0) (2026-12-01)", "# 2.0 2026-12-01"):
+            self.assertEqual(self.entries(f"{heading}\n\n- Removed `oldThing`\n\n## 1.9.1\n\n- One\n"), [("1.9.1", "", "One"), ("2.0", "", "Removed `oldThing`")], heading)
+        self.assertEqual(self.entries("## 2.0.1\n\n### 2.0 highlights\n\n- Two\n"), [("2.0.1", "2.0 highlights", "Two")])
+
+    def test_two_and_three_number_releases_are_put_in_one_order(self):
+        self.log.write_text("## 2.0.1\n- Newest\n\n## 2.0\n- Removed `oldThing`\n\n## 1.10\n- Older\n\n## 1.9.9\n- Oldest\n", encoding="utf-8")
+        out = self.delta("--since", "1.10")
+        self.assertIn("latest 2.0.1, looking from 1.10", out)
+        self.assertIn("Removed `oldThing`", out)
+        self.assertNotIn("Older", out)
+        self.assertNotIn("Removed", self.run_tool("delta", "other", "--changelog", str(self.log), "--since", "2.0.0", "--against", "none"))
+
     def test_bullets_set_in_by_a_space_or_two_are_separate_changes(self):
         self.assertEqual([text for _, _, text in self.entries("## 1.1.0\n\n  - One\n    goes on\n    - part\n  - Two\n")], ["One goes on - part", "Two"])
 
@@ -496,6 +509,27 @@ Source: https://code.claude.com/docs/en/changelog
         out = self.real(log=old)
         self.assertIn("Changed soon", out[out.index("COMING ON A DATE"):])
         self.assertNotIn("old news", out)
+
+    def test_a_day_written_with_slashes_is_found_in_either_order(self):
+        day = datetime.date.today() + datetime.timedelta(days=20)
+        for said in (f"{day.month:02}/{day.day:02}/{day.year}", f"{day.day}/{day.month}/{day.year}"):
+            out = self.real(docs=self.docs(f"# Page\nSource: https://example.com/{day.year}/a\n\nThe export API is retired on {said}.\n"))
+            self.assertIn(f"The export API is retired on {said}.", out[out.index("COMING ON A DATE"):])
+        self.assertNotIn("COMING", self.real(docs=self.docs(f"# Page\nSource: https://example.com/a\n\nRead example.com/{day.month:02}/{day.day:02}/{day.year}/post and example.com/{day.month:02}/{day.day:02}/{day.year} first.\n")))
+
+    def test_the_same_dated_words_in_two_sections_are_two_endings(self):
+        ends = f"Turns off on {self.ahead()}."
+        page = f"# Page\nSource: https://example.com/a\n\n## Review tool\n\n{ends}\n\n{ends}\n\n## Approval gate\n\n{ends}\n"
+        out = self.real(docs=self.docs(page))
+        self.assertEqual(out.count(ends), 2)  # a repeat inside one section is still one
+        self.assertIn(f"Page, under Approval gate: {ends}", out)
+
+    def test_an_option_given_twice_is_refused_because_one_of_the_two_would_not_be_read(self):
+        page = self.docs(f"# Page\nSource: https://example.com/a\n\nTurns off on {self.ahead()}.\n")
+        for option in ("--docs", "--news", "--changelog", "--without", "--since", "--installed"):
+            value = {"--docs": page, "--since": "2.1.352", "--installed": "2.1.352"}.get(option, "none")
+            out = self.run_tool("delta", "demo", option, value, option, value, ok=False)
+            self.assertIn(f"{option} was given twice", out)
 
     def test_a_day_ahead_is_found_however_it_is_written(self):
         day = datetime.date.today() + datetime.timedelta(days=20)
