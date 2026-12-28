@@ -348,6 +348,23 @@ for (const [env, refused] of [[{ reviewer: ROLE(CAND("openrouter/openai/rev", "o
     (r) => want([one(r).status === "nominal", `all three refused (${one(r).status})`]));
 }
 
+{
+  const p = repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) });
+  const file = pathToFileURL(join(p.cwd, "src", "calc.js")).href; // Pi opens a file: URL as the path it names
+  const folder = file.slice(0, file.lastIndexOf("/"));
+  await scenario("a file: URL does not reach outside the copy, in any of the four tools", p,
+    { "openai/rev": (c) => {
+      const n = toolResults(c);
+      if (n === 0) return call("read", { path: file });
+      if (n === 1) return call("ls", { path: `@${folder}` });
+      if (n === 2) return call("grep", { pattern: "export", path: file });
+      if (n === 3) return call("find", { pattern: "*.js", path: folder });
+      const errors = c.messages.filter((m) => m.role === "toolResult" && m.isError && m.content.some((x) => (x.text ?? "").includes("outside the review copy"))).length;
+      return submit([], errors === 4 ? "nominal" : "degraded");
+    } }, {},
+    (r) => want([one(r).status === "nominal", `all four refused (${one(r).status})`]));
+}
+
 for (const [name, attributes, status] of [["a text file git keeps out of the diff: degraded and named", "*.js -diff\n", "degraded"], ["control: the attribute is on another file type", "*.txt2 -diff\n", "nominal"]]) {
   const p = repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) });
   writeFileSync(join(p.cwd, ".gitattributes"), attributes);

@@ -23,6 +23,7 @@ function real(p: string): string {
 export function insideRoot(root: string, p: string): boolean {
   let q = p.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, " ").replace(/^@/, "");
   if (q === "~" || q.startsWith("~/") || q.startsWith("~\\")) q = homedir() + q.slice(1);
+  if (/^file:/i.test(q)) return false; // Pi opens a file: URL as the path it names
   const rel = relative(real(root), real(resolve(root, q)));
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
