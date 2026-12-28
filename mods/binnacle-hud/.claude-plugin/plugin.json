@@ -1,7 +1,7 @@
 {
   "name": "binnacle-hud",
   "displayName": "Binnacle HUD",
-  "version": "4.4.0",
+  "version": "4.5.0",
   "description": "Keep a thought beside the session without prompting, and choose which lines become part of Claude's instructions. Read what it sends and keeps before you install it.",
   "types": "./types/index.d.ts",
   "userConfig": {

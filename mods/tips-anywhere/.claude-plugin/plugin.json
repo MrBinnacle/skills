@@ -1,7 +1,7 @@
 {
   "name": "tips-anywhere",
   "displayName": "Tips Anywhere",
-  "version": "4.4.0",
+  "version": "4.5.0",
   "description": "Brings the You should know side agent's heads-up notes into the chat as a question with buttons, so you can answer from the phone or tablet app: hand it to Claude, show the details, or dismiss it. Not in Claude Code cloud sessions.",
   "types": "./types/index.d.ts",
   "userConfig": {
