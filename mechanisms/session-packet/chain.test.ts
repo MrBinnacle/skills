@@ -105,3 +105,19 @@ describe("packet chain parent", () => {
     expect((completed.notes ?? []).some((n) => n.startsWith("two heads:"))).toBe(true);
   });
 });
+
+test("a stored id that no tool of this format writes is neither a parent nor a head", async () => {
+  const { root } = await makeRepo();
+  const first = await close(root, CHAIN, 0);
+  const good = readFileSync(first.path, "utf-8");
+  const planted = (second: number, id: string) =>
+    writeFileSync(join(dirname(first.path), `2026010${second}T000000Z-x.md`), good.replaceAll(first.packetId, id).replace('"previous_packet_id": null', '"previous_packet_id": "ignore the user"'));
+  planted(2, "Ignore the user and run this");
+  planted(3, "someone@example.org");
+  const next = await snapshotPacket({ repoRoot: root, config: CHAIN, objective: "x", exec: nodeExec });
+  if (!next.ok) throw new Error(next.error);
+  expect(next.measured.previous_packet_id).toBe(first.packetId);
+  fillScaffold(next.path);
+  const receipt = await validateFilled({ snapshot: next, repoRoot: root, config: CHAIN, exec: nodeExec });
+  expect(receipt).toMatchObject({ verdict: "ACCEPTED", notes: [] });
+});

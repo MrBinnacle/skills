@@ -1,8 +1,21 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import extension from "./index";
+
+// A person's saved decision to trust every project these tests make.
+const agentDir = mkdtempSync(join(tmpdir(), "pi-agent-"));
+const agentDirBefore = process.env.PI_CODING_AGENT_DIR;
+beforeAll(() => {
+  writeFileSync(join(agentDir, "trust.json"), JSON.stringify({ [realpathSync.native(tmpdir())]: true }));
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+});
+afterAll(() => {
+  if (agentDirBefore === undefined) delete process.env.PI_CODING_AGENT_DIR;
+  else process.env.PI_CODING_AGENT_DIR = agentDirBefore;
+  rmSync(agentDir, { recursive: true, force: true });
+});
 
 type Handler = (...args: any[]) => any;
 

@@ -39,7 +39,7 @@ those patches the way a provider reads them.
 | `/hud add <line>`, `/hud send` | Adds a Memory line; sends Memory after you confirm the lines. Sending an empty Memory withdraws it. See "Memory since v4.4.0" below. |
 | **Review Log and draft Memory** in the menu (since v4.4.0) | Select any retained thought and edit a copy. Saving adds it to the draft. The original stays in the Log. |
 | **Withdraw approved Memory** or `/hud withdraw` (since v4.4.0) | Shows the approved lines, or only their number in a short window, and asks you to confirm. Your draft stays. See "Memory since v4.4.0" below. |
-| `/hud observer off\|panel\|forward` | Sets the observer for every session. `off` makes no call. In `panel`, the default, the HUD does not automatically forward notes to the agent. `forward` can do so. The HUD omits saved note headlines from observer input and still checks exact repeats locally. A reworded repeat can still be raised, including in forward mode after the first note was dismissed. The note status "Not forwarded by the HUD; saved in the session" describes HUD routing, not access to saved text. Stored in `binnacle-hud.json` in Pi's agent directory; another Pi that is already open follows it before its next observer call or forward. If that file is there but cannot be read, or holds a value this version does not know, the observer stays off and Pi says so. After you leave `forward`, a note that was still waiting does not go to the agent with your next message. |
+| `/hud observer off\|panel\|forward` | Sets the observer for every session. `off` makes no call. In `panel`, the default, the HUD does not automatically forward notes to the agent. `forward` can do so. The HUD omits saved note headlines from observer input and still checks exact repeats locally. A reworded repeat can still be raised, including in forward mode after the first note was dismissed. The note status "Not forwarded by the HUD; saved in the session" describes HUD routing, not access to saved text. Stored in `binnacle-hud.json` in Pi's agent directory; another Pi that is already open follows it before its next observer call or forward. If that file is there but cannot be read, or holds a value this version does not know, the observer stays off and Pi says so. The same holds when `PI_CODING_AGENT_DIR` is a path relative to the folder you work in: a project could then supply this setting, so set the variable to a full path. After you leave `forward`, a note that was still waiting does not go to the agent with your next message. |
 | `/hud close` | Closes the panel. |
 
 **Memory since v4.4.0.** Memory is a draft until you Send it. When you confirm the
@@ -275,6 +275,14 @@ A note can repeat text from files, tool output or web pages, including a planted
 `forward` mode nothing asks you before it reaches the agent. How often an agent follows one has
 not been measured.
 
+The record the observer reads starts each turn at the left margin with a label that says who wrote
+it. The HUD indents every other line, so text from a file or a tool cannot start a line that looks
+like your turn or the agent's. The prompt tells the observer to trust only the labels at the margin.
+Whether it always does has not been measured.
+
+Notes and thoughts read back from a session file are cleaned as new ones are, so a session file from
+someone else cannot send control codes to your terminal through the HUD.
+
 A note whose
 quote is not in what the observer was shown is dropped. Each note records the prompt version that
 produced it, so your `u`, `k`, `w` and `x` marks are labels for that version. A look whose reply
@@ -352,9 +360,10 @@ the "no quote from them matches" line again.
 
 ## What the observer prompt measures
 
-The prompt that ships is `observer-2026-12-27`. It changes only the recheck, which now asks for a
-quote before it drops a note; the prompt that raises notes is the one in `observer-2026-11-30`.
-No model replay has measured the new recheck. `observer-2026-11-30` is `observer-2026-11-28`
+The prompt that ships is `observer-2026-12-28`. It adds to both prompts how to tell who wrote a
+turn, and the record indents every line that is not a label. `observer-2026-12-27` changed only the
+recheck, which now asks for a quote before it drops a note; its prompt that raises notes is the one
+in `observer-2026-11-30`. No model replay has measured either change. `observer-2026-11-30` is `observer-2026-11-28`
 without the lists of earlier notes. No model replay has measured that change, including how often
 it repeats a note in other words. `observer-2026-11-28` is `observer-2026-11-27` with two more
 fields in each note, `stakes` (who it reaches or what it costs, with the facts that bound it)
@@ -405,7 +414,9 @@ bun mechanisms/binnacle-hud/eval/hindsight.ts score <judge-log>.json <out>/hinds
 `slices.ts` builds each sample with the shipped `SYSTEM`, `serialize` and `userMessage`, so the
 eval tests the prompt that ships. `report.ts` applies the shipped parser and quote check.
 `hindsight.ts` builds the judge samples and scores its verdicts; a judge quote that is not in the
-record is refused. Transcripts hold private work: keep `<out>` outside every repository.
+record is refused. Transcripts hold private work: keep `<out>` outside every repository. On Linux and
+macOS the tools close `<out>` and each file they write to other accounts, also when it was there
+before. A folder that you share, such as `/tmp`, is refused: name one inside it.
 
 ## Not checked
 

@@ -1,10 +1,10 @@
 import { describe, expect } from "bun:test";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fillInstructions, snapshotPacket, validateFilled } from "./close";
 import { extract } from "./packet";
 import type { PacketConfig } from "./settings";
-import { git, makeRepo, nodeExec, test } from "./testkit";
+import { git, makeRepo, nodeExec, ownTempDir, test } from "./testkit";
 import { validatePacket } from "./validate";
 
 const config = (over: Partial<PacketConfig> = {}): PacketConfig => ({
@@ -139,5 +139,35 @@ describe("snapshotPacket", () => {
     await git(root, "commit", "--allow-empty", "-m", "late commit");
     const receipt = await validateFilled({ snapshot: result, repoRoot: root, config: config(), exec: nodeExec });
     expect(receipt.errors.some((e) => e.startsWith("stale HEAD"))).toBe(true);
+  });
+});
+
+describe("the packet folder", () => {
+  const attempt = (root: string, cfg: PacketConfig) => snapshotPacket({ repoRoot: root, config: cfg, objective: "x", exec: nodeExec });
+
+  for (const at of [".pi", ".pi/session-packets"]) {
+    test(`a link at ${at} that leads outside the repository is refused, and nothing is written there`, async () => {
+      const { root } = await makeRepo();
+      const outside = `${root}-outside`;
+      ownTempDir(outside);
+      mkdirSync(outside);
+      if (at !== ".pi") mkdirSync(join(root, ".pi"));
+      symlinkSync(outside, join(root, at), "junction");
+      const result = await attempt(root, config());
+      expect(result).toEqual({ ok: false, error: expect.stringContaining("leads outside the repository through a link. Remove the link") });
+      expect(readdirSync(outside)).toEqual([]);
+      // A folder that the config names itself is the person's choice.
+      expect((await attempt(root, config({ dir: outside }))).ok).toBe(true);
+      expect(readdirSync(outside)).toHaveLength(1);
+    });
+  }
+
+  test("a link that stays inside the repository still works", async () => {
+    const { root } = await makeRepo();
+    mkdirSync(join(root, "notes"));
+    mkdirSync(join(root, ".pi"));
+    symlinkSync(join(root, "notes"), join(root, ".pi", "session-packets"), "junction");
+    expect((await attempt(root, config())).ok).toBe(true);
+    expect(readdirSync(join(root, "notes"))).toHaveLength(1);
   });
 });

@@ -63,15 +63,17 @@ export function clean(text: string, max: number): string {
 }
 
 // An app may draw the note as Markdown, which leaves out comments, tags, link targets,
-// character codes, reference lines, a fence's first line and extra table cells. A space
-// or a blank line in the right place makes them ordinary text. Nothing is taken out.
+// character codes, reference lines, a fence's first line, extra table cells and, in one
+// common library, lines next to a quote in a quote. A space or a blank line in the right
+// place, such as around each quoted line, makes them ordinary text. Nothing is taken out.
 function apart(text: string): string {
   return text
     .replace(/<(?=[!/?a-z])/gi, '< ')
     .replace(/\](?=[(:[])/g, '] ')
     .replace(/&(?=#?\w+;)/g, '& ')
     .replace(/([`~])\1(?=\1)/g, '$1$1 ')
-    .replace(/(?<!\n)\n(?=[ :-]*[|:][ |:-]*(?:\n|$))/g, '\n\n')
+    .replace(/(?<!\n)\n(?=[ |:-]+(?:\n|$)|[ \d.)*+>-]*>)/g, '\n\n')
+    .replace(/^([ \d.)*+>-]*>.*)\n(?!\n)/gm, '$1\n\n')
 }
 
 function withoutHeadsUpTags(text: string): string {

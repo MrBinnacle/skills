@@ -12,27 +12,21 @@ function record(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
-/** A comparable form of a path: real, resolved, and case-folded where the file system folds case. */
-function canonical(path: string): string {
-  let real = resolve(path);
-  try {
-    real = realpathSync.native(real);
-  } catch {
-    // A path that does not exist keeps its resolved form; it will simply match nothing.
-  }
-  return process.platform === "win32" ? real.toLowerCase() : real;
-}
+/** A path as text to compare, without looking it up: a packet can name a network folder. */
+const comparable = (path: string): string => (process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path));
 
+/** The worktrees git lists, by their real paths. */
 async function worktreePaths(exec: Exec, repoRoot: string): Promise<string[]> {
   const result = await exec("git", ["worktree", "list", "--porcelain"], { cwd: repoRoot });
   if (result.code !== 0) return [];
   return result.stdout
     .split(/\r?\n/)
     .filter((line) => line.startsWith("worktree "))
-    .map((line) => canonical(line.slice("worktree ".length)));
+    .map((line) => comparable(line.slice("worktree ".length)));
 }
 
-export async function verifyParked(args: { data: Manifest; repoRoot: string; exec: Exec }): Promise<{ errors: string[]; notes: string[] }> {
+/** `origin: false` leaves origin alone: a project that declares no config was not asked about. */
+export async function verifyParked(args: { data: Manifest; repoRoot: string; exec: Exec; origin?: boolean }): Promise<{ errors: string[]; notes: string[] }> {
   const { repoRoot, exec } = args;
   const errors: string[] = [];
   const notes: string[] = [];
@@ -48,6 +42,8 @@ export async function verifyParked(args: { data: Manifest; repoRoot: string; exe
     } else if (kind === "branch-exists") {
       const result = await exec("git", ["show-ref", "--verify", "--quiet", `refs/heads/${ref}`], { cwd: repoRoot });
       if (result.code !== 0) fail();
+    } else if (kind === "remote-branch-exists" && args.origin === false) {
+      notes.push(`parked[${i}] remote-branch-exists not verified: the project has no sessionPacket config, so origin was not contacted`);
     } else if (kind === "remote-branch-exists") {
       const remote = await remoteBranch(exec, repoRoot, ref);
       if (remote === "absent") fail();
@@ -58,8 +54,8 @@ export async function verifyParked(args: { data: Manifest; repoRoot: string; exe
       if (!shas.some((sha) => sha.toLowerCase().startsWith(ref.toLowerCase()))) fail();
     } else if (kind === "worktree-exists") {
       // Git keeps listing a worktree whose folder was deleted, until it is pruned.
-      const path = resolve(repoRoot, ref);
-      if (!existsSync(join(path, ".git")) || !(await worktreePaths(exec, repoRoot)).includes(canonical(path))) fail();
+      const path = resolve(realpathSync.native(repoRoot), ref);
+      if (!(await worktreePaths(exec, repoRoot)).includes(comparable(path)) || !existsSync(join(path, ".git"))) fail();
     }
   }
   return { errors, notes };

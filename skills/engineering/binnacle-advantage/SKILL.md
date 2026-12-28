@@ -27,7 +27,7 @@ Release notes are never the whole update. Before you call it considered, answer 
 4. **What does it touch here?** Code by `--against`, and the live setup below.
 5. **Does it still work?** Run what they rely on, before and after. This is the only answer for a silent release, a server-side change, or a new default model: the tool's built-in instructions can change with the model and no note says so.
 
-The run prints what it checked and what it did not. Tell the user about every NOT CHECKED you leave open. Never report it as no news. Under `your code`, compare the number of files read and the kinds left out with the project the user means. "0 identifier matches" covers only the files read. "Your code was not assessed" means none was: scan the right folder. Use `--against none` only when there is no code to check.
+The run prints what it checked and what it did not. Tell the user about every NOT CHECKED you leave open. Never report it as no news. Under `your code`, compare the number of files read and the kinds left out with the project the user means. "0 identifier matches" covers only the files read. "Your code was not assessed" means none was: scan the right folder. Use `--against none` only when there is no code to check. A link that leads out of the folder is not followed: when the run names one and it holds their code, name that folder too.
 
 Find out how their setup really runs: version, shell, model, thinking level, extensions, what is switched off and why. Read it from the machine, not from an old note. If Python is missing, read the changelog yourself and say the record was not kept.
 

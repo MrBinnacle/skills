@@ -6,6 +6,8 @@
  * tests run on bytes.
  */
 
+import { asName } from "../shared/name";
+
 export interface EolCount {
   crlf: number;
   lf: number;
@@ -78,9 +80,10 @@ export interface EolGuardDeps {
   newCommits(): Promise<Commit[]>;
   /**
    * False when git's own diff of the file against HEAD would not show the ending change, as under
-   * core.autocrlf=true, where git stores LF whatever endings the working file has.
+   * core.autocrlf=true, where git stores LF whatever endings the working file has. "filtered" when
+   * git stores the file through a filter program such as Git LFS, which the guard does not run.
    */
-  gitShowsEndingChange(change: Change): Promise<boolean>;
+  gitShowsEndingChange(change: Change): Promise<boolean | "filtered">;
 }
 
 export interface EolGuard {
@@ -98,7 +101,7 @@ const MAX_FILES_PER_SHELL_CALL = 200;
 export function describe({ path, was }: Change, before: EolCount, after: EolCount, commit?: string): string {
   const label = (c: EolCount) => `${kindOf(c).toUpperCase()}-only (${c.crlf + c.lf} lines)`;
   return [
-    `EOL guard: ${path} was ${label(before)} ${commit ? "before" : "at"} ${commit ? `commit ${commit.slice(0, 7)}` : "HEAD"}${was === path ? "" : ` as ${was}`} and is now ${label(after)}.`,
+    `EOL guard: ${asName(path)} was ${label(before)} ${commit ? "before" : "at"} ${commit ? `commit ${commit.slice(0, 7)}` : "HEAD"}${was === path ? "" : ` as ${asName(was)}`} and is now ${label(after)}.`,
     "Every line of it will show as changed. If a script wrote it, the write translated the line endings",
     "(on Windows, Python's text-mode write does this by default): rewrite the file with its original",
     "endings - write bytes, or open with newline='' - before going on. The diffstat is the only other",
@@ -125,7 +128,14 @@ export function createEolGuard(deps: EolGuardDeps): EolGuard {
     if (head === undefined || now === undefined) return undefined;
     const before = countEol(head);
     const after = countEol(now);
-    if (!isUniformConversion(before, after) || !(commit || (await deps.gitShowsEndingChange(change)))) return undefined;
+    if (!isUniformConversion(before, after)) return undefined;
+    const shows = commit ? true : await deps.gitShowsEndingChange(change);
+    if (!shows) return undefined;
+    if (shows === "filtered") {
+      if (toldUnread.has(shows)) return undefined;
+      toldUnread.add(shows);
+      return `EOL guard: ${asName(change.path)} goes through a git filter, such as Git LFS. The guard does not run filters, so it does not check the line endings of files like this one; it checks the others. This note shows once per run.`;
+    }
     reported.add(change.path);
     return describe(change, before, after, commit?.to);
   }

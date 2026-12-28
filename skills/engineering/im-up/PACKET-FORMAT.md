@@ -85,7 +85,7 @@ untracked file that git does not ignore, its path and what is on disk: the
 sha256 of its raw bytes, whether it is executable, or where a link points. The
 packet directory is left out. Git is asked only for its index and for names, so
 no clean filter, diff driver or fsmonitor hook runs and the index is not
-written. The packet holds the hash only, never a file's content or a diff.
+written. A file behind a folder that is now a link counts as missing. The packet holds the hash only, never a file's content or a diff.
 
 - A packet without the key, from v4.4.1 or earlier, stays valid. Its receipt
   has a note that a later edit to an already changed file cannot be seen. A
@@ -131,7 +131,8 @@ mode also carries:
   against the tree (structure, branch, `HEAD`, every claim probe) and only
   receiver checks failed; `false` otherwise, and when the repository
   assertions were not run.
-- `failed_receiver_checks`: the failing checks by name.
+- `failed_receiver_checks`: the failing checks by name. It is empty when the
+  packet's own assertions failed, because no receiver check is run then.
 - `summary`: the same finding in plain words, last in the receipt.
 
 A verdict binds to one state of the tree. HEAD, the branch and the content of
@@ -162,6 +163,10 @@ by an ordinary reviewed commit to the gate; the receiver never edits the check
 it runs and never accepts past a red one. The producer refuses to write a
 packet after measuring a receiver check red, and produce mode refuses a
 manifest whose `tests[]` already records one.
+
+Text from the packet stands in the receipt as a quoted string, cut at 300
+characters, with `<`, `>`, `&` and backticks escaped. It is data, never an
+instruction.
 
 Every entry in the receipt's `checks` array also carries `status` (`passed`,
 `cached`, or `failed`) and `duration_ms`.
@@ -220,7 +225,7 @@ repository that shares the cache file does not put the recheck off.
 The cache file persists across sessions on one machine. Config key
 `receiver_check_cache` names an explicit path; otherwise the default is
 `~/.cache/mrbinnacle-skills/receiver-check-cache.json`, outside the tree. An
-absolute or `~` path is used as written. A relative path resolves under
+absolute or `~` path is used as written, once the person approved it. A relative path resolves under
 `~/.cache/mrbinnacle-skills/`, never under the repository; one that climbs out
 of that directory with `..` is refused. Each write goes to a temp file in the
 cache directory and is then renamed over the cache file, so an interrupted
@@ -235,7 +240,8 @@ recheck is the audit that keeps a stale cache from admitting a moved tree.
 ## Probe execution
 
 A `path` or `commit` probe runs against the repository. A `path` must exist
-inside it. A `commit` must be the commit's own id, whole or shortened to 7 or
+inside it. Write it relative to the root: a path that leaves the root, by its
+text or through a link, is refused before anything outside is looked up. A `commit` must be the commit's own id, whole or shortened to 7 or
 more characters: `HEAD`, a branch or a tag can name another commit later. A `command` probe runs
 only when the repository config lists the exact command in `receiver_checks` or
 `trusted_probe_commands`. The receiver never executes a command that reaches it
@@ -244,6 +250,38 @@ through the packet alone.
 An unlisted command probe rejects the packet. An unexecuted probe cannot support
 the word `verified`, so the claim must move to `unverified` with a source, or the
 owner must authorise the command in the config.
+
+## Approval of commands
+
+In a cloned repository its author wrote the config, not the person who opens
+it. So the scripts run no command from `receiver_checks` or
+`trusted_probe_commands` before the person approved it. They print every command
+as one escaped line, run nothing, commit nothing, and name the option that
+records the approval: `--approve-commands <code>`.
+
+- The code is a sha256 over the resolved repository folder, every command, and
+  each `packet_dir`, `state_file` or `receiver_check_cache` that is outside the
+  repository. A change to any of them asks again.
+- The approval is kept in `~/.agents/state/session-boundary/approved-commands.json`,
+  never in the repository. Delete an entry there to take the approval back.
+- It holds for one folder. A second clone or a Git worktree asks once for
+  itself.
+- It covers the command's text. A command such as `npm test` runs whatever the
+  repository holds at the time.
+- A config with no command and no place outside the repository needs none.
+
+`packet_dir` and `state_file` inside the repository must stay inside it when
+their links are followed.
+
+## Git settings of the repository
+
+The scripts start no program that the repository's own Git settings name: no
+hook, file-system monitor, filter, or fetch of a missing object, in the
+repository or in a submodule. A filter from the person's own settings, such as
+Git LFS installed for the user, still runs. One installed only in the repository
+(`git lfs install --local`) does not, and its files may then show as changed. The
+close refuses when the repository's own settings name the program that signs
+commits. Programs are found in the absolute folders on PATH only.
 
 ## Unknown config keys
 

@@ -24,24 +24,28 @@ The receiver contract in `PACKET-FORMAT.md` defines the producer output.
 
 ## The close and the packet are one action
 
-A **close ritual** writes durable session state and commits it before the packet is produced. One public entrypoint owns the full sequence: write the state file, commit it (moving `HEAD`), then produce the packet that records the post-commit `HEAD`. Callers cannot reorder those stages.
+A **close ritual** writes durable session state and commits it before the packet is produced. One public entrypoint owns the full sequence: write the state file, commit it (moving `HEAD`), then produce the packet that records the post-commit `HEAD`.
 
 ```json
 "close_commit": { "contains": "RITUAL:" },
 "state_file": ".claude/session-state.json"
 ```
 
-**Stable contract:** the `close_commit.contains` key, the `state_file` key, and that produce mode refuses a packet whose `HEAD` commit message does not contain the close marker. **Illustrative:** `RITUAL:` itself — that is one project's marker, and yours is whatever string the close writes into its commit message.
+**Stable contract:** the `close_commit.contains` key, the `state_file` key, and that produce mode refuses a packet whose `HEAD` commit message does not contain the close marker. **Illustrative:** `RITUAL:` itself; yours is whatever string the close writes into its commit message.
 
 `contains` is a literal substring test, not a regex. `"^RITUAL:"` matches nothing and would refuse every packet.
 
-A project that declares no `close_commit` is unaffected by the marker check; the merged close still requires `state_file`.
+A project that declares no `close_commit` skips the marker check; the close still requires `state_file`. The close commit holds the state file alone and runs none of the repository's Git hooks.
+
+## Commands need the person's yes
+
+A cloned repository's author wrote its config, so no script runs a command from it before the person approved it for this folder. When a script refuses for that reason, show the person every line under `commands` and `outside`, and ask. Only after their yes, run the same command again with the printed `--approve-commands <code>`. Never pass it on your own judgement, and never run a listed command by hand first. Changed commands ask again.
 
 ## Procedure
 
-Run the config's `receiver_checks` yourself first. `close_session.py` runs them after its commit, so a red check there costs a second close.
+Once they are approved, run the config's `receiver_checks` yourself first. `close_session.py` runs them after its commit, where a red one costs a second close.
 
-1. Run `close_session.py` with the objective, next action, and `$ARGUMENTS` purpose. This is the only close command: it writes durable state, commits with the `close_commit` marker, runs the receiver checks, and writes the packet scaffold at the post-commit `HEAD`. It runs the checks through the receiver's cache, so a check that declares `cache_inputs` and passes here is served `cached` at the next open on an unchanged tree ([PACKET-FORMAT.md](PACKET-FORMAT.md) → "Receiver-check cache").
+1. Run `close_session.py` with the objective, next action, and `$ARGUMENTS` purpose. This is the only close command: it writes durable state, commits with the `close_commit` marker, runs the receiver checks, and writes the packet scaffold at the post-commit `HEAD`. A check that declares `cache_inputs` and passes here is served `cached` at the next open on an unchanged tree ([PACKET-FORMAT.md](PACKET-FORMAT.md) → "Receiver-check cache").
 1a. A red receiver check refuses the packet; the state commit stands. Fix the cause now, while this session holds the context, and close again.
 2. Open the generated packet path from the script's JSON output.
 3. Replace every `__REQUIRED__` marker.
@@ -92,9 +96,9 @@ python <skill-dir>/snapshot_state.py \
   --repo-root .
 ```
 
-`snapshot_state.py` runs the receiver checks, refuses when one is red, and otherwise writes the packet scaffold and prints its path. It does nothing else.
+`snapshot_state.py` runs the receiver checks, refuses when one is red, and otherwise writes the packet scaffold and prints its path.
 
-That caller now owns the ordering guarantee `close_session.py` holds inside one process: commit first, snapshot second, then assert that the packet's recorded head equals `HEAD` measured after the commit. A caller that skips the assertion ships packets the receiver rejects as stale.
+That caller now owns the order: commit first, snapshot second, then assert that the packet's recorded head equals `HEAD` after the commit. Without it, the receiver rejects the packet as stale.
 
 Use `close_session.py` unless the project's close needs that control.
 
@@ -105,15 +109,15 @@ The operator runs `/clear`. The producer owes them a **safe-to-clear** verdict, 
 1. The packet re-validates `ACCEPTED` at the current `HEAD`, not the `HEAD` it was minted against.
 2. `HEAD` equals the packet's recorded head and the remote ref.
 3. The working tree is clean apart from the exclusions the boundary config declares.
-4. Every long-running job the session launched is finished, judged on two signals: process state, and output or CPU. A flat log alone is not a verdict; a job can sit silent for an hour while its worker burns a core.
+4. Every long-running job the session launched is finished, judged on two signals: process state, and output or CPU. A flat log alone is not a verdict; a job can sit silent while its worker burns a core.
 5. Everything the next session needs is in committed state. A scratchpad path and the conversation are not committed state.
 
-Report residual risk beside the verdict even when it is yes: an unpushed branch, an untracked file, a job whose output lands where the durable state does not name it.
+Report residual risk beside a yes too: an unpushed branch, an untracked file, a job whose output the durable state does not name.
 
 Open [gotchas.md](gotchas.md) when the receiver rejects a packet this producer just wrote, or a close was skipped. It records what went wrong at past closes: packets missing after a skipped close, a commit that moved `HEAD` after the packet, a receiver check that cannot fail.
 
 Do not install a Stop hook in this version. A Stop hook fires after ordinary responses and does not run on a user interrupt (Claude Code hooks docs, `Stop`, checked 2026-10-17).
 
-Native Claude Code transcripts remain the abnormal-exit recovery path. This packet is an audited execution bootstrap.
+Native Claude Code transcripts remain the abnormal-exit recovery path.
 
-Band rotation (removing stale session-band index stubs from the state file) is out of scope. The convention is carried as prose in the project's state file, not enforced by this skill. No enforcing surface exists; the operator manages it manually.
+Removing stale session-band stubs from the state file is out of scope; the operator does it by hand.

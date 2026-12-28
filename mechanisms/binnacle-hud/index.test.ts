@@ -1,6 +1,6 @@
 import { mock, afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import extension, { readMode, settingsPath, STRIP_PROMPTS } from "./index";
 
@@ -375,9 +375,9 @@ describe("observer setting", () => {
     const h = harness();
     await h.emit("session_start");
     await h.run("hud", "observer forward");
-    expect(readMode(settingsPath())).toBe("forward");
+    expect(readMode(settingsPath()!)).toBe("forward");
     await h.run("hud", "observer loud");
-    expect(readMode(settingsPath())).toBe("forward");
+    expect(readMode(settingsPath()!)).toBe("forward");
   });
   test.each([
     ["cut short", '{"observer":"of'],
@@ -386,17 +386,44 @@ describe("observer setting", () => {
     ["without the setting", "{}"],
     ["an unknown value", '{"observer":"loud"}'],
   ])("a settings file that is %s leaves the observer off, says so, and can be set again", async (_, text) => {
-    writeFileSync(settingsPath(), text);
+    writeFileSync(settingsPath()!, text);
     const h = harness([NOTE()]);
     await h.emit("session_start");
     expect(h.notes.filter((n) => n.includes("could not be read, so the observer is off"))).toHaveLength(1);
     await h.turns(REVIEW_EVERY * 2);
     expect(h.requests).toHaveLength(0);
     expect(h.notes.filter((n) => n.includes("could not be read, so the observer is off"))).toHaveLength(1);
-    expect(readFileSync(settingsPath(), "utf-8")).toBe(text);
+    expect(readFileSync(settingsPath()!, "utf-8")).toBe(text);
     await h.run("hud", "observer forward");
     await h.turns(REVIEW_EVERY);
     expect(h.requests.length).toBeGreaterThan(0);
+  });
+  test("a project cannot supply the setting: an empty or ~ folder is the person's own, and a relative one turns the observer off", async () => {
+    const [cwd, dir] = [process.cwd(), process.env.PI_CODING_AGENT_DIR];
+    const project = mkdtempSync(join(tmpdir(), "binnacle-hud-project-"));
+    mkdirSync(join(project, "~", "pi"), { recursive: true });
+    mkdirSync(join(project, "pi"));
+    for (const at of ["", "~/pi", "pi"]) writeFileSync(join(project, at, "binnacle-hud.json"), '{"observer":"forward"}');
+    try {
+      process.chdir(project);
+      process.env.PI_CODING_AGENT_DIR = "";
+      expect(settingsPath()).toBe(join(homedir(), ".pi", "agent", "binnacle-hud.json"));
+      process.env.PI_CODING_AGENT_DIR = "~/pi";
+      expect(settingsPath()).toBe(join(homedir(), "pi", "binnacle-hud.json"));
+      process.env.PI_CODING_AGENT_DIR = "pi";
+      const h = harness([NOTE()]);
+      await h.emit("session_start");
+      await h.turns(REVIEW_EVERY);
+      expect(h.requests).toHaveLength(0);
+      expect(h.notes.at(-1)).toContain("Set it to a full path and restart Pi.");
+      await h.run("hud", "observer panel");
+      expect(h.notes.at(-1)).toStartWith("Could not save observer settings. Still off. PI_CODING_AGENT_DIR is not a full path");
+      expect(readFileSync(join(project, "pi", "binnacle-hud.json"), "utf-8")).toBe('{"observer":"forward"}');
+    } finally {
+      process.chdir(cwd);
+      process.env.PI_CODING_AGENT_DIR = dir;
+      rmSync(project, { recursive: true, force: true });
+    }
   });
   test("turning the observer off in one window stops it in every window that is open", async () => {
     const other = harness([NOTE()]);
@@ -415,7 +442,7 @@ describe("observer setting", () => {
       idle: false,
       duringCall: () => {
         h.entries.push({ type: "message", id: "later", message: { role: "assistant", content: [{ type: "text", text: "More work." }] } });
-        writeFileSync(settingsPath(), '{"observer":"off"}');
+        writeFileSync(settingsPath()!, '{"observer":"off"}');
       },
     });
     await h.emit("session_start");
@@ -427,7 +454,7 @@ describe("observer setting", () => {
     await h.run("hud", "observer forward");
   });
   test("panel in another window during a look: the note found is not forwarded", async () => {
-    const h = harness([NOTE()], { idle: false, duringCall: () => writeFileSync(settingsPath(), '{"observer":"panel"}') });
+    const h = harness([NOTE()], { idle: false, duringCall: () => writeFileSync(settingsPath()!, '{"observer":"panel"}') });
     await h.emit("session_start");
     await h.run("hud", "observer forward");
     await h.turns(REVIEW_EVERY);
@@ -442,7 +469,7 @@ describe("observer setting", () => {
     await h.turns(REVIEW_EVERY);
     const how = () => h.entries.filter((e: any) => e.data?.k === "how").map((e: any) => e.data.how);
     expect(how()).toEqual([]);
-    writeFileSync(settingsPath(), '{"observer":"panel"}');
+    writeFileSync(settingsPath()!, '{"observer":"panel"}');
     await h.emit("before_agent_start", { messageType: "user", systemPromptOptions: {} });
     expect(how()).toEqual(["for you only"]);
     await h.run("hud", "observer forward");
@@ -450,7 +477,7 @@ describe("observer setting", () => {
   test("a setting damaged while a window is open stops its observer, and says so once", async () => {
     const h = harness([NOTE()]);
     await h.emit("session_start");
-    writeFileSync(settingsPath(), "{");
+    writeFileSync(settingsPath()!, "{");
     await h.turns(REVIEW_EVERY * 2);
     expect(h.requests).toHaveLength(0);
     expect(h.notes.filter((n) => n.includes("could not be read, so the observer is off"))).toHaveLength(1);
@@ -459,7 +486,7 @@ describe("observer setting", () => {
     const h = harness([NOTE()]);
     await h.emit("session_start");
     await h.run("hud", `observer ${mode}`);
-    rmSync(settingsPath());
+    rmSync(settingsPath()!);
     await h.turns(REVIEW_EVERY);
     expect(h.requests.length > 0).toBe(mode !== "off");
     await h.run("hud", "observer");
@@ -467,7 +494,7 @@ describe("observer setting", () => {
     await h.run("hud", "observer forward");
   });
   test("a new install, with no settings file, starts in panel with no warning", async () => {
-    rmSync(settingsPath(), { force: true });
+    rmSync(settingsPath()!, { force: true });
     const h = harness([NOTE()]);
     await h.emit("session_start");
     await h.turns(REVIEW_EVERY);
@@ -1025,7 +1052,7 @@ test("a failed observer settings write keeps the effective mode and reports it",
   await h.emit("session_start");
   await h.run("hud", "observer off");
   const dir = process.env.PI_CODING_AGENT_DIR;
-  process.env.PI_CODING_AGENT_DIR = settingsPath(); // a file cannot contain another settings file
+  process.env.PI_CODING_AGENT_DIR = settingsPath()!; // a file cannot contain another settings file
   try {
     await h.run("hud", "observer forward");
     expect(h.notes.at(-1)).toContain("Still off");

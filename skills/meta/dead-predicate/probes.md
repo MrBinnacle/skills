@@ -2,7 +2,8 @@
 
 Scripts for `SKILL.md` § Solution, steps 2 to 4. Each assumes the rule shape `SKILL.md` defines:
 a JSON file whose `rules` list holds entries with a `skill` name and a `patterns` list. Set
-`RULES` to your router's rule file and rename the keys if yours differ.
+`RULES` to your router's rule file and rename the keys if yours differ. Keep `-I`: without it Python
+imports a `json.py` from the folder you are in before its own.
 
 ## Step 2. Scan the decoded patterns for control characters
 
@@ -10,7 +11,7 @@ Load the JSON and scan the decoded strings. A byte scan of the file misses the d
 writer stores the backspace as the two characters `\b`, so the raw byte 0x08 never reaches disk.
 
 ```sh
-python -c "
+python -I -c "
 import json,os
 CTRL={'\x08':r'\b','\x0c':r'\f','\x0b':r'\v','\x07':r'\a'}
 for i,r in enumerate(json.load(open(os.environ['RULES'],encoding='utf-8'))['rules']):
@@ -27,7 +28,7 @@ only the first rule printed fires; a rule that never appears first for its own p
 shadowed. An invalid regex is tried as a plain substring; match your router's own fallback.
 
 ```sh
-python -c "
+python -I -c "
 import json,os,re,sys
 for r in json.load(open(os.environ['RULES'],encoding='utf-8'))['rules']:
     def m(p):
@@ -55,4 +56,4 @@ fires. Inside a JSON string, write every regex backslash twice:
 ```
 
 Then validate the file:
-`python -c "import json,os;json.load(open(os.environ['RULES'],encoding='utf-8'));print('JSON valid')"`.
+`python -I -c "import json,os;json.load(open(os.environ['RULES'],encoding='utf-8'));print('JSON valid')"`.

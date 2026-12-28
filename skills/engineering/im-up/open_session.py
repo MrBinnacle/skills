@@ -9,12 +9,17 @@ evidence — exactly one first user-facing line of truth.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import subprocess
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+_spec = importlib.util.spec_from_file_location("validate_packet", HERE / "validate_packet.py")
+assert _spec and _spec.loader
+validator = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(validator)
 
 
 def main() -> int:
@@ -24,26 +29,12 @@ def main() -> int:
     parser.add_argument("packet", type=Path)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--repo-root", type=Path, required=True)
+    parser.add_argument("--approve-commands", metavar="CODE", help="record that the person approved the config's commands")
     args = parser.parse_args()
 
     root = args.repo_root.resolve()
     packet = args.packet.resolve()
     config_path = args.config.resolve()
-
-    try:
-        config = json.loads(config_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        print(json.dumps({
-            "verdict": "REJECTED",
-            "errors": [f"config unreadable: {exc}"],
-        }, indent=2))
-        return 2
-    if not isinstance(config, dict):
-        print(json.dumps({
-            "verdict": "REJECTED",
-            "errors": ["config must be a JSON object"],
-        }, indent=2))
-        return 2
 
     proc = subprocess.run(
         [
@@ -51,48 +42,52 @@ def main() -> int:
             "--mode", "receive",
             "--repo-root", str(root),
             "--config", str(config_path),
+            *([f"--approve-commands={args.approve_commands}"] if args.approve_commands else []),
         ],
         text=True, capture_output=True,
     )
     try:
         receipt = json.loads(proc.stdout)
     except json.JSONDecodeError:
-        print(json.dumps({
+        validator.show({
             "verdict": "REJECTED",
             "errors": ["validator returned non-JSON output"],
             "stdout": proc.stdout,
             "stderr": proc.stderr,
-        }, indent=2))
+        })
         return 2
 
     if not isinstance(receipt, dict):
-        print(json.dumps({
+        validator.show({
             "verdict": "REJECTED",
             "errors": ["validator receipt is not an object"],
-        }, indent=2))
+        })
         return 2
 
     errors = list(receipt.get("errors") or [])
     if receipt.get("verdict") != "ACCEPTED" or proc.returncode != 0:
         receipt["verdict"] = "REJECTED"
         receipt["errors"] = errors
-        print(json.dumps(receipt, indent=2))
+        validator.show(receipt)
         return 2
 
     # State load is post-admission only. A missing configured surface rejects.
-    state_path_str = config.get("state_file")
+    try:
+        config = validator.load_config(config_path, root)
+        state_path_str = config.get("state_file")
+        state_path = validator.place(root, config, "state_file") if state_path_str else None
+    except (OSError, ValueError) as exc:
+        validator.show({**receipt, "verdict": "REJECTED", "errors": [str(exc)]})
+        return 2
     state_read: dict
     if not state_path_str:
         errors.append("config lacks state_file key; open requires durable state")
         receipt["verdict"] = "REJECTED"
         receipt["errors"] = errors
         receipt["state_read"] = {"status": "absent", "reason": "no state_file in config"}
-        print(json.dumps(receipt, indent=2))
+        validator.show(receipt)
         return 2
 
-    state_path = Path(state_path_str)
-    if not state_path.is_absolute():
-        state_path = root / state_path
     if not state_path.is_file():
         errors.append(f"durable state file missing: {state_path}")
         receipt["verdict"] = "REJECTED"
@@ -101,12 +96,14 @@ def main() -> int:
             "status": "missing",
             "path": str(state_path),
         }
-        print(json.dumps(receipt, indent=2))
+        validator.show(receipt)
         return 2
 
     try:
-        state = json.loads(state_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        state = validator.load_json(validator.read_text(state_path))
+        if not isinstance(state, dict):
+            raise validator.PacketError("it is not a JSON object")
+    except (OSError, ValueError) as exc:
         errors.append(f"durable state unreadable: {exc}")
         receipt["verdict"] = "REJECTED"
         receipt["errors"] = errors
@@ -114,7 +111,7 @@ def main() -> int:
             "status": "unreadable",
             "path": str(state_path),
         }
-        print(json.dumps(receipt, indent=2))
+        validator.show(receipt)
         return 2
 
     state_read = {
@@ -128,7 +125,7 @@ def main() -> int:
     receipt["state_read"] = state_read
     receipt["verdict"] = "ACCEPTED"
     receipt["errors"] = errors
-    print(json.dumps(receipt, indent=2))
+    validator.show(receipt)
     return 0
 
 

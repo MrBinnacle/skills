@@ -1,3 +1,5 @@
+import { asName } from "../shared/name";
+
 // Which model reviews: an ordered, operator-qualified candidate list, filtered at invocation and
 // picked deterministically. No model call decides; no rejected candidate is used as a fallback.
 
@@ -65,7 +67,7 @@ export function parseReviewerConfig(raw: unknown): Parsed<ReviewerConfig> {
   const fail = (error: string): Parsed<ReviewerConfig> => ({ ok: false, error: `reviewer: ${error}` });
   if (!isObject(raw)) return fail("must be an object");
   const extra = unknownKey(raw, ROLE_KEYS);
-  if (extra) return fail(`unknown key "${extra}"; known keys: ${ROLE_KEYS.join(", ")}`);
+  if (extra !== undefined) return fail(`unknown key ${asName(extra)}; known keys: ${ROLE_KEYS.join(", ")}`);
   const { candidates, maxCostUsd, dataScope = "private" } = raw;
   if (!Array.isArray(candidates) || candidates.length === 0) return fail("candidates must be a non-empty array");
   if (typeof maxCostUsd !== "number" || !Number.isFinite(maxCostUsd) || maxCostUsd <= 0) {
@@ -77,7 +79,7 @@ export function parseReviewerConfig(raw: unknown): Parsed<ReviewerConfig> {
     const at = `candidates[${i}]`;
     if (!isObject(c)) return fail(`${at} must be an object`);
     const extraKey = unknownKey(c, CANDIDATE_KEYS);
-    if (extraKey) return fail(`${at} has unknown key "${extraKey}"; the budget is the role-wide maxCostUsd`);
+    if (extraKey !== undefined) return fail(`${at} has unknown key ${asName(extraKey)}; the budget is the role-wide maxCostUsd`);
     if (typeof c.model !== "string" || !splitModel(c.model)) return fail(`${at}.model must be "<provider>/<model id>"`);
     if (typeof c.family !== "string" || !c.family) return fail(`${at}.family must be a non-empty string`);
     if (!THINKING_LEVELS.includes(c.thinking as Thinking)) return fail(`${at}.thinking must be one of ${THINKING_LEVELS.join(", ")}`);
@@ -142,12 +144,12 @@ export function implementerFamilies(responses: readonly Responder[], selected?: 
   const answered = responses.filter((m) => m.stopReason !== "error");
   if (answered.length === 0) {
     const family = selected && familyOf(selected.provider, selected.id);
-    return family ? { ok: true, value: [family] } : { ok: false, error: `the implementer's model family is unknown (${selected ? `${selected.provider}/${selected.id}` : "no model"})` };
+    return family ? { ok: true, value: [family] } : { ok: false, error: `the implementer's model family is unknown (${selected ? asName(`${selected.provider}/${selected.id}`) : "no model"})` };
   }
   const families = new Set<string>();
   for (const m of answered) {
     const family = responderFamily(m);
-    if (!family) return { ok: false, error: `a response on this branch came from ${m.provider}/${m.responseModel || m.model}, whose family is unknown` };
+    if (!family) return { ok: false, error: `a response on this branch came from ${asName(`${m.provider}/${m.responseModel || m.model}`)}, whose family is unknown` };
     families.add(family);
   }
   return { ok: true, value: [...families].sort() };
@@ -197,7 +199,7 @@ function check<M extends ModelInfo>(c: Candidate, config: ReviewerConfig, regist
   const { provider, id } = splitModel(c.model)!;
   const derived = familyOf(provider, id);
   if (!derived) return "its family cannot be derived from the model id";
-  if (derived !== c.family) return `configured family "${c.family}" but the model id says "${derived}"`;
+  if (derived !== c.family) return `configured family ${asName(c.family)} but the model id says "${derived}"`;
   if (authors.includes(derived)) return `same family as the author (${derived})`;
   if (!c.tools) return "not declared to call tools";
   if (DATA_SCOPES.indexOf(c.dataScope) < DATA_SCOPES.indexOf(config.dataScope)) {
@@ -205,7 +207,7 @@ function check<M extends ModelInfo>(c: Candidate, config: ReviewerConfig, regist
   }
   const model = registry.find(provider, id);
   if (!model) return "not in Pi's model registry";
-  if (!registry.hasConfiguredAuth(model)) return `no credentials for ${provider}`;
+  if (!registry.hasConfiguredAuth(model)) return `no credentials for ${asName(provider)}`;
   if (model.thinkingLevelMap?.[c.thinking] === null || (c.thinking !== "off" && !model.reasoning)) {
     return `thinking "${c.thinking}" is not supported`;
   }

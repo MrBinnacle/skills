@@ -5,7 +5,10 @@
  */
 import { createHash } from "node:crypto";
 import { type BigIntStats, existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { readRegularFile } from "../shared/config";
+import { followInside } from "../shared/inside";
+import { asData } from "../shared/text";
 import { compareTree } from "./digest";
 import { checkMovedHead, type SquashMergeProbe } from "./head";
 import { extract, type Manifest } from "./packet";
@@ -99,7 +102,8 @@ export function standing(path: string | Buffer): BigIntStats | undefined {
 
 /**
  * Tracked files whose working copy differs from HEAD, or that git was told not to look at
- * (assume-unchanged, skip-worktree), each with its mode and a hash of its bytes.
+ * (assume-unchanged, skip-worktree), each with its mode and a hash of its bytes. Only a regular
+ * file is read: a pipe or a device would block the read.
  * The hash is what shows a second edit to a file that was already modified (MRB-372).
  */
 async function trackedChanges(exec: Exec, cwd: string): Promise<Map<string, string>> {
@@ -108,14 +112,16 @@ async function trackedChanges(exec: Exec, cwd: string): Promise<Map<string, stri
   if (diff.code !== 0) throw new Error(diff.stderr.trim() || "git diff failed");
   // `ls-files -v` marks assume-unchanged with a lower-case letter and skip-worktree with S.
   const hidden = (await git(exec, top, "ls-files", "-v", "-z")).split("\0").filter((entry) => /^[a-zS] /.test(entry)).map((entry) => entry.slice(2));
+  const real = realpathSync.native(top);
   const changes = new Map<string, string>();
   for (const name of [...diff.stdout.split("\0").filter(Boolean), ...hidden]) {
     const path = join(top, name);
     let held = "deleted";
-    const stat = standing(path);
+    // Git counts a file as gone when a folder above it became a link.
+    const stat = followInside(top, dirname(name))?.path === join(real, dirname(name)) ? standing(path) : undefined;
     if (stat?.isDirectory()) held = `submodule ${(await exec("git", ["rev-parse", "HEAD"], { cwd: path })).stdout.trim()}`;
     else if (stat) {
-      const bytes = stat.isSymbolicLink() ? readlinkSync(path) : readFileSync(path);
+      const bytes = stat.isSymbolicLink() ? readlinkSync(path) : stat.isFile() ? readFileSync(path) : "";
       held = `${stat.mode.toString(8)} ${createHash("sha256").update(bytes).digest("hex")}`;
     }
     changes.set(name, held);
@@ -145,9 +151,9 @@ export function identityDrift(entry: RepoIdentity, final: RepoIdentity): string[
   ];
 }
 
-/** Run a trusted command line. A bare `bash` may resolve to WSL on Windows. */
-export function shell(exec: Exec, cwd: string, command: string): Promise<ExecResult> {
-  return execTimed(exec, exec.shell ?? "sh", ["-c", command], cwd, CHECK_TIMEOUT_MS);
+/** Run a trusted command line, with `args` as `$1` and on. A bare `bash` may resolve to WSL on Windows. */
+export function shell(exec: Exec, cwd: string, command: string, ...args: string[]): Promise<ExecResult> {
+  return execTimed(exec, exec.shell ?? "sh", ["-c", command, ...(args.length ? ["sh", ...args] : [])], cwd, CHECK_TIMEOUT_MS);
 }
 
 /** True when `rel`, a slash-form `relative()` result, names a path strictly inside its base. */
@@ -274,13 +280,19 @@ function verifiedClaim(raw: unknown): VerifiedClaim | undefined {
   return { id: raw.id, kind: probe.kind, value: String(probe.value) };
 }
 
-/** Why a path probe fails, or `undefined`: the path must exist strictly inside the repository, links followed. */
+/** Why a path probe fails, or `undefined`: a file or folder must exist there, strictly inside the repository, links followed. Nothing outside is looked up. */
 function pathFailure(repoRoot: string, value: string): string | undefined {
-  const root = resolve(repoRoot);
-  const target = resolve(root, value);
-  if (!existsSync(target)) return value;
-  const rel = relative(realpathSync.native(root), realpathSync.native(target)).split(sep).join("/");
-  return isInsideRelative(rel) ? undefined : `${value} (it is not inside the repository)`;
+  let found;
+  try {
+    found = followInside(repoRoot, value);
+  } catch (e) {
+    return `${value} (${(e as NodeJS.ErrnoException).code ?? "it cannot be read"})`;
+  }
+  if (!found || found.path === realpathSync.native(repoRoot)) return `${value} (it is not inside the repository)`;
+  if (!found.exists) return value;
+  // Windows answers for a device name such as `NUL` in every folder.
+  const stat = statSync(found.path, { throwIfNoEntry: false });
+  return stat?.isFile() || stat?.isDirectory() ? undefined : `${value} (it is not a file or a folder)`;
 }
 
 /** A commit's own id, whole or shortened to 7 or more characters. A name such as `HEAD` moves to other commits. */
@@ -348,14 +360,38 @@ export async function validateCloseCommit(args: {
 /** Whether `name` is a packet's file name: `<UTC stamp>-<id8>.md`. A README kept beside the packets is not. */
 export const isPacketName = (name: string): boolean => /^\d{8}T\d{6}Z-.+\.md$/.test(name);
 
-/** Packet files in `dir`, newest first by name (names start with a UTC timestamp). */
-export function packetFiles(dir: string): string[] {
-  if (!existsSync(dir) || !statSync(dir).isDirectory()) return [];
-  return readdirSync(dir)
-    .filter(isPacketName)
-    .sort()
-    .reverse()
-    .map((name) => join(dir, name));
+/** Bytes a packet may hold. Real ones are a few kilobytes. */
+export const PACKET_LIMIT = 4 * 1024 * 1024;
+
+/**
+ * Whether a packet's name carries a time that has come, with a day to spare for another machine's
+ * clock. A name dated later would stay the newest packet for good.
+ */
+export function isDue(name: string): boolean {
+  const at = Date.parse(name.replace(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z.*$/s, "$1-$2-$3T$4:$5:$6Z"));
+  return at <= Date.now() + 86_400_000;
+}
+
+/**
+ * The packets among `entries`, newest first by name (names start with a UTC timestamp). A link, a
+ * pipe or a folder is not one. A packet left out is named in `notes`.
+ */
+export function packetNames(entries: readonly { name: string; file: boolean }[], notes: string[]): string[] {
+  const named = entries.filter(({ name }) => isPacketName(name));
+  const names = named.filter(({ name, file }) => file && isDue(name)).map(({ name }) => name).sort().reverse();
+  const left = named.filter(({ name }) => !names.includes(name)).map(({ name }) => asData(name, 80));
+  if (left.length) notes.push(`${left.length} stored packet(s) left out, not a regular file or dated in the future: ${left.slice(0, 3).join(", ")}`);
+  return names;
+}
+
+/**
+ * Why `dir` cannot hold this project's packets, or `undefined`: a folder of the repository that is
+ * a link to somewhere outside it, which a cloned repository can carry.
+ */
+export function leadsOutside(repoRoot: string, dir: string): string | undefined {
+  if (!isInsideRelative(relative(repoRoot, dir).split(sep).join("/"))) return undefined; // the config names a folder elsewhere
+  if (followInside(repoRoot, dir)) return undefined;
+  return `${dir} leads outside the repository through a link. Remove the link, or name the folder it leads to in .pi/engineering-env.json under sessionPacket`;
 }
 
 /** One stored packet: a file in the packet directory, or a file on the branch store. */
@@ -368,8 +404,15 @@ export interface StoredPacket {
 }
 
 /** Packets in `dir`, newest first, as stored packets. */
-export function dirPackets(dir: string): StoredPacket[] {
-  return packetFiles(dir).map((path) => ({ name: basename(path), source: path, read: async () => readFileSync(path, "utf-8") }));
+export function dirPackets(repoRoot: string, dir: string, notes: string[] = []): StoredPacket[] {
+  const outside = leadsOutside(repoRoot, dir);
+  if (outside) throw new Error(outside);
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) return [];
+  const entries = readdirSync(dir, { withFileTypes: true }).map((entry) => ({ name: entry.name, file: entry.isFile() }));
+  return packetNames(entries, notes).map((name) => {
+    const path = join(dir, name);
+    return { name, source: path, read: async () => readRegularFile(path, PACKET_LIMIT) };
+  });
 }
 
 /**
@@ -385,7 +428,7 @@ export async function validateUnclaimedHead(args: {
   exec: Exec;
 }): Promise<string[]> {
   const own = resolve(args.packetPath);
-  const priors = dirPackets(resolve(args.repoRoot, args.packetDir)).filter((p) => resolve(p.source) !== own);
+  const priors = dirPackets(args.repoRoot, resolve(args.repoRoot, args.packetDir)).filter((p) => resolve(p.source) !== own);
   return unclaimedHeadErrors({ priors, repoRoot: args.repoRoot, exec: args.exec });
 }
 

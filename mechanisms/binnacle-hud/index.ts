@@ -1,8 +1,8 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { agentDir } from "../shared/agent-dir";
 import { grounded, newest, recordOf, OUTPUT_TOKENS, parseRecheck, parseReply, PROMPT_VERSION, quoted, RECHECK, recheckMessage, repeats, serialize, settles, SYSTEM, TRANSCRIPT_CHARS, userMessage, Watch, type Msg } from "./observer";
 import { type Kit, openNotes, Panel, Question } from "./panel";
 import { type Approved, CLOSED, clip, fold, type How, isOpen, type Mark, MEMORY_MAX, memoryText, type Note, type Rec, requestText, SECTION, same, type State, statusOf, TYPE } from "./state";
@@ -18,10 +18,16 @@ export const STRIP_PROMPTS = 2;
 export const RECHECKS_MAX = 3;
 
 // One setting for every session (HAX guideline 17, global controls), beside Pi's own settings.
-export const settingsPath = () => join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "binnacle-hud.json");
+// Undefined when Pi's settings folder is given as a path that depends on where Pi runs.
+export const settingsPath = () => {
+  const dir = agentDir();
+  return dir && join(dir, "binnacle-hud.json");
+};
+const NO_FOLDER = "PI_CODING_AGENT_DIR is not a full path, so a project could supply this setting. Set it to a full path and restart Pi.";
 /** The saved setting. No file gives `unsaved`: the default at a session's start, as on a new install. A file that is there but holds no setting this
  *  version knows may have said off, so it is undefined: the caller makes no paid call and says so. */
 export function readMode(path = settingsPath(), unsaved: Mode = DEFAULT_MODE): Mode | undefined {
+  if (!path) return undefined;
   try {
     if (!lstatSync(path, { throwIfNoEntry: false })) return unsaved;
     const v = (JSON.parse(readFileSync(path, "utf-8")) as { observer?: unknown }).observer;
@@ -31,6 +37,7 @@ export function readMode(path = settingsPath(), unsaved: Mode = DEFAULT_MODE): M
   }
 }
 function writeMode(mode: Mode, path = settingsPath()) {
+  if (!path) throw new Error(NO_FOLDER);
   mkdirSync(dirname(path), { recursive: true });
   const temp = `${path}.${randomUUID()}.tmp`;
   try {
@@ -378,7 +385,10 @@ export default function (pi: ExtensionAPI) {
    *  that has gone since says nothing new: the window keeps the mode it has, so off stays off. */
   function syncMode(c: ExtensionContext) {
     const saved = readMode(undefined, mode);
-    if (!saved && mode !== "off") c.ui.notify(`Binnacle: the observer setting could not be read, so the observer is off. Nothing is sent for review. Set it again with /hud observer off, panel or forward. File: ${settingsPath()}`, "warning");
+    if (!saved && mode !== "off") {
+      const path = settingsPath();
+      c.ui.notify(`Binnacle: the observer setting could not be read, so the observer is off. Nothing is sent for review. ${path ? `Set it again with /hud observer off, panel or forward. File: ${path}` : NO_FOLDER}`, "warning");
+    }
     if ((saved ?? "off") !== mode) setMode(saved ?? "off");
   }
 
@@ -667,7 +677,7 @@ export default function (pi: ExtensionAPI) {
         try {
           writeMode(want);
         } catch {
-          return c.ui.notify(`Could not save observer settings. Still ${mode}.`, "error");
+          return c.ui.notify(`Could not save observer settings. Still ${mode}.${settingsPath() ? "" : ` ${NO_FOLDER}`}`, "error");
         }
         if (mode !== want) cancelReview();
         setMode(want);

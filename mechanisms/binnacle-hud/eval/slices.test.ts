@@ -34,7 +34,7 @@ test("toTurns: one assistant message per response, named tool results, carriers 
 test("lookAt: carriers are omitted; the summary bounds the window", () => {
   const turns = toTurns(jsonl);
   const m = lookAt(turns, turns.length - 1, -1);
-  expect(m).toContain("<earlier_summary>\nThis session is being continued…");
+  expect(m).toContain("<earlier_summary>\n  This session is being continued…");
   expect(m).not.toContain("The tests never ran on CI.");
   expect(m).toContain("[Agent]: Fixed.");
   expect(m).not.toContain("Looking.");

@@ -15,6 +15,8 @@ export interface PacketConfig {
   /** Packet directory, relative to the repository root unless absolute. */
   dir: string;
   receiverChecks: ReceiverCheck[];
+  /** Run on the finished packet before the branch store commits it; the packet's path is in `$SESSION_PACKET`. */
+  publishChecks?: ReceiverCheck[];
   trustedProbeCommands: string[];
   /** Literal substring HEAD's commit message must carry in produce mode. Opt-in. */
   closeCommit?: { contains: string };
@@ -30,7 +32,7 @@ export interface PacketConfig {
 export type PacketConfigResult = { ok: true; config: PacketConfig } | { ok: false; error: string };
 
 const KEYS: readonly string[] = [
-  "dir", "receiverChecks", "trustedProbeCommands", "closeCommit", "wakeConditions", "headPolicy", "chain", "store",
+  "dir", "receiverChecks", "publishChecks", "trustedProbeCommands", "closeCommit", "wakeConditions", "headPolicy", "chain", "store",
 ];
 
 function isStringArray(value: unknown): value is string[] {
@@ -55,14 +57,17 @@ export function parseSessionPacketConfig(raw: Record<string, unknown> | undefine
     if (typeof section.dir !== "string" || section.dir === "") return fail("dir", "must be a non-empty string");
     config.dir = section.dir;
   }
-  if (section.receiverChecks !== undefined) {
-    if (!Array.isArray(section.receiverChecks)) return fail("receiverChecks", "must be an array");
-    for (const [i, check] of section.receiverChecks.entries()) {
+  for (const key of ["receiverChecks", "publishChecks"] as const) {
+    const checks = section[key];
+    if (checks === undefined) continue;
+    if (!Array.isArray(checks)) return fail(key, "must be an array");
+    config[key] = [];
+    for (const [i, check] of checks.entries()) {
       if (!isRecord(check) || typeof check.command !== "string" || check.command.trim() === "") {
-        return fail(`receiverChecks[${i}].command`, "must be a non-empty string");
+        return fail(`${key}[${i}].command`, "must be a non-empty string");
       }
-      if (check.name !== undefined && typeof check.name !== "string") return fail(`receiverChecks[${i}].name`, "must be a string");
-      config.receiverChecks.push({ name: check.name || check.command, command: check.command });
+      if (check.name !== undefined && typeof check.name !== "string") return fail(`${key}[${i}].name`, "must be a string");
+      config[key].push({ name: check.name || check.command, command: check.command });
     }
   }
   if (section.trustedProbeCommands !== undefined) {
@@ -96,6 +101,9 @@ export function parseSessionPacketConfig(raw: Record<string, unknown> | undefine
       if (typeof worktree !== "string" || worktree === "") return fail("store.worktree", "must be a non-empty string");
       config.store = { kind: "branch", ref: store.ref, worktree };
     } else return fail("store.kind", 'must be "dir" or "branch"');
+  }
+  if (config.publishChecks?.length && config.store?.kind !== "branch") {
+    return fail("publishChecks", 'would never run: only a store of kind "branch" publishes packets. Set that store, or remove the key');
   }
   return { ok: true, config };
 }

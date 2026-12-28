@@ -1,17 +1,18 @@
 import { describe, expect } from "bun:test";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { snapshotPacket, validateFilled } from "./close";
 import { DIGEST_LIMIT, treeDigest } from "./digest";
 import type { Exec } from "./repo";
 import { END, extract, START } from "./packet";
-import { fillScaffold, git, GIT_TIMEOUT, makeRepo, nodeExec, test } from "./testkit";
+import { fillScaffold, git, GIT_TIMEOUT, makeRepo, nodeExec, ownTempDir, test } from "./testkit";
 import { validatePacket } from "./validate";
 
 interface FixtureFile { path: string; hex: string }
 interface Fixture {
   committed: FixtureFile[]; staged: FixtureFile[]; changed: FixtureFile[]; deleted: string[]; executable: string[];
-  link: { path: string; to: string }; excludes: string[]; digest: string; plain: string;
+  link: { path: string; to: string }; excludes: string[]; digest: string; plain: string; linked: string;
 }
 // The Python suite builds the same tree and expects the same values.
 const FIXTURE: Fixture = JSON.parse(readFileSync(join(import.meta.dir, "../../skills/engineering/im-up/fixture-tree-digest.md"), "utf-8").split("```")[1].replace(/^json/, ""));
@@ -45,7 +46,28 @@ const digest = async (root: string, excludes = FIXTURE.excludes) => (await treeD
 describe("treeDigest", () => {
   test("gives the value the Python validator gives for the shared tree", async () => {
     expect(await digest(await buildTree(true))).toBe(FIXTURE.plain);
-    if (!WINDOWS) expect(await digest(await buildTree(false))).toBe(FIXTURE.digest);
+    if (WINDOWS) return;
+    const root = await buildTree(false);
+    expect(await digest(root)).toBe(FIXTURE.digest);
+    renameSync(join(root, "untouched"), join(root, "moved"));
+    symlinkSync("moved", join(root, "untouched"));
+    expect(await digest(root)).toBe(FIXTURE.linked);
+  }, GIT_TIMEOUT);
+
+  test("reads nothing behind a tracked folder that became a link", async () => {
+    const { root } = await makeRepo();
+    const away = mkdtempSync(join(tmpdir(), "digest-away-"));
+    ownTempDir(away);
+    for (const dir of [join(root, "d"), away]) {
+      mkdirSync(join(dir, "e"), { recursive: true });
+      writeFileSync(join(dir, "e", "f.txt"), "f\n");
+    }
+    await nodeExec("git", ["add", "d/e/f.txt"], { cwd: root });
+    rmSync(join(root, "d"), { recursive: true });
+    symlinkSync(away, join(root, "d"), "junction");
+    const before = await digest(root);
+    writeFileSync(join(away, "e", "f.txt"), "another\n");
+    expect(await digest(root)).toBe(before);
   }, GIT_TIMEOUT);
 
   test("moves with each kind of change, and only with one", async () => {

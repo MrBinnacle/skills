@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
-import subprocess
 import sys
 import uuid
 from datetime import datetime, timezone
@@ -18,24 +17,15 @@ validator = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(validator)
 
 
-# Every subprocess output is decoded as UTF-8 with replacement, never the
-# caller's locale encoding: on a cp1252 host a check or branch name outside
-# cp1252 crashed the snapshot (issue #372).
-def git(root: Path, *args: str) -> str:
-    result = subprocess.run(
-        ["git", *args], cwd=root, capture_output=True, check=True,
-        encoding="utf-8", errors="replace",
-    )
-    return result.stdout.strip()
+# Checks and git run through the validator: it asks before a command runs, limits its time, starts no
+# program the repository names, and decodes output as UTF-8 on any host (issue #372).
+git = validator.git
 
 
 def run_check(root: Path, check: dict) -> tuple[dict, str]:
     """Run one receiver check. Returns the manifest entry and the captured output."""
     observed_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-    result = subprocess.run(
-        check["command"], cwd=root, shell=True, capture_output=True,
-        encoding="utf-8", errors="replace",
-    )
+    result = validator.run(check["command"], root)
     entry = {
         "command": check["command"], "exit_code": result.returncode,
         "observed_at": observed_at, "head": git(root, "rev-parse", "HEAD")
@@ -80,14 +70,20 @@ def main() -> int:
     parser.add_argument("--next-action", required=True)
     parser.add_argument("--purpose", required=True)
     parser.add_argument("--repo-root", type=Path, default=Path.cwd())
+    parser.add_argument("--approve-commands", metavar="CODE", help="record that the person approved the config's commands")
     args = parser.parse_args()
     root = args.repo_root.resolve()
     try:
-        config = validator.load_config(args.config)
-    except validator.PacketError as exc:
+        config = validator.load_config(args.config, root, args.approve_commands)
+        if not config.get("packet_dir"):
+            raise validator.PacketError("config lacks packet_dir key")
+        packet_dir = validator.place(root, config, "packet_dir")
+        tests, red = run_checks(root, config)
+    except (OSError, ValueError) as exc:
         print(f"refusing to write a packet: {exc}", file=sys.stderr)
+        if isinstance(exc, validator.ApprovalNeeded):
+            print(json.dumps(exc.payload, indent=2), file=sys.stderr)
         return 1
-    tests, red = run_checks(root, config)
     if red:
         print("refusing to write a packet: a receiver check is red or moved the repository", file=sys.stderr)
         for report in red:
@@ -98,7 +94,6 @@ def main() -> int:
     except validator.PacketError as exc:
         print(f"refusing to write a packet: {exc}", file=sys.stderr)
         return 1
-    packet_dir = root / config["packet_dir"]
     packet_dir.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc)
     packet_id = str(uuid.uuid4())

@@ -1,13 +1,28 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { configRoot, DEFAULT_CHECK_COMMANDS, loadConfig, namesNoReviewer, readRegularFile } from "./config";
 
 const roots: string[] = [];
+const agentDirBefore = process.env.PI_CODING_AGENT_DIR;
+// A person's saved decision to trust every project these tests make; `withSavedTrust` replaces it.
+beforeAll(() => {
+  process.env.PI_CODING_AGENT_DIR = agentDir({ "trust.json": { [realpathSync.native(tmpdir())]: true } });
+});
 afterAll(() => {
+  if (agentDirBefore === undefined) delete process.env.PI_CODING_AGENT_DIR;
+  else process.env.PI_CODING_AGENT_DIR = agentDirBefore;
   for (const root of roots) rmSync(root, { recursive: true, force: true });
 });
+
+/** Pi's folder of the person's own files. */
+function agentDir(files: Record<string, unknown>): string {
+  const dir = mkdtempSync(join(tmpdir(), "pi-agent-"));
+  roots.push(dir);
+  for (const [name, value] of Object.entries(files)) writeFileSync(join(dir, name), typeof value === "string" ? value : JSON.stringify(value));
+  return dir;
+}
 
 function project(configText?: string, piSettings = true): string {
   const root = mkdtempSync(join(tmpdir(), "pi-env-config-"));
@@ -129,12 +144,9 @@ describe("loadConfig", () => {
 });
 
 /** Run `body` with Pi's saved trust decisions set to `saved`: a path to true, false or null. */
-function withSavedTrust<T>(saved: unknown, body: () => T): T {
-  const agentDir = mkdtempSync(join(tmpdir(), "pi-agent-"));
-  roots.push(agentDir);
-  if (saved !== undefined) writeFileSync(join(agentDir, "trust.json"), typeof saved === "string" ? saved : JSON.stringify(saved));
+function withSavedTrust<T>(saved: unknown, body: () => T, settings?: unknown): T {
   const before = process.env.PI_CODING_AGENT_DIR;
-  process.env.PI_CODING_AGENT_DIR = agentDir;
+  process.env.PI_CODING_AGENT_DIR = agentDir({ ...(saved === undefined ? {} : { "trust.json": saved }), ...(settings === undefined ? {} : { "settings.json": settings }) });
   try {
     return body();
   } finally {
@@ -142,6 +154,39 @@ function withSavedTrust<T>(saved: unknown, body: () => T): T {
     else process.env.PI_CODING_AGENT_DIR = before;
   }
 }
+
+describe("Pi's trust answer needs a decision someone made", () => {
+  const config = JSON.stringify({ sessionPacket: { dir: "packets" } });
+  const applied = { ok: true, config: { checkCommands: DEFAULT_CHECK_COMMANDS, sessionPacket: { dir: "packets" } } };
+
+  test("a config that arrived after Pi decided is ignored: no saved decision, and none for this run", () => {
+    const root = realpathSync.native(project(config));
+    const notice = { ...defaults, ignored: expect.stringContaining("no saved decision to trust this project") };
+    for (const saved of [undefined, {}, { [root]: false }, { [join(root, "sub")]: true }]) {
+      expect(withSavedTrust(saved, () => loadConfig(root, true, []))).toEqual(notice);
+    }
+    for (const argv of [["-a", "-na"], ["--no-approve"], ["--", "-a"], ["fix -a"]]) {
+      expect(withSavedTrust(undefined, () => loadConfig(root, true, argv))).toEqual(notice);
+    }
+    expect(withSavedTrust({ [root]: false }, () => loadConfig(root, true, []), { defaultProjectTrust: "always" })).toEqual(notice);
+    expect(withSavedTrust(undefined, () => loadConfig(root, true, []), { defaultProjectTrust: "ask" })).toEqual(notice);
+  });
+
+  test("a saved decision, pi -a and the person's own always setting each apply it", () => {
+    const root = realpathSync.native(project(config));
+    expect(withSavedTrust({ [root]: true }, () => loadConfig(root, true, []))).toEqual(applied);
+    for (const argv of [["-a"], ["-p", "hi", "--approve"], ["-na", "-a"]]) {
+      expect(withSavedTrust(undefined, () => loadConfig(root, true, argv))).toEqual(applied);
+    }
+    expect(withSavedTrust(undefined, () => loadConfig(root, true, []), { defaultProjectTrust: "always" })).toEqual(applied);
+  });
+});
+
+test("a key given twice is an error, and so is a file of more than 1 MiB", () => {
+  for (const [text, why] of [['{"checks":{"a":"echo"},"checks":{"a":"rm"}}', "given twice"], [`{"checks":{"a":"${"x".repeat(1024 * 1024)}"}}`, "larger than"]] as const) {
+    expect(loadConfig(project(text), true)).toEqual({ ok: false, error: expect.stringContaining(why) });
+  }
+});
 
 describe("Pi started in a subfolder of the repository", () => {
   const packetOnly = JSON.stringify({ sessionPacket: { dir: "packets" } });
@@ -189,7 +234,7 @@ describe("Pi started in a subfolder of the repository", () => {
     mkdirSync(join(sub, ".pi"));
     writeFileSync(join(sub, ".pi", "engineering-env.json"), packetOnly);
     writeFileSync(join(sub, ".pi", "settings.json"), "{}");
-    expect(withSavedTrust(undefined, () => loadConfig(sub, true))).toEqual(applied);
+    expect(withSavedTrust({ [sub]: true }, () => loadConfig(sub, true))).toEqual(applied);
     expect(configRoot(sub)).toBe(sub);
     expect(configRoot(root)).toBe(root);
     expect(configRoot(join(root, "web"))).toBe(root);

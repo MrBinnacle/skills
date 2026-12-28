@@ -498,6 +498,35 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(w.carried.at(-1)).toEqual([])
   })
 
+  test(`a note that arrives while Heads-ups is open on ${surface} does not take the place of the one on screen`, AGENT, async ($, on) => {
+    const w = await start($, on, { notes: { list: [listed(1, 'Read this.', 'held')], free: true } }, { route: OFF })
+    const at = (k: string, n: number) => surface === 'terminal' ? `k-${k}` : `note-${k}-${keyOf(n)}`
+    const isSelected = async (line: string) => {
+      const ui = await $.ui.mount({ ...pane(), surface } as never)
+      expect(await shown(ui)).toContain(line)
+      if (surface === 'terminal') expect((await ui.find({ type: 'Text', text: /^›/ }))?.text).toBe(`› ${line}`)
+      await ui.unmount()
+    }
+    await pressIn($, 'k-h', surface)
+    await isSelected('Read this.')
+    await raise($, 2, 'Came later.')
+    await settle($)
+    await isSelected('Read this.')
+    await pressIn($, at('g', 1), surface)
+    await settle($)
+    expect(w.sent).toEqual([quoted({ line: 'Read this.', explanation: '' })])
+    expect(notes(w)).toEqual([['Read this.', 'own turn'], ['Came later.', 'held']])
+    // Dismissed, it leaves the selection to the newest, which then stays too.
+    await pressIn($, at('x', 1), surface)
+    await isSelected('Came later.')
+    await raise($, 3, 'Came last.')
+    await settle($)
+    await pressIn($, at('g', 2), surface)
+    await settle($)
+    expect(w.sent.at(-1)).toBe(quoted({ line: 'Came later.', explanation: '' }))
+    expect(w.sent).toHaveLength(2)
+  })
+
   test(`Dismiss on ${surface} takes the note off the list and off the row above the prompt, and sends nothing`, AGENT, async ($, on) => {
     const w = await start($, on, { view: OPEN, notes: { list: [listed(1, 'First note.', 'waiting')], free: false } })
     await pressIn($, surface === 'terminal' ? 'k-x' : `note-x-${keyOf(1)}`, surface)
@@ -511,6 +540,22 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(w.left.at(-1)).toEqual([])
   })
 }
+
+test('Older and Newer count from the note on screen, and an opened list starts at the newest again', AGENT, async ($, on) => {
+  const w = await start($, on, { notes: { list: [listed(1, 'One.', 'held'), listed(2, 'Two.', 'held')], free: true } }, { route: OFF })
+  await pressIn($, 'k-h')
+  await settle($)
+  await raise($, 3, 'Three.')
+  await settle($)
+  await pressIn($, 'k-k')
+  expect(w.store.view.pick).toBe(keyOf(1))
+  await pressIn($, 'k-h')
+  await settle($)
+  await pressIn($, 'k-h')
+  await settle($)
+  await pressIn($, 'k-k')
+  expect(w.store.view.pick).toBe(keyOf(2))
+})
 
 test('turning Auto-route off holds a note that still waits, and turning it on again sends no backlog', AGENT, async ($, on) => {
   const saved: Record<string, unknown> = { route: { on: true, since: 0 } }

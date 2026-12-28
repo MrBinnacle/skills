@@ -4,9 +4,10 @@
 //   bun hindsight.ts build <observer-log.json> <samples.jsonl> <files.txt> <out.jsonl>
 //   (run out.jsonl through observer_task.py, then)
 //   bun hindsight.ts score <judge-log.json> <out.md>
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { grounded, newest, recordOf, serialize } from "../observer";
+import { writePrivate } from "./private";
 import { rows, type Log } from "./report";
 import { TYPE } from "../state";
 import { toTurns, type Sample } from "./slices";
@@ -101,7 +102,7 @@ if (import.meta.main) {
     const samples = readFileSync(samplesPath, "utf-8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Sample);
     const files = readFileSync(filesPath, "utf-8").split(/\r?\n/).filter(Boolean);
     const its = items(log, samples, files);
-    writeFileSync(out, its.map((i) => JSON.stringify(judgeSample(i))).join("\n") + "\n");
+    writePrivate(out, its.map((i) => JSON.stringify(judgeSample(i))).join("\n") + "\n");
     console.log(`${its.length} items (${its.filter((i) => i.meta.source === "incumbent").length} incumbent)`);
   } else if (cmd === "score") {
     const [logPath, out] = a as [string, string];
@@ -114,7 +115,7 @@ if (import.meta.main) {
     lines.push(`Observer notes worth it: ${obs.filter((r: any) => r.v?.worth).length} of ${obs.length} (unreadable ${obs.filter((r: any) => !r.v).length}).`,
       `Judge agrees with the main agent's verdict on incumbent notes: ${agree} of ${inc.length}.`, "");
     for (const { s, v } of res) lines.push(`- ${s.id} [${s.metadata.split}, ${s.metadata.source}${s.metadata.agentVerdict ? `, agent: ${s.metadata.agentVerdict}` : ""}] **${v ? (v.worth ? "worth it" : "not worth it") : "unreadable"}** — ${v?.why ?? ""}`);
-    writeFileSync(out, lines.join("\n") + "\n");
+    writePrivate(out, lines.join("\n") + "\n");
     console.log(lines.slice(2, 4).join("\n"));
   }
 }

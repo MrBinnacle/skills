@@ -5,15 +5,18 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import ntpath
 import os
 import posixpath
 import re
+import secrets
 import signal
 import stat
 import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -32,16 +35,24 @@ SECRET_PATTERNS = [
     re.compile(r"ghs_[0-9]+_eyJ[A-Za-z0-9_-]{10,}"),
     re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])"),
     re.compile(r"(?:xox[a-z]|xapp)-[0-9]+-[A-Za-z0-9-]{20,}"),
-    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+    re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"),
+    re.compile(r"(?<![A-Za-z0-9])glpat-[A-Za-z0-9_-]{20,}"),
+    re.compile(r"(?<![A-Za-z0-9])npm_[A-Za-z0-9]{36}"),
+    re.compile(r"(?<![A-Za-z0-9])AIza[A-Za-z0-9_-]{35}"),
+    re.compile(r"(?<![A-Za-z0-9])[sr]k_live_[A-Za-z0-9]{16,}"),
 ]
 CONFIG_KEYS = (
     "packet_dir", "state_file", "receiver_checks", "trusted_probe_commands",
     "close_commit", "wake_conditions", "receiver_check_cache",
 )
+# Config keys that name a file or folder. One outside the repository is used only after a yes.
+PLACE_KEYS = ("packet_dir", "state_file", "receiver_check_cache")
 SCAFFOLD_MARKER = "__REQUIRED__"
 TREE_DIGEST = re.compile(r"v1:[0-9a-f]{64}")
 # Bytes one tree digest reads. A file that does not fit is held by its size and modification time.
 DIGEST_LIMIT = 256 * 1024 * 1024
+# The longest packet, config or state file that is read.
+TEXT_LIMIT = 16 * 1024 * 1024
 # A commit's own id, whole or shortened. A name such as HEAD moves to other commits.
 COMMIT_ID = re.compile(r"[0-9a-fA-F]{7,64}")
 PLACEHOLDER_TOKENS = ("TODO", "TBD")
@@ -62,16 +73,79 @@ class PacketError(ValueError):
     pass
 
 
+class ApprovalNeeded(PacketError):
+    """The config names commands that the person has not approved. `payload` is what to show them."""
+
+    def __init__(self, message: str, payload: dict):
+        super().__init__(message)
+        self.payload = payload
+
+
+def as_data(value, limit: int = 300) -> str:
+    """Text that a packet or repository supplied, as one quoted line that cannot spell a tag."""
+    text = str(value)
+    quoted = json.dumps(text if len(text) <= limit else text[:limit] + "...")
+    return re.sub("[<>&`]", lambda m: f"\\u{ord(m[0]):04x}", quoted)
+
+
+def show(receipt: dict) -> None:
+    """Print a receipt as JSON. Text quoted in it cannot spell a tag."""
+    print(re.sub(r"<(?=[A-Za-z/!?])", r"\\u003c", json.dumps(receipt, indent=2)))
+
+
+def read_text(path) -> str:
+    """The text of a regular file. A FIFO or a device would block, or never end."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise PacketError(f"{path} is not a regular file")
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            held = handle.read(TEXT_LIMIT + 1)
+    finally:
+        os.close(fd)
+    if len(held) > TEXT_LIMIT:
+        raise PacketError(f"{path} is larger than {TEXT_LIMIT // 1024 // 1024} MB")
+    try:
+        return held.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise PacketError(f"{path} is not UTF-8 text: {exc}") from exc
+
+
+def _is_program(file: str) -> bool:
+    return os.path.isfile(file) and os.access(file, os.X_OK)
+
+
+def find_program(name: str, path: str | None = None, windows: bool = os.name == "nt", exists=_is_program) -> str | None:
+    """The full path of a program, from the absolute folders on PATH only.
+
+    Windows otherwise looks in the current folder first, so a `git.exe` that a cloned repository
+    carries would run in place of Git. An empty or relative PATH entry does the same everywhere.
+    """
+    flavour = ntpath if windows else posixpath
+    for folder in (os.environ.get("PATH", "") if path is None else path).split(flavour.pathsep):
+        folder = folder.strip('"') if windows else folder
+        if not flavour.isabs(folder) or (windows and not ntpath.splitdrive(folder)[0]):
+            continue
+        for file in ([f"{name}.com", f"{name}.exe"] if windows else [name]):
+            if exists(flavour.join(folder, file)):
+                return flavour.join(folder, file)
+    return None
+
+
 def run(cmd: str, cwd: Path) -> subprocess.CompletedProcess[str]:
     """Run a trusted command, decoding its output as UTF-8 with replacement.
 
     Never the caller's locale encoding: on a cp1252 host a check printing a
     character outside cp1252 crashed the validator (issue #372). A check that
     outruns CHECK_TIMEOUT_S fails with exit 124, as coreutils `timeout` does.
+    Every command comes from a config that load_config let through. On Windows
+    cmd.exe would look for its program in the repository before PATH; the
+    variable stops that, as `sh` does anyway.
     """
+    env = dict(os.environ, NoDefaultCurrentDirectoryInExePath="1") if os.name == "nt" else None
     proc = subprocess.Popen(
         cmd, cwd=cwd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        encoding="utf-8", errors="replace", start_new_session=os.name != "nt",
+        encoding="utf-8", errors="replace", start_new_session=os.name != "nt", env=env,
     )
     try:
         stdout, stderr = proc.communicate(timeout=CHECK_TIMEOUT_S)
@@ -90,7 +164,11 @@ def run(cmd: str, cwd: Path) -> subprocess.CompletedProcess[str]:
 def kill_tree(proc: subprocess.Popen[str]) -> None:
     """End the shell and its children: the check is a child, and it holds the pipes."""
     if os.name == "nt":
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+        taskkill = find_program("taskkill")
+        if taskkill:
+            subprocess.run([taskkill, "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+        else:
+            proc.kill()
     else:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
@@ -102,14 +180,84 @@ def kill_tree(proc: subprocess.Popen[str]) -> None:
         pass  # A child that left the tree still holds the pipes; the limit still holds.
 
 
+# Options for every git call: no hook file, file-system monitor, signature check or housekeeping that the
+# repository's own settings name starts, a repository hidden in an ordinary folder is not opened, and no index is written.
+QUIET_GIT = (
+    "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}",
+    "-c", "safe.bareRepository=explicit", "-c", "maintenance.auto=false", "-c", "log.showSignature=false",
+)
+# The git commands used here that can pass a file through a filter program, or write an index or a branch that a hook watches.
+FILTERING = {"add", "commit", "diff", "status"}
+# The one protocol git may use for an object it lacks. It has a name that no remote can know, so nothing is fetched.
+NO_PROTOCOL = f"none-{secrets.token_hex(8)}"
+
+
+def run_git(cwd: Path | None, *args: str) -> subprocess.CompletedProcess[bytes]:
+    """Run git without starting any program that the repository's own settings name."""
+    program = find_program("git")
+    if program is None:
+        raise PacketError("git was not found in any absolute folder on PATH")
+    options = list(QUIET_GIT)
+    if args[0] in FILTERING:
+        off = [("filter", name, ("clean=", "smudge=", "process=", "required=false")) for name in sorted(repository_filters(cwd))]
+        # Git 2.54 and later also run hooks written in the settings. The person's own are off too, as core.hooksPath does for hook files.
+        off += [("hook", name, ("enabled=false",)) for name in _names(settings_named(cwd, r"^hook\."))]
+        for kind, name, values in off:
+            if re.search(r"[=\r\n]", name):  # -c cannot carry it, so git would run the program after all
+                raise PacketError(f"the repository's git settings name a {kind} {as_data(name)} that cannot be switched off")
+            for value in values:
+                options += ["-c", f"{kind}.{name}.{value}"]
+    # Git fetches an object that a partial clone lacks, with a program the settings can name.
+    env = dict(os.environ, GIT_ALLOW_PROTOCOL=NO_PROTOCOL)
+    return subprocess.run([program, *options, *args], cwd=cwd, capture_output=True, env=env)
+
+
+def settings_named(cwd: Path, pattern: str) -> list[tuple[bool, str]]:
+    """The git settings that match, each with whether the repository itself gives it, not the person."""
+    listed = run_git(cwd, "config", "--null", "--show-scope", "--name-only", "--get-regexp", pattern)
+    if listed.returncode not in (0, 1, 128):  # 1: none. 128: not a repository, and the real call says so.
+        raise PacketError(listed.stderr.decode("utf-8", "replace").strip() or "git config failed")
+    fields = os.fsdecode(listed.stdout).split("\0")
+    return [(scope in ("local", "worktree"), name) for scope, name in zip(fields[::2], fields[1::2])]
+
+
+def local_settings(cwd: Path, pattern: str) -> list[str]:
+    """Names of the git settings that match and that the repository itself gives, not the person."""
+    return [name for own, name in settings_named(cwd, pattern) if own]
+
+
+def _names(found: Iterable[tuple[bool, str]]) -> list[str]:
+    """The middle part of each setting: `x` in filter.x.clean."""
+    return sorted({m[1] for _, key in found if (m := re.fullmatch(r"[^.]*\.(.*)\.[^.]*", key, re.S))})
+
+
+def repository_filters(cwd: Path) -> set[str]:
+    """Filters named by the repository's own settings, or by those of a submodule, where git looks too.
+
+    The person's own filters count as well once the repository names a Git LFS extension: LFS itself would start it.
+    """
+    found: list[tuple[bool, str]] = []
+    folders = [cwd]
+    while folders:
+        folder = folders.pop()
+        found += settings_named(folder, r"^(filter|lfs\.extension)\.")
+        top = run_git(folder, "rev-parse", "--show-toplevel")
+        if top.returncode == 0:
+            root = Path(os.fsdecode(top.stdout).rstrip("\r\n"))
+            for line in _git_lines(root, "ls-files", "-s"):
+                entry, _, printed = line.partition(b"\t")
+                path = root / os.fsdecode(_name_bytes(printed))
+                if entry.startswith(b"160000 ") and not path.is_symlink() and (path / ".git").exists():
+                    folders.append(path)
+    extended = any(own and key.startswith("lfs.") for own, key in found)
+    return set(_names((own, key) for own, key in found if key.startswith("filter.") and (own or extended)))
+
+
 def git(cwd: Path, *args: str) -> str:
-    result = subprocess.run(
-        ["git", *args], cwd=cwd, capture_output=True,
-        encoding="utf-8", errors="replace",
-    )
+    result = run_git(cwd, *args)
     if result.returncode != 0:
-        raise PacketError(result.stderr.strip() or "git command failed")
-    return result.stdout.strip()
+        raise PacketError(result.stderr.decode("utf-8", "replace").strip() or "git command failed")
+    return result.stdout.decode("utf-8", "replace").strip()
 
 
 # HEAD, branch, and each tracked file that differs from HEAD with what it holds.
@@ -133,30 +281,57 @@ def tracked_changes(repo_root: Path) -> dict[str, str]:
     (MRB-372).
     """
     top = Path(git(repo_root, "rev-parse", "--show-toplevel"))
-    diff = subprocess.run(
-        ["git", "diff", "--name-only", "--no-relative", "--no-ext-diff", "-z", "HEAD"],
-        cwd=repo_root, capture_output=True,
-    )
+    diff = run_git(repo_root, "diff", "--name-only", "--no-relative", "--no-ext-diff", "-z", "HEAD")
     if diff.returncode != 0:
         raise PacketError(diff.stderr.decode("utf-8", "replace").strip() or "git diff failed")
-    listed = subprocess.run(["git", "ls-files", "-v", "-z"], cwd=top, capture_output=True)
+    listed = run_git(top, "ls-files", "-v", "-z")
     if listed.returncode != 0:
         raise PacketError(listed.stderr.decode("utf-8", "replace").strip() or "git ls-files failed")
     # Assume-unchanged shows as a lower-case letter, skip-worktree as S.
     hidden = [entry[2:] for entry in os.fsdecode(listed.stdout).split("\0") if re.match("[a-zS] ", entry)]
     changes: dict[str, str] = {}
+    linked: dict[str, bool] = {}
     for name in [*filter(None, os.fsdecode(diff.stdout).split("\0")), *hidden]:
         path = top / name
+        if behind_link(str(top), name, linked):
+            changes[name] = "deleted"
+            continue
         try:
-            mode = path.lstat().st_mode
+            found = path.lstat()
+            mode = found.st_mode
             if stat.S_ISDIR(mode):
                 changes[name] = "submodule " + git(path, "rev-parse", "HEAD")
                 continue
-            held = os.fsencode(os.readlink(path)) if stat.S_ISLNK(mode) else path.read_bytes()
+            if stat.S_ISLNK(mode):
+                held = os.fsencode(os.readlink(path))
+            elif stat.S_ISREG(mode) and found.st_size <= DIGEST_LIMIT:
+                held = path.read_bytes()
+            else:  # too large to read, or a FIFO or device, which could block or never end
+                held = f"{found.st_size} {found.st_mtime_ns}".encode()
             changes[name] = f"{mode:o} {hashlib.sha256(held).hexdigest()}"
         except (FileNotFoundError, NotADirectoryError):
             changes[name] = "deleted"
     return changes
+
+
+def is_link(path: str | os.PathLike[str], held: os.stat_result | None = None) -> bool:
+    """Whether `path` is a symbolic link or, on Windows, a junction, which `os.path.islink` does not count."""
+    try:
+        held = held or os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(held.st_mode) or getattr(held, "st_reparse_tag", 0) == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", None)
+
+
+def behind_link(top: str, name: str, known: dict[str, bool]) -> bool:
+    """Whether a folder on the way to `name` is a link. Git holds such a file for deleted, and what
+    lies behind the link is not the repository's."""
+    parent = posixpath.dirname(name)
+    if not parent:
+        return False
+    if parent not in known:
+        known[parent] = behind_link(top, parent, known) or is_link(f"{top}/{parent}")
+    return known[parent]
 
 
 def identity_drift(entry: RepoIdentity, final: RepoIdentity) -> list[str]:
@@ -185,9 +360,6 @@ def identity_drift(entry: RepoIdentity, final: RepoIdentity) -> list[str]:
     ]
 
 
-# Asks git for its index and its lists of names only: that runs no clean filter, diff driver or
-# fsmonitor hook and writes no index.
-QUIET_GIT = ("git", "--no-optional-locks", "-c", "core.fsmonitor=false")
 ESCAPES = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
 
 
@@ -207,17 +379,14 @@ def tree_excludes(repo_root: Path, *paths) -> list[str]:
 def status_porcelain(repo_root: Path, excludes: list[str] = []) -> str:
     """`git status --porcelain` without the packets: a packet must not make itself stale."""
     pathspec = ["--", ":/", *(f":(exclude,literal){path}" for path in excludes)] if excludes else []
-    result = subprocess.run(
-        [*QUIET_GIT, "status", "--porcelain", *pathspec], cwd=repo_root, capture_output=True,
-        encoding="utf-8", errors="replace",
-    )
+    result = run_git(repo_root, "status", "--porcelain", *pathspec)
     if result.returncode != 0:
-        raise PacketError(result.stderr.strip() or "git status failed")
-    return result.stdout.rstrip()
+        raise PacketError(result.stderr.decode("utf-8", "replace").strip() or "git status failed")
+    return result.stdout.decode("utf-8", "replace").rstrip()
 
 
 def _git_lines(top: Path, *args: str) -> list[bytes]:
-    result = subprocess.run([*QUIET_GIT, *args], cwd=top, capture_output=True)
+    result = run_git(top, *args)
     if result.returncode != 0:
         raise PacketError(result.stderr.decode("utf-8", "replace").strip() or f"git {args[0]} failed")
     return [line for line in result.stdout.split(b"\n") if line]
@@ -277,11 +446,14 @@ class TreeDigest:
             if kept(name):
                 paths.add(name)
         total.update(b"\0")
+        linked: dict[str, bool] = {}
         for name in sorted(paths):
             shown = name.decode("utf-8", "replace")
             path = os.fsencode(top) + b"/" + name
             try:
                 try:
+                    if behind_link(str(top), os.fsdecode(name), linked):
+                        raise FileNotFoundError
                     found = os.lstat(path)
                 except (FileNotFoundError, NotADirectoryError):
                     held = "missing"
@@ -299,8 +471,8 @@ class TreeDigest:
             if not is_submodule or not os.path.exists(path + b"/.git"):
                 return "directory"
             root = Path(os.fsdecode(path))
-            head = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD"], cwd=root, capture_output=True, text=True)
-            return f"submodule {head.stdout.strip()} {self._digest(root, [], [])}"
+            head = run_git(root, "rev-parse", "--verify", "--quiet", "HEAD").stdout.decode("ascii", "replace")
+            return f"submodule {head.strip()} {self._digest(root, [], [])}"
         if stat.S_ISLNK(mode):
             return "link " + hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
         if not stat.S_ISREG(mode):
@@ -331,7 +503,7 @@ def compare_tree(data: dict, repo_root: Path, excludes: list[str]) -> tuple[list
     status = status_porcelain(repo_root, excludes)
     # Up to v4.4.1 the packet directory was not left out of the recorded text.
     if recorded not in (status.strip(), status_porcelain(repo_root).strip()):
-        return [f"status drift: packet={recorded!r} current={status.strip()!r}"], []
+        return [f"status drift: packet={as_data(recorded)} current={as_data(status.strip())}"], []
     if not status:
         return [], []
     if "tree_digest" not in expected:
@@ -367,14 +539,19 @@ def load_json(text: str):
         data: dict = {}
         for key, value in pairs:
             if key in data:
-                raise PacketError(f"the JSON gives the key {json.dumps(key)} twice. Keep one.")
+                raise PacketError(f"the JSON gives the key {as_data(key, 60)} twice. Keep one.")
             data[key] = value
         return data
-    return json.loads(text, object_pairs_hook=once)
+    try:
+        return json.loads(text, object_pairs_hook=once)
+    except (json.JSONDecodeError, PacketError):
+        raise
+    except (ValueError, RecursionError) as exc:  # a number too long, or lists too deep
+        raise PacketError(f"the JSON cannot be read: {exc}") from exc
 
 
 def extract(path: Path) -> tuple[dict, str]:
-    text = path.read_text(encoding="utf-8")
+    text = read_text(path)
     start = text.find(START)
     end = text.find(END)
     if start < 0 or end < 0 or end <= start:
@@ -441,12 +618,67 @@ def trusted_commands(config: dict | None) -> set[str]:
     return commands
 
 
-def load_config(path: Path) -> dict:
-    """Read the boundary config, or refuse it with a reason."""
-    config = load_json(path.read_text(encoding="utf-8"))
+def approvals_path() -> Path:
+    """Where the person's yes is kept: in their home folder, because a repository could carry its own."""
+    return Path.home() / ".agents" / "state" / "session-boundary" / "approved-commands.json"
+
+
+def require_approval(config: dict, root: Path, approve: str | None) -> None:
+    """Refuse a config whose commands the person has not approved for this folder.
+
+    In a cloned repository its author wrote the config, not the person who opens it. The approval
+    covers these exact commands, and each file or folder the config names outside the repository.
+    `approve` is the code from the refusal, and records the approval when it still fits.
+    """
+    subject = {
+        "root": str(root),
+        "commands": sorted(trusted_commands(config)),
+        "outside": {
+            key: config[key] for key in PLACE_KEYS
+            if config.get(key) and (
+                Path(config[key]).is_absolute() or config[key].startswith("~") if key == "receiver_check_cache"
+                else below(str(root), config[key]) is None
+            )
+        },
+    }
+    if not subject["commands"] and not subject["outside"]:
+        return
+    code = hashlib.sha256(json.dumps(subject, sort_keys=True).encode("ascii")).hexdigest()
+    path = approvals_path()
+    try:
+        saved = load_json(read_text(path))
+    except (OSError, ValueError):
+        saved = None
+    approved = saved if isinstance(saved, dict) else {}
+    if code in approved:
+        return
+    if approve == code:
+        try:
+            save_cache(path, {**approved, code: subject})
+        except OSError as exc:
+            raise PacketError(f"the approval could not be saved in {path}: {exc}") from exc
+        return
+    raise ApprovalNeeded(
+        ("The code given with --approve-commands does not fit what the config names now. " if approve else "")
+        + "Nothing was run: this repository's config names commands, or places outside the repository, that "
+        "nobody has approved for this folder. Show the person every one of them as it is below. Only after "
+        "they say yes, run the same command again with the option in `approve_with`.",
+        {"commands": subject["commands"], "outside": subject["outside"], "approve_with": f"--approve-commands {code}"},
+    )
+
+
+def load_config(path: Path, repo_root: Path | None, approve: str | None = None) -> dict:
+    """Read the boundary config, or refuse it with a reason.
+
+    Every script gets its config here, so none has a command to run before the person approved it.
+    Without a repository root nothing is run, so nothing needs a yes.
+    """
+    config = load_json(read_text(path))
     if not isinstance(config, dict):
         raise PacketError("config must be a JSON object")
     require_readable_config(config)
+    if repo_root is not None:
+        require_approval(config, repo_root.resolve(), approve)
     for check in config.get("receiver_checks", []):
         check["name"] = check.get("name") or check["command"]
     return config
@@ -456,7 +688,7 @@ def require_readable_config(config: dict) -> None:
     """Refuse a config that could skip a check: a key no tool reads, or a check that names no command."""
     unknown = sorted(set(config) - set(CONFIG_KEYS))
     if unknown:
-        names = ", ".join(json.dumps(key) for key in unknown)
+        names = ", ".join(as_data(key, 60) for key in unknown[:5])
         raise PacketError(
             f"config has the unknown key {names}; known keys: {', '.join(CONFIG_KEYS)}. "
             "Correct it or remove it."
@@ -470,6 +702,12 @@ def require_readable_config(config: dict) -> None:
             raise PacketError(f"config receiver_checks[{index}] must be an object with a non-empty command")
         if not isinstance(check.get("name", ""), str):
             raise PacketError(f"config receiver_checks[{index}] has a name that is not text")
+    probes = config.get("trusted_probe_commands", [])
+    if not isinstance(probes, list) or not all(isinstance(command, str) for command in probes):
+        raise PacketError("config trusted_probe_commands must be a list of commands")
+    for key in PLACE_KEYS:
+        if not isinstance(config.get(key) or "", str) or "\0" in (config.get(key) or ""):
+            raise PacketError(f"config {key} must be a path")
 
 
 def lint_receiver_checks(config: dict) -> list[str]:
@@ -563,13 +801,11 @@ def validate_unclaimed_head(
     packet_dir_name = (config or {}).get("packet_dir")
     if not packet_dir_name:
         return []
-    packet_dir = Path(packet_dir_name)
-    if not packet_dir.is_absolute():
-        packet_dir = repo_root / packet_dir
+    packet_dir = place(repo_root, config, "packet_dir")
     if not packet_dir.is_dir():
         return []
     own = packet_path.resolve()
-    priors = sorted(p for p in packet_dir.glob("*.md") if p.resolve() != own)
+    priors = sorted(p for p in packet_dir.glob("*.md") if not p.is_symlink() and p.resolve() != own)
     if not priors:
         return []
     current_head = git(repo_root, "rev-parse", "HEAD")
@@ -588,7 +824,7 @@ def validate_unclaimed_head(
             return []
         return [
             f"HEAD {current_head} is already claimed by prior packet "
-            f"{newest.name}: this session has not closed yet. Close first, "
+            f"{as_data(newest.name)}: this session has not closed yet. Close first, "
             "then produce -- the close moves HEAD, and a packet made before "
             "it records a HEAD the receiver will reject as stale."
         ]
@@ -597,6 +833,12 @@ def validate_unclaimed_head(
 
 OBJECT_FIELDS = ("repository", "skills_dispatched", "next_action", "scope")
 ARRAY_FIELDS = ("tests", "blockers", "wake_conditions", "failed_approaches", "claims", "references")
+
+
+def shown_id(data) -> str | None:
+    """The packet's id for the receipt. Anything longer than an id, or with other characters, is quoted."""
+    value = data.get("packet_id") if isinstance(data, dict) else None
+    return value if value is None or re.fullmatch(r"[A-Za-z0-9._:-]{1,100}", str(value)) else as_data(value, 100)
 
 
 def container_errors(data) -> list[str]:
@@ -617,6 +859,10 @@ def container_errors(data) -> list[str]:
             if not isinstance(item, dict):
                 errors.append(f"{key}[{index}] must be an object")
     return errors
+
+
+def holds_secret(text: str) -> bool:
+    return any(pattern.search(text) for pattern in SECRET_PATTERNS)
 
 
 def validate_structure(data: dict, text: str) -> list[str]:
@@ -677,9 +923,8 @@ def validate_structure(data: dict, text: str) -> list[str]:
         errors.append(f"unfinished marker present: {SCAFFOLD_MARKER}")
     for token in sorted(placeholder_tokens(data, text)):
         errors.append(f"unfinished marker present: {token}")
-    for pattern in SECRET_PATTERNS:
-        if pattern.search(text):
-            errors.append("possible secret detected")
+    if holds_secret(text):
+        errors.append("possible secret detected")
     for section in ("## Narrative", "## Decisions", "## What We Tried", "## Resume Bootstrap"):
         if section not in text:
             errors.append(f"missing narrative section: {section}")
@@ -703,7 +948,7 @@ def validate_recorded_checks(data: dict) -> list[str]:
         if isinstance(code, int) and code != 0:
             errors.append(
                 f"recorded receiver check failed: tests[{index}] exited {code}: "
-                f"{test.get('command')}. Fix the cause and produce the packet again."
+                f"{as_data(test.get('command'))}. Fix the cause and produce the packet again."
             )
     return errors
 
@@ -725,9 +970,9 @@ def validate_repository(
     current_branch = git(repo_root, "branch", "--show-current")
     expected = data.get("repository", {})
     if expected.get("head") != current_head:
-        errors.append(f"stale HEAD: packet={expected.get('head')} current={current_head}")
+        errors.append(f"stale HEAD: packet={as_data(expected.get('head'))} current={current_head}")
     if expected.get("branch") != current_branch:
-        errors.append(f"branch drift: packet={expected.get('branch')} current={current_branch}")
+        errors.append(f"branch drift: packet={as_data(expected.get('branch'))} current={as_data(current_branch)}")
     if expected.get("head") == current_head:
         tree_errors, tree_notes = compare_tree(data, repo_root, excludes or [])
         errors.extend(tree_errors)
@@ -741,8 +986,8 @@ def validate_repository(
             # unexecuted probe cannot support the word "verified", so the claim
             # is rejected rather than passed through on an advisory note.
             errors.append(
-                f"claim {claim.get('id')} command probe is absent from the trusted "
-                f"config allowlist, so a verified status is unsupported: {value}"
+                f"claim {as_data(claim.get('id'), 60)} command probe is absent from the trusted "
+                f"config allowlist, so a verified status is unsupported: {as_data(value)}"
             )
             continue
         failure = probe_failure(claim, repo_root)
@@ -751,11 +996,11 @@ def validate_repository(
         if kind != "command":
             continue
         if not failure:
-            notes.append(f"claim {claim.get('id')} command probe passed: {value}")
+            notes.append(f"claim {as_data(claim.get('id'), 60)} command probe passed: {as_data(value)}")
         if entry_identity is not None and repo_identity(repo_root) != entry_identity:
             errors.append(
-                f"claim {claim.get('id')} command probe moved HEAD or branch, or changed a "
-                f"tracked file; no later probe or check runs: {value}"
+                f"claim {as_data(claim.get('id'), 60)} command probe moved HEAD or branch, or changed a "
+                f"tracked file; no later probe or check runs: {as_data(value)}"
             )
             break
     return errors, notes
@@ -767,38 +1012,142 @@ def _probe(claim: dict) -> tuple[object, str]:
     return probe.get("kind"), str(probe.get("value"))
 
 
-def path_failure(repo_root: Path, value: str) -> str | None:
-    """Why a path probe fails, or None: the path must exist strictly inside the repository, links followed."""
-    if not (repo_root / value).exists():
-        return value
-    if repo_root.resolve() in (repo_root / value).resolve().parents:
+def below(root: str, value: str, flavour=os.path) -> list[str] | None:
+    """The parts of `value` below the absolute path `root`, read as text alone, or None when it leaves it.
+
+    Joining keeps a network name, a drive or an absolute path as it stands, so none of them is below
+    the root unless it spells the root.
+    """
+    if "\0" in value:
         return None
-    return f"{value} (it is not inside the repository)"
+    base = flavour.normpath(root).rstrip(flavour.sep) + flavour.sep
+    full = flavour.normpath(flavour.join(root, value)).rstrip(flavour.sep) + flavour.sep
+    if not flavour.normcase(full).startswith(flavour.normcase(base)):
+        return None
+    return [part for part in full[len(base):].split(flavour.sep) if part]
+
+
+def link_target(target: str) -> str:
+    """A link's target as Windows prints it, without the prefix that says the path is written in full."""
+    prefix = "\\\\?\\"
+    return target[len(prefix):] if target.startswith(prefix) and target[len(prefix) + 1:len(prefix) + 2] == ":" else target
+
+
+def follow_inside(root: Path, value: str) -> tuple[Path, bool] | None:
+    """Where `value` leads below `root` and whether that exists, or None when it leaves `root`.
+
+    Links are followed one at a time, and nothing outside `root` is looked up: on Windows a lookup of
+    `\\\\host\\share` contacts that host and can offer it the person's login.
+    """
+    top = os.path.realpath(root)
+    parts = below(top, value)
+    if parts is None:
+        parts = below(os.path.abspath(root), value)
+    if parts is None:
+        return None
+    todo: list[str | None] = [*parts]  # None stands where a link's target ends
+    at, links, linked_to = top, 0, None
+    while todo:
+        part = todo.pop(0)
+        if part is None:
+            if below(top, at) is None:
+                return None
+            linked_to = at
+            continue
+        if part == "..":
+            if at == linked_to:
+                return None  # Linux goes to the folder above the link's target, Windows to the one above the link
+            at = os.path.dirname(at)
+            continue
+        if os.name == "nt" and part != part.rstrip(" ."):
+            return None  # Windows drops these when it opens the path, and would open another one
+        found = os.path.join(at, part)
+        if below(found, top) is not None:
+            at = top if below(top, found) is not None else found  # above the root, on the way back into it
+            continue
+        if below(top, found) is None:
+            return None
+        try:
+            held = os.lstat(found)
+        except (FileNotFoundError, NotADirectoryError):
+            rest = [name for name in todo if name is not None]
+            return None if ".." in rest else (Path(found, *rest), False)
+        if not is_link(found, held):
+            at = found
+            continue
+        links += 1
+        drive, target = os.path.splitdrive(link_target(os.readlink(found)))
+        full = target[:1] in (os.sep, os.altsep or os.sep)
+        if links > 40 or drive and not full:
+            return None
+        todo = [name for name in re.split(r"[\\/]" if os.name == "nt" else "/", target) if name not in ("", ".")] + [None] + todo
+        linked_to = None
+        if full:
+            at = (drive or os.path.splitdrive(at)[0]) + os.sep
+    return Path(at), True
+
+
+def in_git_folder(top: Path, path: Path) -> bool:
+    """Whether `path`, which is below `top`, is a `.git` or in one, also under another name that Windows gives it, such as `GIT~1`."""
+    at = top
+    for part in path.relative_to(top).parts:
+        own, at = at / ".git", at / part
+        if part.lower() == ".git" or os.path.lexists(own) and os.path.lexists(at) and os.path.samefile(own, at):
+            return True
+    return False
+
+
+def place(root: Path, config: dict, key: str) -> Path:
+    """The file or folder that a config key names.
+
+    One outside the repository is used as written, because the approval named it. One inside must
+    stay inside when its links are followed, and is not git's own.
+    """
+    value = config[key]
+    if below(str(root), value) is None:
+        return root / value
+    found = follow_inside(root, value)
+    if found is None:
+        raise PacketError(f"config {key} {as_data(value)} leads out of the repository through a link. Name a real place inside it.")
+    if in_git_folder(Path(os.path.realpath(root)), found[0]):
+        raise PacketError(f"config {key} {as_data(value)} is inside git's own folder. Name another place.")
+    return found[0]
+
+
+def path_failure(repo_root: Path, value: str) -> str | None:
+    """Why a path probe fails, or None: a file or folder must exist there, strictly inside the repository, links followed."""
+    try:
+        found = follow_inside(repo_root, value)
+    except OSError as exc:
+        return f"{as_data(value)} ({exc.strerror})"
+    if found is None or found[0] == Path(os.path.realpath(repo_root)):
+        return f"{as_data(value)} (it is not inside the repository)"
+    if not found[1]:
+        return as_data(value)
+    # Windows answers for a device name such as `NUL` in every folder.
+    return None if found[0].is_file() or found[0].is_dir() else f"{as_data(value)} (it is not a file or a folder)"
 
 
 def probe_failure(claim: dict, repo_root: Path) -> str | None:
     """Run one claim's probe: why it failed, or None. The caller has checked that a command is allowed."""
     kind, value = _probe(claim)
     if kind == "path" and (failed := path_failure(repo_root, value)) is not None:
-        return f"claim {claim.get('id')} path probe failed: {failed}"
+        return f"claim {as_data(claim.get('id'), 60)} path probe failed: {failed}"
     if kind == "commit":
         failed = (
-            f"claim {claim.get('id')} commit probe failed: {value} "
+            f"claim {as_data(claim.get('id'), 60)} commit probe failed: {as_data(value)} "
             "(it must be the id of a commit in the repository, 7 or more hex characters)"
         )
         if not COMMIT_ID.fullmatch(value):
             return failed
-        result = subprocess.run(
-            ["git", "rev-parse", "--verify", "--quiet", f"{value}^{{commit}}"], cwd=repo_root,
-            capture_output=True, encoding="utf-8", errors="replace",
-        )
+        result = run_git(repo_root, "rev-parse", "--verify", "--quiet", f"{value}^{{commit}}")
         # A branch or tag can be named like an id, and it then resolves to some other commit.
-        if result.returncode != 0 or not result.stdout.startswith(value.lower()):
+        if result.returncode != 0 or not result.stdout.startswith(value.lower().encode("ascii")):
             return failed
     if kind == "command":
         result = run(value, repo_root)
         if result.returncode != 0:
-            return f"claim {claim.get('id')} command probe failed (exit {result.returncode}): {value}"
+            return f"claim {as_data(claim.get('id'), 60)} command probe failed (exit {result.returncode}): {as_data(value)}"
     return None
 
 
@@ -878,6 +1227,8 @@ def expand_cache_inputs(paths: list, repo_root: Path) -> list[tuple[str, Path]]:
 def _content_hash(path: Path) -> str:
     if path.is_dir():
         return "directory"
+    if path.exists() and not path.is_file():
+        return "other"  # a FIFO or device could block, or never end
     try:
         return hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError:
@@ -923,10 +1274,7 @@ def check_cache_key(check: dict, repo_root: Path) -> str | None:
     parts: list = [
         CACHE_KEY_VERSION, str(repo_root.resolve()), str(check.get("command", "")), sys.version,
     ]
-    git_version = subprocess.run(
-        ["git", "--version"], text=True, capture_output=True
-    )
-    parts.append(git_version.stdout.strip() or git_version.stderr.strip())
+    parts.append(git(None, "--version"))
     declared = {Path(i).expanduser().as_posix() for i in inputs}
     for name, path in expand_cache_inputs(inputs, repo_root):
         if name not in declared and path.is_symlink() and path.is_dir():
@@ -940,8 +1288,8 @@ def load_cache(path: Path) -> dict:
     if not path.is_file():
         return empty
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        data = load_json(read_text(path))
+    except (OSError, ValueError):
         return empty
     if not isinstance(data, dict):
         return empty
@@ -951,7 +1299,7 @@ def load_cache(path: Path) -> dict:
 
 
 def save_cache(path: Path, data: dict) -> None:
-    """Write the cache atomically: a temp file in the same directory, then rename.
+    """Write the cache, or the approvals, atomically: a temp file in the same directory, then rename.
 
     The open and the close both write this one machine-level file, and a
     writer can die mid-write. Readers see the last complete write or the new
@@ -1119,7 +1467,7 @@ def rerun_checks(
     )
     cache: dict | None = None
     cache_path: Path | None = None
-    if cacheable or config.get("receiver_check_cache"):
+    if cacheable:
         cache_path = resolve_cache_path(config, repo_root)
         cache = load_cache(cache_path)
 
@@ -1154,6 +1502,7 @@ def main() -> int:
     parser.add_argument("--repo-root", type=Path)
     parser.add_argument("--config", type=Path)
     parser.add_argument("--mode", choices=["produce", "receive"], default="produce")
+    parser.add_argument("--approve-commands", metavar="CODE", help="record that the person approved the config's commands")
     args = parser.parse_args()
     try:
         data, text = extract(args.packet)
@@ -1162,7 +1511,7 @@ def main() -> int:
         checks: list[dict] = []
         config: dict | None = None
         if args.config:
-            config = load_config(args.config)
+            config = load_config(args.config, args.repo_root, args.approve_commands)
             notes.extend(lint_receiver_checks(config))
         if args.mode == "produce" and not container_errors(data):
             errors.extend(validate_recorded_checks(data))
@@ -1202,8 +1551,8 @@ def main() -> int:
             # switched off by omitting an argument is not a verification.
             if config is None or args.repo_root is None:
                 errors.append("receive mode requires --config and --repo-root")
-            elif malformed:
-                pass
+            elif packet_errors:
+                pass  # the packet is refused already, so nothing more is run for it
             elif repo_identity(args.repo_root.resolve()) != entry_identity:
                 pass  # a probe changed the tree; the drift read below rejects
             else:
@@ -1225,7 +1574,7 @@ def main() -> int:
             errors.extend(undone)
         receipt = {
             "verdict": "REJECTED" if errors else "ACCEPTED",
-            "packet_id": data.get("packet_id") if isinstance(data, dict) else None,
+            "packet_id": shown_id(data),
             "errors": errors,
             "notes": notes,
             "checks": checks,
@@ -1253,10 +1602,12 @@ def main() -> int:
                     "verified; the rejection is not attributable to the receiver "
                     "checks alone."
                 )
-        print(json.dumps(receipt, indent=2))
+                if packet_errors:
+                    receipt["summary"] += " No receiver check was run."
+        show(receipt)
         return 2 if errors else 0
     except (OSError, PacketError, json.JSONDecodeError) as exc:
-        print(json.dumps({"verdict": "REJECTED", "errors": [str(exc)]}, indent=2))
+        show({"verdict": "REJECTED", "errors": [str(exc)], **getattr(exc, "payload", {})})
         return 2
 
 

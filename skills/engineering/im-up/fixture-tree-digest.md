@@ -4,7 +4,7 @@ The TypeScript and Python tests build this tree and must both get these digests.
 
 ```json
 {
-  "about": "One tree, one digest. The Python and the TypeScript tests both build this tree and must both get this value. 'plain' is the value without the link and the executable bit, which Windows does not have.",
+  "about": "One tree, one digest. The Python and the TypeScript tests both build this tree and must both get this value. 'plain' is the value without the link and the executable bit, which Windows does not have. 'linked' is the first tree once its folder 'untouched' is renamed 'moved' and 'untouched' is a link to 'moved'.",
   "committed": [
     {"path": ".gitignore", "hex": "69676e6f7265642e7478740a"},
     {"path": "a file.txt", "hex": "6f6e650a"},
@@ -29,6 +29,7 @@ The TypeScript and Python tests build this tree and must both get these digests.
   "link": {"path": "a link", "to": "a file.txt"},
   "excludes": ["packets"],
   "digest": "v1:969f372043383e639bc94dbfc339b42e5b3932a07494c57b6d2c6e4b717e47cd",
-  "plain": "v1:c697756cab26a6a0b05f366252392f730a120d4863c3391d0aa9173717d3ec54"
+  "plain": "v1:c697756cab26a6a0b05f366252392f730a120d4863c3391d0aa9173717d3ec54",
+  "linked": "v1:91651303167464daccf8fb120ac395b2c8122ce67dd7cd37ea4f46d647ca7bc2"
 }
 ```

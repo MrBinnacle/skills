@@ -2,7 +2,7 @@
 // tools, scripted model replies. Each scenario gets its own temp project and an in-memory
 // session. Usage: node mechanisms/verify-gate/host-check.mjs
 // Set SOLPI_ACTION_FUSION to SoL-Pi's action-fusion/index.ts to add the fused scenarios.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -81,6 +81,12 @@ async function run({ cwd, trusted }, responses, { fusion = false, extra = [], be
 }
 
 const DECLARED = { checks: { test: CHECK } };
+// A person's saved decision to trust the temp projects made here.
+const settings = mkdtempSync(join(tmpdir(), "pi-agent-"));
+writeFileSync(join(settings, "trust.json"), JSON.stringify({ [realpathSync.native(tmpdir())]: true }));
+process.env.PI_CODING_AGENT_DIR = settings;
+process.on("exit", () => rmSync(settings, { recursive: true, force: true }));
+
 const failures = [];
 async function scenario(name, setup, responses, opts, expect) {
   const p = project(setup);

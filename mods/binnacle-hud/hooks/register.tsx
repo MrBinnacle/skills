@@ -537,6 +537,9 @@ export const register: Register = (on, options) => {
   let scrolls = false
   // The pane's height at the last draw.
   let rowsDrawn: number | undefined
+  // The note the terminal last drew as selected. It stays selected while the list is open, so a key never acts on a
+  // note that took its place between the look and the press.
+  let noteDrawn: string | undefined
   let names = false
 
   // A hook that throws is skipped from that point, so a refused command name
@@ -781,7 +784,8 @@ export const register: Register = (on, options) => {
     const help = st.expand === 5
     // In the app nothing is selected until the person picks a row; in the terminal the newest is, since keys act on it.
     const picked = reading ? thoughts.find(t => idOf(t) === st.pick) ?? (click ? undefined : thoughts.at(-1)) : undefined
-    const pickedNote = opened && !click ? offered.find(n => n.key === st.pick) ?? offered.at(-1) : undefined
+    const pickedNote = opened && !click ? offered.find(n => n.key === st.pick) ?? offered.find(n => n.key === noteDrawn) ?? offered.at(-1) : undefined
+    if (!click || !opened) noteDrawn = pickedNote?.key
     const select = (pick: string | undefined) => update($, view, v => ({ ...v, pick, said: undefined, copy: undefined }))
     const shut = () => update($, view, v => ({ ...v, expand: 0, pick: undefined, said: undefined, copy: undefined }))
     const ids = reading ? thoughts.map(idOf) : offered.map(n => n.key)
@@ -796,7 +800,7 @@ export const register: Register = (on, options) => {
       let to = 0
       await update($, view, v => {
         const at = v.pick === undefined ? -1 : ids.indexOf(v.pick)
-        to = Math.min(ids.length - 1, Math.max(0, (at < 0 ? ids.length - 1 : at) + by))
+        to = Math.min(ids.length - 1, Math.max(0, (at < 0 ? pickedNote ? chosen : ids.length - 1 : at) + by))
         return { ...v, pick: ids[to], said: undefined, copy: undefined }
       }).then(() => shows(`${row}-${to}`), () => undefined)
     }

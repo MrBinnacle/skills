@@ -643,6 +643,14 @@ test('nothing in a note is left out by an app that draws it as Markdown', () => 
   expect(clean('a\n\n[x]: # (b)\n[^1]: c\n```d e\nf\n````\n~~~g', 400)).toBe('a\n\n[x] : # (b)\n[^1] : c\n`` `d e\nf\n`` ``\n~~ ~g')
   expect(clean('a\n\n:-\nb', 400)).toBe('a\n\n:-\nb')
   expect(clean('a | b\n-|-\n1 | 2 | c\nd\n:-\n1 | e', 400)).toBe('a | b\n\n-|-\n1 | 2 | c\nd\n\n:-\n1 | e')
+  expect(clean('| a |\n---\n| 1 | b |', 400)).toBe('| a |\n\n---\n| 1 | b |')
+  for (const marks of ['>', '> ', '> > ', '>>', '> > > ', '- > ', '1. > ']) {
+    const table = [`${marks}a | b`, `${marks}-|-`, `${marks}1 | 2 | c`]
+    expect(clean(table.join('\n'), 400)).toBe(table.join('\n\n'))
+  }
+  expect(clean('> >\na\n- b', 400)).toBe('> >\n\na\n- b')
+  expect(clean('>>a\nb\n> - c\nd', 400)).toBe('>>a\n\nb\n\n> - c\n\nd')
+  expect(clean('- a\n- b: c > d\ne >> f', 400)).toBe('- a\n- b: c > d\ne >> f')
   const text = 'if a < b: use `x`, ~~old~~, list[0], R&D, a && b; **bold** - https://e.test/a_b'
   expect(clean(text, 400)).toBe(text)
 })

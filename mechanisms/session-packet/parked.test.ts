@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { extract, validateStructure } from "./packet";
@@ -140,5 +140,44 @@ describe("verifyParked: refs are branch names, matched exactly", () => {
     await git(root, "push", "-q", "origin", "main:refs/heads/x/refs/heads/wip");
     const result = await verifyParked({ data: parkedPacket([entry("remote-branch-exists", "wip")]), repoRoot: root, exec: nodeExec });
     expect(result.errors).toEqual(["parked[0] remote-branch-exists probe failed: wip (parked for later)"]);
+  }, GIT_TIMEOUT);
+});
+
+describe("verifyParked: a packet cannot make the open reach out", () => {
+  test("a worktree path that git does not list is not looked up, even when a link there leads to a real worktree", async () => {
+    const { root } = await makeRepo();
+    const path = `${root}-wt`;
+    const link = `${root}-link`;
+    ownTempDir(path);
+    ownTempDir(link);
+    await git(root, "worktree", "add", "-q", "-b", "wt-branch", path);
+    symlinkSync(path, link, "junction");
+    const probe = async (ref: string) => (await verifyParked({ data: parkedPacket([entry("worktree-exists", ref)]), repoRoot: root, exec: nodeExec })).errors;
+    expect(await probe(link)).toHaveLength(1);
+    expect(await probe(path)).toEqual([]);
+    expect(await probe(`../${basename(root)}/../${basename(path)}`)).toEqual([]);
+  }, GIT_TIMEOUT);
+
+  test("a project without a sessionPacket config never contacts origin for a parked branch", async () => {
+    const { root, head } = await makeRepo();
+    await makeRemote(root);
+    const m = parkedPacket([entry("remote-branch-exists", "main")]);
+    m.repository = { ...(m.repository as Record<string, unknown>), root, head, branch: "main" };
+    m.claims = [];
+    const open = async (declared: boolean) => {
+      const calls: string[] = [];
+      const config = { dir: "packets", receiverChecks: [], trustedProbeCommands: [], wakeConditions: [] };
+      const receipt = await validatePacket({
+        text: renderPacket(m), packetPath: "p.md", mode: "receive", repoRoot: root, config: declared ? config : undefined,
+        exec: (command, args, options) => (calls.push(args.join(" ")), nodeExec(command, args, options)),
+      });
+      return { receipt: receipt as { errors: string[]; notes: string[] }, asked: calls.some((call) => call.includes("ls-remote")) };
+    };
+    const without = await open(false);
+    expect(without.asked).toBe(false);
+    expect(without.receipt.notes).toEqual([expect.stringContaining("origin was not contacted")]);
+    const declared = await open(true);
+    expect(declared.asked).toBe(true);
+    expect(declared.receipt.errors).toEqual([]);
   }, GIT_TIMEOUT);
 });

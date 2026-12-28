@@ -7,7 +7,7 @@ import {
   type Exec, identityDrift, type RepoIdentity, repoIdentity, reverifyClaims, shell, type StoredPacket, unclaimedHeadErrors, validateCloseCommit, validateRepository, validateUnclaimedHead,
 } from "./repo";
 import type { PacketConfig } from "./settings";
-import { listPackets, type PacketListing, resolveStore, statusExcludes } from "./store";
+import { listPackets, ownFolders, type PacketListing, resolveStore, statusExcludes } from "./store";
 
 export type Mode = "produce" | "receive";
 
@@ -127,12 +127,13 @@ export async function validatePacket(args: {
     errors.push(...repo.errors);
     notes.push(...repo.notes);
     if (mode === "receive") {
-      const parked = await verifyParked({ data, repoRoot, exec });
+      const parked = await verifyParked({ data, repoRoot, exec, origin: config !== undefined });
       errors.push(...parked.errors);
       notes.push(...parked.notes);
     }
 
-    const branchStore = config ? resolveStore(repoRoot, config).kind === "branch" : false;
+    const store = config && resolveStore(repoRoot, config);
+    const branchStore = store?.kind === "branch";
     const needsListing = config && (config.chain || (mode === "produce" && branchStore));
     const listing = args.listing ?? (needsListing ? await listPackets({ repoRoot, config, exec }) : undefined);
     if (mode === "receive" && listing) notes.push(...listing.notes);
@@ -141,7 +142,7 @@ export async function validatePacket(args: {
     if (mode === "produce") {
       // A branch store pushes the packet to origin. Its publish scan runs here too, so a leak is a
       // produce-mode error the agent gets a turn to correct, not a refusal after the run ended.
-      if (branchStore) errors.push(...publishScan(text));
+      if (branchStore) errors.push(...publishScan(text, ownFolders(repoRoot, store)));
       errors.push(...(await validateCloseCommit({ closeCommit: config?.closeCommit, repoRoot, exec })));
       // The chain replaces the unclaimed-HEAD refusal: a close without a new commit is allowed.
       if (config && !config.chain) {

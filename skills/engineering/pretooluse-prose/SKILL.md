@@ -43,58 +43,32 @@ the agent's Write tool, then pass the path: `git commit -F msg.txt`, `gh pr crea
 body.md`. No guard reads the prose. Read the file back before you send it: a blocked call
 writes nothing, so a same-named file from earlier work can be what gets posted.
 
-**1. Anchor detection to a command position outside quotes.** A command starts at the beginning
-of the string, after an unquoted shell separator, or inside `$(`, optionally after `VAR=value`
-assignments. A `;` inside quotes is data, and a regex cannot see quotes, so scan for them:
+**1. Anchor detection to a command position, outside quotes, comments and heredoc bodies.** A
+command starts at the beginning of the string, after an unquoted shell separator, or inside
+`$(`, `(` or backquotes, optionally after `VAR=value` assignments. A `;` inside quotes is data,
+and an apostrophe inside a heredoc body is not a quote, so no single pattern can decide. Copy
+[bash_commands.py](bash_commands.py) next to your guard. It scans the string once:
 
 ```python
-def command_starts(cmd):
-    starts, quote, i = [0], None, 0
-    while i < len(cmd):
-        c = cmd[i]
-        if quote == "'":
-            quote = None if c == "'" else quote
-        elif c == "\\":
-            i += 1
-        elif c == "$" and cmd[i + 1:i + 2] == "(":
-            starts.append(i + 2)
-        elif quote == '"':
-            quote = None if c == '"' else quote
-        elif c in "'\"":
-            quote = c
-        elif c in ";&|\n":
-            starts.append(i + 1)
-        i += 1
-    return starts
+from bash_commands import runs, split_shell_and_body
 
-_PREFIX = re.compile(r"[\s;&|]*(?:[A-Za-z_]\w*=\S*\s+)*")
 CREATE_RE = re.compile(r"gh\s+(?:issue|pr)\s+create\b", re.IGNORECASE)
-
-def runs(shell, pattern):
-    return any(pattern.match(shell, _PREFIX.match(shell, s).end())
-               for s in command_starts(shell))
+shell, body = split_shell_and_body(command)
+if runs(shell, CREATE_RE) and BANNED_RE.search(body):
+    ...  # block
 ```
 
 **2. Split the heredoc body from the shell before deciding anything.** The body is the
 artifact; the shell is the invocation. Detect commands in the shell part, inspect content in
-the body part.
+the body part. `split_shell_and_body` does this, and these are the cases a shorter pattern gets
+wrong:
 
-```python
-HEREDOC_RE = re.compile(
-    r"<<(-)?\s*(['\"]?)(\w+)\2\s*\n(.*?)(?:^(?(1)\t*)\3$|\Z)",
-    re.DOTALL | re.MULTILINE)
-
-def split_shell_and_body(cmd):
-    bodies = []
-    shell = HEREDOC_RE.sub(lambda m: (bodies.append(m.group(4)), "<<HEREDOC>>")[1], cmd)
-    for m in re.finditer(r"--body(?:-file)?[= ]\s*(['\"])(.*?)\1", shell, re.DOTALL):
-        bodies.append(m.group(2))
-    return shell, "\n".join(bodies) if bodies else shell
-```
-
-`<<-` lets the terminator carry leading tabs; plain `<<` does not. `(-)?` captures only a real
-dash, so `(?(1)\t*)` accepts tabs for `<<-` alone. Without that branch a `<<-` match runs to the
-end of the string and swallows every later command into the body.
+- The delimiter need not end its line, as in `cat <<'EOF' > notes.md; next-command`. The rest
+  of the line is shell. The delimiter can also be `"EOF"`, `\EOF` or `'END OF NOTE'`.
+- `<<-` lets the terminator carry leading tabs; plain `<<` does not. `<<<` has no body.
+- With no terminator found, the text stays in the shell part, so no later command is lost.
+- The body of `bash <<EOF` is commands and stays in the shell part. With an unquoted delimiter
+  the shell still runs `$( )` and backquotes in the body. Write `<<'EOF'` for prose.
 
 **3. Fail open on every internal error.** A guard must never be the reason work stops.
 
@@ -137,6 +111,11 @@ Minimum test matrix for any Bash guard:
 | Read-only subcommand (`list`, `view`) | pass (0) |
 | Banned phrase after a `;` inside quotes | pass (0) |
 | Offending command after a `<<-` heredoc | block (2) |
+| Offending command after `cat <<'EOF' > notes.md` whose body has an apostrophe | block (2) |
+| Offending command on the heredoc's own line, after a `;` | block (2) |
+| Offending command after a here-string (`cat <<<x`) or after a comment with an apostrophe | block (2) |
+| Offending command in the body of `bash <<'EOF'` | block (2) |
+| Prose in a heredoc whose delimiter is `\EOF`, `"EOF"` or `'END OF NOTE'` | pass (0) |
 | Malformed stdin | pass (0) |
 
 ## Notes

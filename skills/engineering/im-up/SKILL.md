@@ -18,6 +18,10 @@ Open [gotchas.md](gotchas.md) when a receipt reads `ACCEPTED` and you doubt a ch
 
 One public entrypoint owns admission: validate the packet, then load durable state, then emit one machine-produced acceptance receipt that carries both.
 
+## Commands need the person's yes
+
+A cloned repository's author wrote its config, so no script runs a command from it before the person approved it for this folder. When a script refuses for that reason, show the person every line under `commands` and `outside`, and ask. Only after their yes, run the same command again with the printed `--approve-commands <code>`. Never pass it on your own judgement, and never run a listed command by hand first. Changed commands ask again.
+
 ## Procedure
 
 1. Read `.claude/session-boundary.json`.
@@ -66,16 +70,17 @@ Reject when one condition is true:
 - The uncommitted work is not what it was at the close.
 - A verified path or commit probe fails.
 - A verified claim carries a `command` probe the config does not authorise.
+- The config names commands that the person has not approved for this folder.
 - A trusted receiver check fails, or a weekly recheck disagrees with its cached verdict.
 - The config holds a key that no tool reads. It may be a misspelled check.
 - The packet contains an unfinished marker or possible secret.
 - The next action exceeds the declared scope.
-- The configured durable state file is missing or unreadable.
+- The configured durable state file is missing or unreadable, or a link leads it out of the repository.
 
 Do not repair a rejected packet inside local assumptions. Return to the producer or repair the durable packet first.
 
-A `REJECTED` receipt carries `packet_assertions_held`. When it is `true`, every assertion the packet made held and the rejection rests on the named `failed_receiver_checks` alone; the `summary` line says so in plain words. The verdict stays `REJECTED`. Repair a defective check with an ordinary reviewed commit to the gate, and proceed on the operator's word or wait. Never edit the check inside the receiver and never accept past a red one.
+A `REJECTED` receipt carries `packet_assertions_held`. When it is `true`, every assertion the packet made held and the rejection rests on the named `failed_receiver_checks` alone; the `summary` line says so in plain words. The verdict stays `REJECTED`. A packet refused for its own assertions starts no receiver check. Repair a defective check with an ordinary reviewed commit to the gate, and proceed on the operator's word or wait. Never edit the check inside the receiver and never accept past a red one.
 
 ## Required fixtures
 
-Before adoption, run `python test_validate_packet.py` directly, not through pytest, and require its `PASS:` line. Pytest collects no tests from it and reports success. It covers clean, stale, incomplete, failed-probe, red-check, assertions-held, close-session, and open-session packets.
+Before adoption, run `python test_validate_packet.py` directly, not through pytest, and require its `PASS:` line. Pytest collects no tests from it and reports success. It covers clean, stale, incomplete, failed-probe, red-check, assertions-held, close-session, and open-session packets, and the approval of commands.

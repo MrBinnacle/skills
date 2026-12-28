@@ -1,6 +1,7 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { agentDir } from "./agent-dir";
+import { parseUniqueJson } from "./text";
 
 export const CONFIG_PATH = join(".pi", "engineering-env.json");
 
@@ -39,11 +40,14 @@ export interface Config {
 /**
  * Reads `path` only when it is a regular file, checked and read through one descriptor, so a
  * FIFO or device put at the path cannot block the read. O_NONBLOCK is 0 where it does not exist (Windows).
+ * A file of more than `max` bytes is refused.
  */
-export function readRegularFile(path: string): string {
+export function readRegularFile(path: string, max = Infinity): string {
   const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   try {
-    if (!fstatSync(fd).isFile()) throw new Error("not a regular file");
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error("not a regular file");
+    if (stat.size > max) throw new Error(`larger than ${max} bytes`);
     return readFileSync(fd, "utf-8");
   } finally {
     closeSync(fd);
@@ -86,21 +90,34 @@ export function configRoot(cwd: string): string {
 
 /**
  * Whether Pi has a saved decision to trust `root`: the nearest one at or above it, as Pi reads
- * its own `trust.json` (Pi 1.11.0). A file that cannot be read holds no decision.
+ * its own `trust.json` (Pi 1.12.0), else the person's `defaultProjectTrust: "always"`. A file that
+ * cannot be read holds no decision, and neither does a settings folder that depends on where Pi runs.
  */
 function trustSaved(root: string): boolean {
   const fold = (path: string) => (process.platform === "win32" ? path.toLowerCase() : path);
+  const settings = agentDir();
+  if (settings === undefined) return false;
+  const read = (name: string): Record<string, unknown> => {
+    const path = join(settings, name);
+    return existsSync(path) ? JSON.parse(readRegularFile(path)) : {};
+  };
   try {
-    const agentDir = process.env.PI_CODING_AGENT_DIR?.replace(/^~(?=$|[\\/])/, homedir()) || join(homedir(), ".pi", "agent");
-    const saved = Object.entries(JSON.parse(readRegularFile(join(agentDir, "trust.json"))));
+    const saved = Object.entries(read("trust.json"));
     for (let at = realpathSync.native(root); ; at = dirname(at)) {
       const here = saved.filter(([path, decision]) => typeof decision === "boolean" && fold(path) === fold(at));
       if (here.length > 0) return here.every(([, decision]) => decision);
-      if (at === dirname(at)) return false;
+      if (at === dirname(at)) return read("settings.json").defaultProjectTrust === "always";
     }
   } catch {
     return false;
   }
+}
+
+/** Whether Pi was started with `-a`, which trusts the project for this run and saves nothing. Read as Pi reads it. */
+function approvedForThisRun(argv: readonly string[]): boolean {
+  const end = argv.indexOf("--");
+  const last = (end < 0 ? argv : argv.slice(0, end)).findLast((arg) => ["-a", "--approve", "-na", "--no-approve"].includes(arg));
+  return last === "-a" || last === "--approve";
 }
 
 /**
@@ -116,11 +133,12 @@ export function namesNoReviewer(raw: unknown): boolean {
  * The config that applies when Pi starts in `cwd` (see `configRoot`). `ignored` says what was not
  * applied: the whole file, or one key.
  *
- * Pi reports a project trusted, without asking, when it holds nothing Pi gates (Pi 1.5.0).
- * Requiring `.pi/settings.json`, which Pi gates, means the trust covers a decision someone made.
- * `piTrusted` speaks for `cwd` alone, so a root above it also needs its own saved decision.
+ * Pi reports a project trusted, without asking, when it holds nothing Pi gates, and does so once,
+ * at its start (Pi 1.7.0 to 1.12.0). A file that a branch switch brings later was never asked
+ * about, so the root needs a saved decision, or `pi -a` for this run. `piTrusted` and `-a` speak for
+ * `cwd` alone, so a root above it needs the saved one.
  */
-export function loadConfig(cwd: string, piTrusted: boolean): ConfigResult {
+export function loadConfig(cwd: string, piTrusted: boolean, argv: readonly string[] = process.argv.slice(2)): ConfigResult {
   const root = configRoot(cwd);
   const below = root !== resolve(cwd);
   const path = join(root, CONFIG_PATH);
@@ -136,19 +154,22 @@ export function loadConfig(cwd: string, piTrusted: boolean): ConfigResult {
   if (!piTrusted) {
     return { ok: true, config: defaults, ignored: `${CONFIG_PATH} ignored: Pi does not trust this project. Trust it with /trust and restart Pi, or run pi with -a to trust it for one command.` };
   }
+  if (!below && !approvedForThisRun(argv) && !trustSaved(root)) {
+    return { ok: true, config: defaults, ignored: `${CONFIG_PATH} ignored: Pi has no saved decision to trust this project. Pi can report a project trusted without having asked, and a choice for one session is not saved. Trust it with /trust and restart Pi, or run pi with -a.` };
+  }
   const fail = (why: string): ConfigResult => ({ ok: false, error: `${CONFIG_PATH}: ${why}` });
   if (entry !== "file") return fail(entry);
 
   let text: string;
   try {
-    text = readRegularFile(path);
+    text = readRegularFile(path, 1024 * 1024);
   } catch (e) {
     const why = (e as Error).message === "not a regular file" ? "not a regular file" : `cannot be read (${(e as Error).message})`;
     return fail(why);
   }
   let raw: unknown;
   try {
-    raw = JSON.parse(text);
+    raw = parseUniqueJson(text);
   } catch (e) {
     return fail(`not valid JSON (${(e as Error).message})`);
   }

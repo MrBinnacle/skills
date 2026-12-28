@@ -1,8 +1,19 @@
 """Run: python test_advantage.py"""
-import datetime, email.utils, gzip, hashlib, importlib.util, json, os, shutil, subprocess, sys, tempfile, time, unittest, unittest.mock
+import datetime, email.utils, gzip, hashlib, importlib.util, io, json, ntpath, os, shutil, stat, subprocess, sys, tempfile, time, unittest, unittest.mock
+import urllib.error, urllib.request, urllib.response
+from email.message import Message
 from pathlib import Path
 
 TOOL = Path(__file__).with_name("advantage.py")
+
+
+def engine():
+    spec = importlib.util.spec_from_file_location("advantage", TOOL)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 LOG = """# Changelog
 
 ## [Unreleased]
@@ -673,14 +684,11 @@ Source: https://code.claude.com/docs/en/changelog
         self.assertNotIn("COMING", self.said(f"It turned off on {datetime.date.today() - datetime.timedelta(days=3)}."))
 
     def test_every_month_is_read_long_and_short(self):
-        spec = importlib.util.spec_from_file_location("engine", TOOL)
-        engine = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(engine)
         first = datetime.date.today() + datetime.timedelta(days=1)
         for days in range(0, 360, 15):
             day = first + datetime.timedelta(days=days)
             for way in (f"{day:%B} {day.day}, {day.year}", f"{day:%b} {day.day}, {day.year}", f"{day:%b}. {day.day}, {day.year}".replace("Sep.", "Sept.")):
-                self.assertEqual(engine.due(f"Ends {way}."), str(day))
+                self.assertEqual(engine().due(f"Ends {way}."), str(day))
 
     def test_a_page_that_may_be_an_error_or_a_sign_in_is_not_counted_as_read(self):
         words = "word " * 40
@@ -1272,29 +1280,68 @@ Source: https://code.claude.com/docs/en/changelog
 
     @unittest.skipIf(sys.platform == "win32", "making a link needs a privilege on Windows")
     def test_a_linked_folder_is_read_once_and_never_brings_in_what_is_left_out(self):
-        real = self.root / "real"
-        for name, text in (("hooks/a.ts", "x(shinyThing)\n"), ("node_modules/b.ts", "x(shinyThing)\n"), ("secrets/c.ts", "x(shinyThing)\n")):
+        self.assertNotIn("shinyThing:", self.delta("--since", "1.9.0"))  # control: nothing linked yet
+        real = self.code / "real"
+        for name, text in (("hooks/a.ts", "x(shinyThing)\n"), ("node_modules/b.ts", "x(shinyThing)\n"), ("secrets/deep/d.ts", "x(shinyThing)\n"),
+                           ("secrets/c.ts", "x(shinyThing)\n"), ("token.ts", "x(shinyThing)\n")):
             (real / name).parent.mkdir(parents=True, exist_ok=True)
             (real / name).write_text(text, encoding="utf-8")
-        self.assertNotIn("shinyThing:", self.delta("--since", "1.9.0"))  # control: nothing linked yet
         os.symlink(real / "hooks", self.code / "linked")
         os.symlink(self.code, self.code / "loop")
+        os.symlink("..", real / "up")
         os.symlink(real / "node_modules", self.code / "vendor")
-        os.symlink(real / "secrets", self.code / "plain")
-        (real / "secrets" / "deep").mkdir()
-        (real / "secrets" / "deep" / "d.ts").write_text("x(shinyThing)\n", encoding="utf-8")
-        os.symlink(real / "secrets" / "deep", self.code / "inner")
-        (real / "token.ts").write_text("x(shinyThing)\n", encoding="utf-8")
+        os.symlink("real/secrets", self.code / "plain")
+        os.symlink("loop/real/secrets/deep", self.code / "inner")
         os.symlink(real / "token.ts", self.code / "config.ts")
         out = self.delta()
         self.assertNotIn("d.ts", out)
         self.assertNotIn("config.ts:", out)
-        self.assertIn("credential-like names 2", out)
-        self.assertIn(f"inner{os.sep}", out)
-        self.assertIn(str(Path("linked", "a.ts")) + ":1", out)
+        self.assertIn("credential-like names 3", out)
+        for name in ("inner", "plain", "vendor"):
+            self.assertIn(f"{name}{os.sep}", out)
+        self.assertEqual(out.count(f"{os.sep}a.ts:1"), 1)
         self.assertNotIn("b.ts", out)
         self.assertNotIn("c.ts", out)
         self.assertIn("2 files read", out)
+        self.assertNotIn("leads out of the folder", out)
+
+    @unittest.skipIf(sys.platform == "win32", "making a link needs a privilege on Windows")
+    def test_a_link_out_of_the_folder_you_named_is_not_followed_and_is_said(self):
+        away = self.root / "away"
+        away.mkdir()
+        (away / "a.ts").write_text("x(shinyThing)\n", encoding="utf-8")
+        (away / "package.json").write_text('{"pi": {"extensions": ["./x.ts"]}}', encoding="utf-8")
+        os.symlink(self.code / "ext.ts", away / "back.ts")
+        for name, target in (("folder", away), ("up", "../away"), ("file.ts", away / "a.ts"), ("host", "//host/share"),
+                             ("there-and-back.ts", "../away/back.ts"), ("round", "round")):
+            with self.subTest(name):
+                os.symlink(target, self.code / name)
+                out = self.delta("--since", "1.9.0")
+                self.assertIn(f"NOT CHECKED: {self.code / name}: a link that leads out of the folder you named is not followed", out)
+                self.assertNotIn("shinyThing:", out)
+                self.assertNotIn("(extension)", out)
+                self.assertIn("1 touch your code", out)  # the rest is still read
+                (self.code / name).unlink()
+        os.symlink(away, self.code / "folder")
+        os.symlink("folder/a.ts", self.code / "twice.ts")
+        self.assertIn("twice.ts", self.delta("--since", "1.9.0"))
+        # What the message says to do: name that folder too.
+        out = self.delta("--since", "1.9.0", "--against", str(away))
+        self.assertIn(f"{away / 'a.ts'}:1", out)
+        self.assertNotIn("leads out of the folder", out)
+
+    def test_a_link_to_a_windows_host_or_drive_is_judged_by_its_text_alone(self):
+        links = {r"C:\work\proj\a": r"\\?\UNC\host\share", r"C:\work\proj\b": r"\\host\share\x", r"C:\work\proj\c": "//host/share", r"C:\work\proj\d": r"D:\x",
+                 r"C:\work\proj\e": r"\\?\C:\work\proj\lib", r"C:\work\proj\f": r"..\PROJ\lib\x.ts", r"C:\work\proj\g": r"\work\proj\lib", r"C:\work\proj\h": "a",
+                 r"C:\work\proj\i": r"lib\.. \.. \other", r"C:\work\proj\j": r"\\.\pipe\x", r"C:\work\proj\k": "D:x", r"C:\work\proj\l": r"..\proj2\x", r"C:\work\proj\m": "../../work/proj/lib",
+                 r"C:\work\proj\n": r"\??\UNC\host\share", r"C:\work\proj\o": r"D:\alias\lib", r"C:\work\proj\p": r"o\..\lib", r"C:\work\proj\q": r"sub\..\lib"}
+        asked = []
+        target = lambda path: asked.append(path) or {k.lower(): v for k, v in links.items()}.get(path.lower())
+        ends = {name[-1]: engine().led_to(name, [(r"C:\work\proj", r"D:\alias")], target, ntpath) for name in links}
+        self.assertEqual({name for name, end in ends.items() if end is None}, set("abcdhijklnp"))
+        self.assertEqual({ends[name].lower() for name in "egmoq"}, {r"c:\work\proj\lib"})
+        self.assertEqual(ends["f"].lower(), r"c:\work\proj\lib\x.ts")
+        self.assertEqual([path for path in asked if not (path.lower() + "\\").startswith("c:\\work\\proj\\")], [])  # nothing outside is asked about
 
     @unittest.skipIf(sys.platform == "win32", "making a link needs a privilege on Windows")
     def test_a_link_inside_a_project_whose_own_path_looks_like_a_secret_is_read(self):
@@ -1303,8 +1350,10 @@ Source: https://code.claude.com/docs/en/changelog
         (project / "app").mkdir()
         (project / "lib" / "a.ts").write_text("x(shinyThing)\n", encoding="utf-8")
         os.symlink(project / "lib", project / "app" / "lib")
-        out = self.run_tool("delta", "demo", "--changelog", str(self.log), "--since", "1.9.0", "--against", str(project / "app"))
+        out = self.run_tool("delta", "demo", "--changelog", str(self.log), "--since", "1.9.0", "--against", str(project))
         self.assertIn(str(Path("lib", "a.ts")) + ":1", out)
+        self.assertNotIn(f"lib{os.sep},", out)
+        self.assertNotIn("folders skipped", out)
 
     def test_an_older_changelog_never_moves_the_record_back(self):
         self.delta("--since", "1.9.0")
@@ -1456,19 +1505,16 @@ Source: https://code.claude.com/docs/en/changelog
         self.assertIn("newApprovalGate", out[out.index("IN THE DOCUMENTATION"):out.index("REWORDED")])
 
     def test_one_source_that_fails_does_not_reset_the_others(self):
-        spec = importlib.util.spec_from_file_location("engine", TOOL)
-        engine = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(engine)
         page = lambda name, line: f"# {name}\nSource: https://example.com/{name}\n\n{line}\n"
         with unittest.mock.patch.dict(os.environ, {"BINNACLE_STATE_DIR": str(self.root / "state")}):
-            close = lambda: os.replace(engine.snapshot("two", waiting=True), engine.snapshot("two"))
-            engine.compare_docs("two", {"a": page("a", "Older a."), "b": page("b", "Old b.")}, "1.0.0")
+            close = lambda: os.replace(engine().snapshot("two", waiting=True), engine().snapshot("two"))
+            engine().compare_docs("two", {"a": page("a", "Older a."), "b": page("b", "Old b.")}, "1.0.0")
             close()
-            engine.compare_docs("two", {"a": page("a", "Old a.")}, "1.0.0")
+            engine().compare_docs("two", {"a": page("a", "Old a.")}, "1.0.0")
             close()
-            found, said = engine.compare_docs("two", {"a": page("a", "New a.")}, "1.0.0")
+            found, said = engine().compare_docs("two", {"a": page("a", "New a.")}, "1.0.0")
             self.assertEqual([c["text"] for c in found], ["a: Now says: New a. No longer says: Old a."])
-            found, said = engine.compare_docs("two", {"a": page("a", "New a."), "b": page("b", "New b.")}, "1.0.0")
+            found, said = engine().compare_docs("two", {"a": page("a", "New a."), "b": page("b", "New b.")}, "1.0.0")
             self.assertEqual(len(found), 2)
             self.assertNotIn("first reading", said)
 
@@ -1522,6 +1568,200 @@ Source: https://code.claude.com/docs/en/changelog
                               capture_output=True, env=env)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("\u2192", done.stdout.decode("utf-8"))
+
+    def test_one_bad_file_is_said_and_never_stops_the_run(self):
+        self.ship("ok/package.json", '{"pi": {"extensions": ["./x.ts"]}}')
+        for name, text, said in (("deep/package.json", "[" * 100_000, "not valid JSON"), ("deep/hooks.json", '{"a":' * 100_000, "not valid JSON"),
+                                 ("half/package.json", "{", "not valid JSON"), ("big/package.json", " " * 1_000_001 + "{}", "could not read"),
+                                 ("wide/hooks.json", "\0{}", "could not read")):
+            with self.subTest(name + text[:3]):
+                self.ship(name, text)
+                out = self.delta("--since", "1.9.0")
+                self.assertIn("1 touch your code", out)
+                self.assertIn("(extension)", out)  # the good one still counts
+                self.assertRegex(out, f"NOT CHECKED:[^;]*{said}" if said.startswith("could") else f"NOT CHECKED: [^;]*{said}")
+                self.assertIn(str(self.code / name), out)
+                (self.code / name).unlink()
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs a named pipe")
+    def test_a_pipe_is_not_waited_for(self):
+        os.mkfifo(self.code / "package.json")
+        out = self.delta("--since", "1.9.0")
+        self.assertIn(f"could not read {self.code / 'package.json'}", out)
+        self.assertIn("1 touch your code", out)
+
+    HIDDEN = "\x1b[2J\x07\x9b\u202e\u200b\U000e0041"
+
+    def test_what_a_source_or_a_file_name_says_cannot_steer_the_terminal(self):
+        self.log.write_text(f"## 3.0.0\n### Fix{self.HIDDEN}ed\n- Added{self.HIDDEN} `shinyThing` caf\u00e9 \U0001f468\u200d\U0001f469 \u65e5\u672c\tx\n", encoding="utf-8")
+        page = self.root / "docs.md"
+        page.write_text(f"# Page{self.HIDDEN}\nSource: https://example.com/a\n\nTurns off on {self.ahead()}{self.HIDDEN}.\n", encoding="utf-8")
+        self.ship("a.ts", "shinyThing\n")
+        out = self.delta("--since", "2.1.0", "--docs", str(page))
+        out += self.run_tool("status", "demo") + self.run_tool("show", "demo", ",".join(self.record()["changes"]))
+        self.assertIn("caf\u00e9 \U0001f468\u200d\U0001f469 \u65e5\u672c\tx", out)  # ordinary text stays as it is
+        self.assertIn("Turns off", out)
+        self.assertIn("\\x1b[2J\\x07\\x9b\\u202e\\u200b\\U000e0041", out)
+        self.assertEqual([c for c in self.HIDDEN if c in out and c not in "[2J"], [])
+        self.assertIn("\x1b", json.dumps(self.record(), ensure_ascii=False).encode().decode("unicode_escape"))  # the record keeps it
+        self.assertIn("\\x1b", self.run_tool("delta", "demo", "--changelog", "no\x1bfile.md", ok=False))
+
+    @unittest.skipIf(sys.platform == "win32", "Windows allows no such name")
+    def test_a_file_name_cannot_write_a_line_of_the_report(self):
+        forged = "x\nRecord: forged\r\x1b[1A\u2028"
+        for name in (f"{forged}.ts", f"{forged}/b.ts", f"{forged}/package.json"):
+            self.ship(name, "shinyThing {")
+        self.ship("dist" + "/x.ts", "")
+        self.ship(f"secret{forged}/x.ts", "")
+        os.symlink("/nowhere", self.code / f"link{forged}")
+        out = self.delta("--since", "1.9.0")
+        self.assertIn("x\\nRecord: forged\\r\\x1b[1A\\u2028.ts:1", out)
+        self.assertEqual([line for line in out.split("\n") if line.startswith("Record:")], [f"Record: {self.root / 'state' / 'demo.json'}"])
+        self.assertFalse(set("\r\x1b\u2028") & set(out))
+
+    @unittest.skipUnless(sys.platform == "linux", "needs a file name that is not UTF-8")
+    def test_a_file_name_that_is_not_utf_8_is_kept_and_shown(self):
+        with open(os.fsencode(self.code) + b"/caf\xe9.ts", "w") as file:
+            file.write("shinyThing\n")
+        self.assertIn("caf\\udce9.ts:1", self.delta("--since", "1.9.0"))
+        self.assertIn("caf\\udce9.ts:1", self.run_tool("status", "demo"))
+
+    def test_the_installed_tool_is_found_on_absolute_path_entries_only(self):
+        find = engine().find_program
+        files = {r"C:\proj\pi.cmd", r".\pi.cmd", "pi.cmd", r"tools\pi.exe", r"\tools\pi.exe", r"C:pi.exe", r"C:\npm\pi.cmd", r"C:\npm\pi", r"C:\later\pi.exe"}
+        look = lambda path: find("pi", {"PATH": path}, True, files.__contains__)
+        self.assertEqual(look(r';.;tools;\tools;C:;"C:\npm";C:\later'), r"C:\npm\pi.cmd")
+        self.assertIsNone(look(r";.;tools;\tools;C:"))
+        self.assertEqual(find("pi", {"PATH": ":.:bin:/usr/bin"}, False, {"pi", "./pi", "bin/pi", "/usr/bin/pi"}.__contains__), "/usr/bin/pi")
+        self.assertIsNone(find("pi", {}, False, lambda file: True))
+
+    def test_a_cmd_file_from_npm_is_started_with_its_path_in_quotes(self):
+        call = lambda program: engine().version_call(program, {"SYSTEMROOT": r"C:\Windows"}, True)
+        self.assertEqual(call(r"C:\R&D (x)\pi.cmd"), r'''"C:\Windows\System32\cmd.exe" /d /v:off /s /c ""C:\R&D (x)\pi.cmd" --version"''')
+        self.assertEqual(call(r"C:\Program Files\claude.exe"), [r"C:\Program Files\claude.exe", "--version"])
+        self.assertIsNone(call(r"C:\%TEMP%\pi.cmd"))
+
+    def test_a_program_in_the_current_folder_is_never_run_and_the_installed_one_is(self):
+        windows = sys.platform == "win32"
+        name, text = ("demo.cmd", "@echo {}\r\n") if windows else ("demo", "#!/bin/sh\necho {}\npwd > \"$0.ran\"\n")
+        good = self.root / "good & (ours)"
+        good.mkdir()
+        for folder, version in ((self.code, "9.9.9"), (good, "2.0.0")):
+            (folder / name).write_text(text.format(version), encoding="utf-8")
+            (folder / name).chmod(0o755)
+        for path, found in ((["", ".", str(good)], "installed 2.0.0"), (["", "."], "installed unknown")):
+            env = {**os.environ, "BINNACLE_STATE_DIR": str(self.root / "state"), "PATH": os.pathsep.join([*path, "/usr/bin", "/bin"])}
+            done = subprocess.run([sys.executable, str(TOOL), "delta", "demo", "--changelog", str(self.log), "--since", "1.9.0"], cwd=self.code,
+                                  capture_output=True, text=True, encoding="utf-8", env=env)
+            self.assertIn(found, done.stdout + done.stderr)
+        self.assertFalse((self.code / "demo.ran").exists())
+        if not windows:  # started from its own folder, so what it starts by name is not taken from the project either
+            self.assertEqual((good / "demo.ran").read_text(encoding="utf-8").strip(), os.path.realpath(good))
+
+    def reply(self, request, answer):
+        text, headers = answer.startswith("text:"), Message()
+        headers["Location"] = "" if text else answer
+        reply = urllib.response.addinfourl(io.BytesIO(answer[5:].encode() if text else b""), headers, request.full_url, 200 if text else 302)
+        reply.msg = ""
+        return reply
+
+    def fetch(self, answers, names=None, proxies=None):
+        """read_source with a network that answers from two tables: addresses to replies, and host names to IP addresses."""
+        asked = []
+
+        def https_open(_, request):
+            asked.append(request.full_url)
+            return self.reply(request, answers[request.full_url])
+
+        def lookup(host, port, *_, **__):
+            return [(2, 1, 6, "", (address, port)) for address in (names or {}).get(host, ["93.184.216.34"])]
+
+        with unittest.mock.patch("urllib.request.HTTPSHandler.https_open", https_open), unittest.mock.patch("socket.getaddrinfo", lookup), \
+             unittest.mock.patch("urllib.request.getproxies", lambda: proxies or {}):
+            try:
+                return engine().read_source(next(iter(answers))), asked
+            except urllib.error.URLError as error:
+                return f"refused: {error.reason}", asked
+
+    def test_a_redirect_is_followed_to_public_https_addresses_only(self):
+        start, inner = "https://maker.test/log", {"inner.test": ["10.0.0.5"], "mixed.test": ["93.184.216.34", "::1"], "2130706433": ["127.0.0.1"]}
+        self.assertEqual(self.fetch({start: "https://cdn.test/log", "https://cdn.test/log": "/v2", "https://cdn.test/v2": "text:hello"})[0], "hello")
+        for target in ("http://cdn.test/log", "ftp://cdn.test/log", "https://127.0.0.1/x", "https://localhost/x", "https://a.localhost./x", "https://localhost./x", "https://127.0.0.1./x", "https://%6cocalhost/x", "https://127.0.0.1%3a443/x", "https://ｌocalhost/x", "https://１２７.0.0.1/x", "https://127。0。0。1/x", "https://[::1]/x", "https://169.254.169.254/latest",
+                       "https://[fe80::1]/x", "https://[::ffff:10.0.0.1]/x", "https://[64:ff9b::7f00:1]/x", "https://[fd00::1]/x", "https://192.168.1.1/x", "https://100.64.0.1/x", "https://0.0.0.0/x",
+                       "https://127.1/x", "https://2130706433/x", "https://inner.test/x", "https://mixed.test/x", "https://user@inner.test:8443/x"):
+            for proxies in ({}, {"https": "http://127.0.0.1:3128"}):
+                if proxies and ".test" in target and target.startswith("https"):
+                    continue  # there only the proxy can look a name up
+                with self.subTest(target, proxies=bool(proxies)):
+                    out, asked = self.fetch({start: target.encode("utf-8").decode("latin-1")}, inner, proxies)  # as a header arrives
+                    self.assertTrue(out.startswith("refused: "), out)
+                    self.assertEqual(asked, [start])
+        for first in ("https://192.168.1.1/log", "https://inner.test/log"):
+            self.assertEqual(self.fetch({first: "text:hello"}, inner)[1], [])
+        for first in ("https://ｌocalhost/log", "https://%6cocalhost/log", "https://127.0.0.1./log"):
+            self.assertEqual(self.fetch({first: "text:hello"}, inner, {"https": "http://127.0.0.1:3128"})[1], [])
+        self.assertEqual(self.fetch({start: "text:hello"}, {"maker.test": ["198.18.0.7"]})[0], "hello")  # a VPN program's stand-in address
+
+    def test_a_download_has_a_largest_size(self):
+        module = engine()
+        with unittest.mock.patch.object(module, "MOST_SOURCE", 10), unittest.mock.patch.object(module, "check_address"), \
+             unittest.mock.patch("urllib.request.HTTPSHandler.https_open", lambda _, request: self.reply(request, "text:" + "x" * 11)):
+            with self.assertRaisesRegex(ValueError, "larger than"):
+                module.read_source("https://maker.test/log")
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no such modes")
+    def test_only_the_user_can_read_the_record_and_the_kept_documentation(self):
+        page, home = self.docs("A private page that holds quite a few words, so that it counts as documentation that was really read and kept here.\n"), self.root / "home"
+        env = {k: v for k, v in os.environ.items() if k != "BINNACLE_STATE_DIR"} | {"HOME": str(home)}
+        folder = home / ".agents" / "state" / "binnacle-advantage"
+        mode = lambda path: stat.S_IMODE(path.stat().st_mode)
+
+        def run(*args, **more):
+            done = subprocess.run([sys.executable, str(TOOL), *args], capture_output=True, text=True, encoding="utf-8", env={**env, **more}, umask=0o022)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+        delta = ("delta", "demo", "--changelog", str(self.log), "--since", "1.9.0", "--docs", page)
+        run(*delta)
+        kept = sorted(folder.iterdir())
+        self.assertEqual([path.name for path in kept], ["demo.docs.gz", "demo.docs.next.gz", "demo.json"])
+        self.assertEqual([mode(path) for path in (folder, *kept)], [0o700, 0o600, 0o600, 0o600])
+        for path in kept:
+            path.chmod(0o644)
+        folder.chmod(0o755)
+        run("status", "demo")  # what an older version left open is closed by the next command, whichever it is
+        self.assertEqual([mode(path) for path in (folder, *kept)], [0o700, 0o600, 0o600, 0o600])
+        shared = self.root / "shared"  # a folder the user chose can hold other things: its files are closed, the folder is not
+        shared.mkdir(mode=0o755)
+        run(*delta, BINNACLE_STATE_DIR=str(shared))
+        self.assertEqual([mode(shared), *{mode(path) for path in shared.iterdir()}], [0o755, 0o600])
+        run(*delta, BINNACLE_STATE_DIR=str(self.root / "a" / "new"))
+        self.assertEqual(mode(self.root / "a" / "new"), 0o700)
+
+    def test_a_crafted_line_takes_no_more_than_its_length(self):
+        """Each took minutes at this length when its time grew with the square of it. The limit is generous for a slow machine."""
+        module, n = engine(), 200_000
+        tool, day = module.runs("claude-code"), datetime.date(2000, 1, 1)
+        fill = lambda unit, before="", after="": before + unit * (n // len(unit)) + after
+        given = lambda text: module.given([at for at in range(len(text)) if text.startswith("--output", at)], text, tool)
+        post = '>Jan 1, 2026</span><h2><a href="x">'
+        cases = {
+            "parse": (module.parse, [fill(" ", "# 1.1", "x"), *(fill(unit, "# 1.1.1\n", "x\n") for unit in (
+                "](", "<", "#", "_", "a\n", "a:\n\n", "- ```\n", "## 5.1 part a\n", "## a\n- a\n", "- a\n", "1", "** ")), fill("1", "# 1.1."), fill("word\n", "# 1.1.1\n", "```\n" + "c\n" * 9000 + "```\n")]),
+            "above": (module.above, [fill(" ", "- ", "a]("), fill("_", "", "x"), fill("](", "# "), fill("<", "# ")]),
+            "statements": (module.statements, [fill(" ", "a", "b"), fill("["), fill("[x]("), fill("`a")]),
+            "read_docs": (lambda text: module.read_docs(text, "", "1.0.0", "9.0.0"), [fill("["), fill("[x]("), fill("1"), fill("1.1."), fill("Jan 1, ")]),
+            "read_news": (lambda text: module.read_news("https://x.test", text, "1.0.0", day), [fill(post, post + "a</a>"), fill("<", post, "</a>")]),
+            "rank": (lambda text: module.rank({"text": text}), [fill(" ", "[a]", "x"), fill("[.]", "", "x"), fill("now ", ". ")]),
+            "differences": (lambda text: module.differences(module.statements(text), [("", "b"), *module.statements(text)]), [fill("a\n"), fill("aa\nbb\n")]),
+            "runs": (lambda text: list(tool.finditer(text)), [fill(unit) for unit in ("& ", "npx -", "timeout -", "timeout -a 5 ", "xargs -", "> ", "a=b ")]),
+            "given": (given, ["('claude x'" * 45_000 + " --output" * 55_000, fill("claude 'a' --output ")]),
+        }
+        for name, (run, texts) in cases.items():
+            for text in texts:
+                with self.subTest(name, text=text[:30]):
+                    began = time.process_time()
+                    run(text)
+                    self.assertLess(time.process_time() - began, 5 if name == "given" else 20)  # that one takes 0.4 s, and took 9
 
 
 if __name__ == "__main__":

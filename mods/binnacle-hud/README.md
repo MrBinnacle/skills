@@ -13,7 +13,7 @@ The mod also takes the heads-ups that Claude Code's built-in side agent offers a
 The mod draws a side panel, the Binnacle HUD, next to the chat. The panel has three sections:
 
 - **Memory** holds the lines you want Claude to keep. Send gives Claude those lines, after you confirm.
-- **Heads-ups** lists the notes the side agent offered in this session, one line each. Press `h` to open them. In the side panel, the details of each note stop at three lines.
+- **Heads-ups** lists the notes the side agent offered in this session, one line each. Press `h` to open them. The note on the screen stays selected when a new one arrives, so **Hand to Claude** gives Claude the note you read. In the side panel, the details of each note stop at three lines.
 - **Log** keeps thoughts for you. Type a thought in its field and press Enter, or send `/log` from the phone. The mod keeps the thought with the time and where it came from.
 
 [Inspect the Memory and heads-up transitions](../../mechanisms/binnacle-hud/transitions/README.md).

@@ -1,4 +1,5 @@
 /** Packet format v1: manifest extraction and structure rules. Pure; no Pi imports, no I/O. */
+import { parseUniqueJson } from "../shared/text";
 
 export const START = "<!-- SESSION-PACKET-V1";
 export const END = "SESSION-PACKET-V1 -->";
@@ -16,7 +17,7 @@ export function extract(text: string): Manifest {
   const raw = text.slice(start + START.length, end).trim();
   let data: unknown;
   try {
-    data = JSON.parse(raw);
+    data = parseUniqueJson(raw);
   } catch (e) {
     throw new PacketError(`manifest is not valid JSON: ${(e as Error).message}`);
   }
@@ -40,7 +41,11 @@ const SECRET_PATTERNS = [
   /ghs_[0-9]+_eyJ[A-Za-z0-9_-]{10,}/,
   /(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])/,
   /(?:xox[a-z]|xapp)-[0-9]+-[A-Za-z0-9-]{20,}/,
-  /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/,
+  /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/,
+  /(?<![A-Za-z0-9])glpat-[A-Za-z0-9_-]{20,}/,
+  /(?<![A-Za-z0-9])npm_[A-Za-z0-9]{36}/,
+  /(?<![A-Za-z0-9])AIza[A-Za-z0-9_-]{35}/,
+  /(?<![A-Za-z0-9])[sr]k_live_[A-Za-z0-9]{16,}/,
 ];
 /**
  * The branch store's pre-commit scan adds contact addresses: the store bypasses the repository's
@@ -48,9 +53,23 @@ const SECRET_PATTERNS = [
  */
 const CONTACT_PATTERNS = [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/];
 
-/** Refusals for bytes about to be committed to the branch store: secrets and contact addresses. */
-export function publishScan(text: string): string[] {
+/** Text in which one path reads the same in either slash form, in JSON or not, and in Git Bash form (`/c/x`). */
+const plainPaths = (text: string): string => text.replace(/[\\/]+/g, "/").replace(/(?<![a-z0-9])([a-z]):\//gi, "/$1/").toLowerCase();
+
+/**
+ * Refusals for bytes about to be committed to the branch store: secrets, contact addresses, and
+ * any of `folders`, absolute paths that name this machine or its user.
+ */
+export function publishScan(text: string, folders: readonly string[] = []): string[] {
   const errors: string[] = [];
+  const plain = plainPaths(text);
+  for (const folder of new Set(folders.map((path) => plainPaths(path).replace(/\/$/, "")))) {
+    if (folder.length < 3) continue; // a root folder names nobody
+    const found = new RegExp(`(?<![\\w.~-])${folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`);
+    if (!found.test(plain)) continue;
+    errors.push("an absolute path of this machine detected: write paths relative to the repository root");
+    break; // one folder can hold another, and the message is the same
+  }
   for (const pattern of SECRET_PATTERNS) if (pattern.test(text)) errors.push("possible secret detected");
   for (const pattern of CONTACT_PATTERNS) if (pattern.test(text)) errors.push("email address or contact string detected");
   return errors;

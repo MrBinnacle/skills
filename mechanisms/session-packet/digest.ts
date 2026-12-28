@@ -75,6 +75,7 @@ export async function treeDigest(
   }
   hash.update("\0");
 
+  const linked = new Map<string, boolean>();
   const files: TreeDigest["files"] = [];
   for (const key of [...paths].sort((a, b) => (a < b ? -1 : 1))) {
     const name = Buffer.from(key, "latin1").toString("utf-8");
@@ -82,7 +83,7 @@ export async function treeDigest(
     let stat: BigIntStats | undefined;
     let held: string;
     try {
-      stat = standing(path);
+      stat = behindLink(top, key, linked) ? undefined : standing(path);
       if (!stat) held = "missing";
       else if (stat.isDirectory()) held = submodules.has(key) ? await submodule(exec, `${top}/${name}`, budget) : "directory";
       else if (stat.isSymbolicLink()) held = `link ${sha256(readlinkSync(path, { encoding: "buffer" }))}`;
@@ -95,6 +96,22 @@ export async function treeDigest(
     hash.update(`${key}\0${held}\0`, "latin1");
   }
   return { value: `v1:${hash.digest("hex")}`, files, unread: budget.unread };
+}
+
+/**
+ * Whether a folder on the way to `key` is a link. Git holds such a file for deleted, and what lies
+ * behind the link is not the repository's. `known` keeps the answer for each folder.
+ */
+function behindLink(top: string, key: string, known: Map<string, boolean>): boolean {
+  const parent = key.slice(0, Math.max(key.lastIndexOf("/"), 0));
+  if (parent === "") return false;
+  let linked = known.get(parent);
+  if (linked === undefined) {
+    const path = Buffer.concat([Buffer.from(`${top}/`), Buffer.from(parent, "latin1")]);
+    linked = behindLink(top, parent, known) || (standing(path)?.isSymbolicLink() ?? false);
+    known.set(parent, linked);
+  }
+  return linked;
 }
 
 const sha256 = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");

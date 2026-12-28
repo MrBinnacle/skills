@@ -1,5 +1,5 @@
-import { realpathSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { join, relative } from "node:path";
 import {
   createAgentSession,
   createExtensionRuntime,
@@ -17,8 +17,12 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { CONFIG_PATH, inspectPolicy, loadConfig, namesNoReviewer, readRegularFile } from "../shared/config";
+import { asName } from "../shared/name";
+import { safeExec } from "../shared/program";
+import { asData } from "../shared/text";
 import { buildBrief, DEFAULT_MAX_DIFF_CHARS, REVIEWER_SYSTEM_PROMPT } from "./brief";
-import { insideRoot } from "./confine";
+import { insideRoot, notOpened } from "./confine";
+import { governing, policyIn } from "./policy";
 import {
   DISPOSITIONS,
   finalizeReview,
@@ -33,7 +37,7 @@ import {
   type Submission,
 } from "./review";
 import { implementerFamilies, parseReviewerConfig, type Responder, type ReviewerConfig, selectReviewer } from "./select";
-import { currentReceipt, type Receipt, refs, sameReceipt, takeSnapshot } from "./snapshot";
+import { currentReceipt, fileInCommit, type Receipt, refs, sameReceipt, takeSnapshot } from "./snapshot";
 
 /** Used when the project configures no `reviewer` candidates; it may share the author's family. */
 const REVIEWER_MODEL = { provider: "anthropic", id: "claude-opus-5-5", thinking: "high" } as const;
@@ -58,7 +62,7 @@ const SubmissionSchema = Type.Object({
   findings: Type.Array(FindingSchema),
   status: literals(STATUSES),
   statusReason: Type.Optional(Type.String()),
-  filesRead: Type.Array(Type.String(), { description: "Only files you actually opened" }),
+  filesRead: Type.Array(Type.String(), { description: "Only files you opened with read" }),
 });
 
 const ReviewSchema = Type.Object({
@@ -78,6 +82,7 @@ const ReviewSchema = Type.Object({
       dataScope: Type.Union([Type.String(), Type.Null()]),
       maxRetries: Type.Number(),
     }),
+    policy: Type.String({ description: "Where the reviewer policy was read, and whether the working tree says something else" }),
   }),
   observed: Type.Object({
     models: Type.Array(Type.String()),
@@ -87,7 +92,8 @@ const ReviewSchema = Type.Object({
   cost: Type.Number(),
   status: literals(STATUSES),
   statusReason: Type.String(),
-  filesRead: Type.Array(Type.String()),
+  filesRead: Type.Array(Type.String(), { description: "What the reviewer says it read" }),
+  filesOpened: Type.Array(Type.String(), { description: "The files its read tool opened" }),
   findings: Type.Array(Type.Intersect([Type.Object({ id: Type.String() }), FindingSchema])),
 });
 
@@ -107,17 +113,19 @@ function bareResourceLoader(): ResourceLoader {
   };
 }
 
-/** Pi's read-only tools, each refusing a path outside the copy, links included. */
-function confinedTools(dir: string): ToolDefinition[] {
+/** Pi's read-only tools, each refusing a path outside the copy, links included. `opened` collects what read opened. */
+function confinedTools(dir: string, opened: Set<string>): ToolDefinition[] {
   const defs = [createReadToolDefinition(dir), createGrepToolDefinition(dir), createFindToolDefinition(dir), createLsToolDefinition(dir)];
   return defs.map((d) => ({
     ...d,
-    execute(id, params, signal, onUpdate, ctx) {
+    async execute(id, params, signal, onUpdate, ctx) {
       const path = (params as { path?: unknown }).path;
       if (typeof path === "string" && !insideRoot(dir, path)) {
-        throw new Error(`${path} is outside the review copy. Only files under the working directory can be read.`);
+        throw new Error(`${asName(path)} is outside the review copy. Only files under the working directory can be read.`);
       }
-      return d.execute(id, params as never, signal, onUpdate, ctx);
+      const result = await d.execute(id, params as never, signal, onUpdate, ctx);
+      if (d.name === "read" && typeof path === "string" && !(result as { isError?: boolean }).isError) opened.add(path);
+      return result;
     },
   })) as unknown as ToolDefinition[];
 }
@@ -128,8 +136,9 @@ function report(ctx: ExtensionContext, message: string): void {
 }
 
 async function git(pi: ExtensionAPI, cwd: string, args: string[], signal?: AbortSignal): Promise<string> {
-  const result = await pi.exec("git", ["-C", cwd, ...args], { signal, timeout: 60_000 });
-  if (result.code !== 0) throw new Error(`git ${args.join(" ")} failed: ${result.stderr.trim()}`);
+  const run = safeExec((command, rest, options: { cwd: string }) => pi.exec(command, rest, { ...options, signal, timeout: 60_000 }));
+  const result = await run("git", args, { cwd });
+  if (result.code !== 0) throw new Error(`git ${args[0]} failed: ${asData(result.stderr.trim(), 600)}`);
   return result.stdout;
 }
 
@@ -162,17 +171,27 @@ function mayNameReviewer(dir: string): boolean {
   }
 }
 
+const AT_ROOT = "Pi runs in a subdirectory, and the review copies the whole repository. Start Pi at the root.";
+
+interface Policy {
+  role?: ReviewerConfig;
+  note?: string;
+  refused?: string;
+  /** Where the policy was read. */
+  from?: string;
+}
+
 /**
- * The reviewer policy for the repository being exported. It is read at the repository root and
+ * The working tree's reviewer policy. It is read at the repository root and
  * used only when Pi runs at that root, so a subproject's policy never governs its siblings. A
  * subproject that has one is refused, because the default reviewer would honour none of its limits.
  */
-function loadRole(ctx: ExtensionContext, root: string): { role?: ReviewerConfig; note?: string; refused?: string } {
+function loadRole(ctx: ExtensionContext, root: string): Policy {
   const entry = inspectPolicy(join(root, CONFIG_PATH));
   if (!samePath(ctx.cwd, root)) {
     // Nothing is sent: the root policy may restrict who sees this repository, and it cannot be applied from here.
     if (entry !== "absent") {
-      throw new Error(`${CONFIG_PATH} at the repository root cannot be applied: Pi runs in a subdirectory, and the review copies the whole repository. Start Pi at the root.`);
+      throw new Error(`${CONFIG_PATH} at the repository root cannot be applied: ${AT_ROOT}`);
     }
     if (inspectPolicy(join(ctx.cwd, CONFIG_PATH)) !== "absent" && mayNameReviewer(ctx.cwd)) {
       throw new Error(`${CONFIG_PATH} in this subdirectory may configure a reviewer, and it cannot be applied: the review copies the whole repository. Move its reviewer section to the file at the repository root and start Pi there.`);
@@ -196,6 +215,31 @@ function loadRole(ctx: ExtensionContext, root: string): { role?: ReviewerConfig;
   return { role: parsed.value };
 }
 
+/**
+ * `working` with the review base's policy put first, so the change under review does not choose
+ * its own reviewer. A base policy that cannot be read or applied refuses the review.
+ */
+async function withBase(ctx: ExtensionContext, root: string, base: string, working: Policy, signal?: AbortSignal): Promise<Policy> {
+  if (working.refused) return working;
+  const file = CONFIG_PATH.replaceAll("\\", "/");
+  const below = !samePath(ctx.cwd, root);
+  const folder = relative(realpathSync.native(root), realpathSync.native(ctx.cwd)).replaceAll("\\", "/");
+  let role: ReviewerConfig | undefined;
+  for (const path of below ? [file, `${folder}/${file}`] : [file]) {
+    const text = await fileInCommit(root, base, path, signal);
+    if (text === undefined) continue;
+    const found = policyIn(text);
+    const at = `${asName(path)} in the review base ${base.slice(0, 12)}`;
+    if (!found.ok) return { refused: `${at} cannot be used: ${found.error}. Commit a corrected file, then review against that commit.` };
+    if (!found.value) continue;
+    if (below) return { refused: `${at} names a reviewer policy that cannot be applied: ${AT_ROOT}` };
+    if (!existsSync(join(root, ".pi", "settings.json"))) return { refused: `${at} names a reviewer policy, and it is ignored because the project has no .pi/settings.json. Add the file ({} is enough), trust the project with /trust and restart Pi.` };
+    if (!ctx.isProjectTrusted()) return { refused: `${at} names a reviewer policy, and it is ignored because Pi does not trust this project. Trust it with /trust and restart Pi, or run pi with -a.` };
+    role = found.value;
+  }
+  return { ...working, ...governing(role, base, working.role) };
+}
+
 async function runReview(
   pi: ExtensionAPI,
   ctx: ExtensionContext,
@@ -205,18 +249,19 @@ async function runReview(
   if (signal?.aborted) throw new Error("The review was cancelled before it started.");
   const base = request.base?.trim() || "HEAD";
   const root = (await git(pi, ctx.cwd, ["rev-parse", "--show-toplevel"], signal)).trim();
-  const policy = loadRole(ctx, root); // fails before anything is copied
+  const working = loadRole(ctx, root); // fails before anything is copied
+  const at = await refs(root, base, signal).catch((e: Error) => {
+    throw working.refused ? new Error(`${working.refused} No model was called. (The base could not be read either: ${e.message})`) : e;
+  });
+  const policy = await withBase(ctx, root, at.base, working, signal);
 
   if (policy.refused) {
     // Decided already, so no copy is made and no file of the change is read.
     const reason = `${policy.refused} No model was called.`;
-    const at = await refs(root, base, signal).catch((e: Error) => {
-      throw new Error(`${reason} (The base could not be read either: ${e.message})`);
-    });
     return {
       reviewId: newReviewId(), base, head: at.head.slice(0, 7), receipt: { ...at, tree: "(not read)" }, model: "(none)",
-      selection: { requested: "(none)", thinking: "-", reason: policy.refused, rejected: [], limits: { maxCostUsd: null, dataScope: null, maxRetries: MAX_RETRIES } },
-      status: "blocked", statusReason: reason, filesRead: [], findings: [],
+      selection: { requested: "(none)", thinking: "-", reason: policy.refused, rejected: [], limits: { maxCostUsd: null, dataScope: null, maxRetries: MAX_RETRIES }, policy: "not applied" },
+      status: "blocked", statusReason: reason, filesRead: [], filesOpened: [], findings: [],
       observed: { models: [], thinking: [], costSource: "none" }, cost: 0, current: true,
     };
   }
@@ -224,18 +269,18 @@ async function runReview(
   const snapshot = await takeSnapshot(root, base, signal);
   try {
     // The policy must be the same after the copy, so it governs the content that was frozen.
-    if (JSON.stringify(loadRole(ctx, root)) !== JSON.stringify(policy)) {
-      throw new Error(`${CONFIG_PATH} or the project's trust changed while the review copy was made; nothing was sent. Run the review again.`);
+    if (JSON.stringify(await withBase(ctx, root, snapshot.receipt.base, loadRole(ctx, root), signal)) !== JSON.stringify(policy)) {
+      throw new Error(`${CONFIG_PATH}, the review base or the project's trust changed while the review copy was made; nothing was sent. Run the review again.`);
     }
-    const { role, note } = policy;
+    const { role, note, from = "none" } = policy;
     const { receipt } = snapshot;
     const head = receipt.head.slice(0, 7);
     const brief = buildBrief({ task: request.task, base, head, tree: receipt.tree, diff: snapshot.diff, context: request.context });
     const ids = { reviewId: newReviewId(), base, head, receipt };
     const limits = { maxCostUsd: role?.maxCostUsd ?? null, dataScope: role?.dataScope ?? null, maxRetries: MAX_RETRIES };
     const blocked = (reason: string, rejected: Selection["rejected"] = []): Review => ({
-      ...ids, model: "(none)", selection: { requested: "(none)", thinking: "-", reason, rejected, limits },
-      status: "blocked", statusReason: `${reason} No model was called.`, filesRead: [], findings: [],
+      ...ids, model: "(none)", selection: { requested: "(none)", thinking: "-", reason, rejected, limits, policy: from },
+      status: "blocked", statusReason: `${reason} No model was called.`, filesRead: [], filesOpened: [], findings: [],
       observed: { models: [], thinking: [], costSource: "none" }, cost: 0, current: true,
     });
 
@@ -253,7 +298,7 @@ async function runReview(
       const why = note ?? `${CONFIG_PATH} configures no reviewer`;
       if (!model) return blocked(`The default reviewer ${REVIEWER_MODEL.provider}/${REVIEWER_MODEL.id} is not in Pi's model registry (${why}).`);
       thinking = REVIEWER_MODEL.thinking;
-      selection = { requested: `${model.provider}/${model.id}`, thinking, reason: `default: ${why}`, rejected: [], limits };
+      selection = { requested: `${model.provider}/${model.id}`, thinking, reason: `default: ${why}`, rejected: [], limits, policy: from };
     } else {
       if (!runtime) return blocked("This Pi version does not expose the model runtime the candidates were checked against.");
       const branch = ctx.sessionManager.getBranch().flatMap((e) => (e.type === "message" ? [e.message] : []));
@@ -262,11 +307,12 @@ async function runReview(
       if (!picked.ok) return blocked(picked.reason, picked.rejected);
       model = picked.model;
       thinking = picked.candidate.thinking;
-      selection = { requested: picked.candidate.model, thinking, reason: picked.reason, rejected: picked.rejected, limits };
+      selection = { requested: picked.candidate.model, thinking, reason: picked.reason, rejected: picked.rejected, limits, policy: from };
     }
     const meta: ReviewMeta = { ...ids, model: selection.requested, selection };
 
     let submission: Submission | undefined;
+    const opened = new Set<string>();
     const submitTool = defineTool({
       name: "submit_review",
       label: "Submit review",
@@ -289,7 +335,7 @@ async function runReview(
       resourceLoader: bareResourceLoader(),
       tools: REVIEWER_TOOLS,
       // Same names as Pi's built-ins, which these replace.
-      customTools: [...confinedTools(snapshot.dir), submitTool],
+      customTools: [...confinedTools(snapshot.dir, opened), submitTool],
       sessionManager: SessionManager.inMemory(snapshot.dir),
       settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: true, maxRetries: MAX_RETRIES } }),
     }));
@@ -368,11 +414,14 @@ async function runReview(
         foreign,
         truncated: snapshot.diff.length > DEFAULT_MAX_DIFF_CHARS,
         hidden: snapshot.hidden,
+        submodules: snapshot.submodules,
+        opened: [...opened],
+        unopened: submission && notOpened(snapshot.dir, submission.filesRead, opened),
         recheckFailed,
       };
       const diagnostics = submission
         ? undefined
-        : `Active tools: ${child.getActiveToolNames().join(", ")}. Last reviewer text: ${(child.getLastAssistantText() ?? "(none)").slice(0, 600)}`;
+        : `Active tools: ${child.getActiveToolNames().join(", ")}. Last reviewer text: ${asData(child.getLastAssistantText() ?? "(none)", 600)}`;
       return finalizeReview(meta, submission, diagnostics, outcome);
     } finally {
       unsubscribe();
