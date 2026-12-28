@@ -68,6 +68,12 @@ def case_published_tolerates_only_the_declared_key() -> None:
         tolerated(FIELD_ERR.format(fields="disable-model-invocation"), a),
     )
     check(
+        "published tree tolerates argument-hint beside it, and only beside it",
+        tolerated(FIELD_ERR.format(fields="argument-hint, disable-model-invocation"), a)
+        and not tolerated(FIELD_ERR.format(fields="argument-hint"), a)
+        and not tolerated(FIELD_ERR.format(fields="argument-hint, disable-model-invocation, evil"), a),
+    )
+    check(
         "published tree does NOT tolerate an over-long description",
         not tolerated(LONG_DESC.format(n=1271), a),
     )

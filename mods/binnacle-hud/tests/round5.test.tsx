@@ -83,8 +83,8 @@ test('round5: a refused Send is not shown once the lines equal the last Send aga
   expect(await s.drawn()).toContain('the session is read-only')
   await s.press('2')
   const d = await s.drawn()
-  expect(d).toContain("Not yet in Claude's instructions.")
-  expect(d).not.toContain('Not sent.')
+  expect(d).toContain('Approved · applies on your next message')
+  expect(d).not.toContain('Not sent')
 })
 
 test('round5: a adds the field text the pane drew, not a newer value the store holds', async ($, on) => {
@@ -104,7 +104,7 @@ test('round5: a landed Send whose view write fails does not show an older refusa
   await s.press('s').catch(() => undefined)
   expect(s.cell('approved').value.lines).toEqual(['ship it'])
   const d = await s.drawn()
-  expect(d).toContain("Not yet in Claude's instructions.")
+  expect(d).toContain('Approved · applies on your next message')
   expect(d).not.toContain('earlier refusal')
 })
 
@@ -115,7 +115,7 @@ test('a refusal is drawn only beside the lines that Send carried', async ($, on)
   expect(await s.drawn()).toContain('policy says no')
   s.cells.memory = { value: [{ id: 'a', text: 'ship it' }, { id: 'b', text: 'and test it' }], version: 2 }
   const d = await s.drawn()
-  expect(d).toContain('Not sent.')
+  expect(d).toContain('Draft, not sent')
   expect(d).not.toContain('policy says no')
 })
 

@@ -515,6 +515,91 @@ test('a band send of another heads-up leaves the waiting one waiting', async ($,
   expect({ after: (await tips($)).text }).toEqual({ after: cardText(TIP) })
 })
 
+// --- Binnacle HUD beside this mod: one note reaches Claude once ---------------
+
+// The HUD's record of the note, and every question this mod asks. No question is answered.
+const inHud = (on: On, how: string, more: object = {}, line = TIP.line) => {
+  const mine: Record<string, unknown> = {}
+  const theirs = { line, how, ...more }
+  const asks: unknown[] = []
+  on('state.get', (_$, e) => ({ value: { value: (e.plugin as string) === 'binnacle-hud' ? { list: [theirs] } : mine[e.key], version: 0 } }) as never)
+  on('state.set', (_$, e) => { mine[e.key] = e.value; return { value: { isSet: true, version: 0 } } })
+  on('tool.call', (_$, e) => { asks.push(e.tool); return { result: 'sent' } })
+
+  return { theirs, asks }
+}
+const land = async () => { for (let i = 0; i < 2000; i++) await Promise.resolve() }
+
+for (const how of ['own turn', 'with your message', 'you']) {
+  test(`a heads-up the HUD already gave Claude ("${how}") is not sent again or asked about`, async ($, on) => {
+    const { asks } = inHud(on, how)
+    const { prompts } = await engineBeneath($, on, TIP)
+    await land()
+    await tips($, 'do')
+    await land()
+    expect(asks).toEqual([])
+    expect(prompts).toEqual([])
+    expect((await tips($)).text).toBe('Nothing from the side agent is waiting.')
+  })
+}
+
+test('a heads-up the HUD is still handing over is not sent here, and is asked about once the HUD was refused', async ($, on) => {
+  const { theirs, asks } = inHud(on, 'unconfirmed')
+  on('turn.complete', (_$, e) => ({ text: e.answer }))
+  const { prompts, toasts } = await engineBeneath($, on, TIP)
+  await land()
+  await tips($, 'do')
+  await land()
+  expect(asks).toEqual([])
+  expect(prompts).toEqual([])
+  expect(toasts.at(-1)).toBe('Binnacle HUD may already have given Claude this heads-up. It was not sent again.')
+  theirs.how = 'waiting'
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, reason: 'answer', turnId: 't1' })
+  await land()
+  expect(asks.length).toBe(1)
+})
+
+test('the card sends nothing once the HUD has given Claude the note, and says why', async ($, on) => {
+  const { theirs, asks } = inHud(on, 'waiting')
+  const { prompts, toasts } = await engineBeneath($, on, TIP)
+  await land()
+  expect(asks.length).toBe(1)
+  theirs.how = 'with your message'
+  const ui = await $.ui.mount({ ...row(cardText(TIP)), surface: 'terminal' })
+  await ui.press({ key: 'act' })
+  await land()
+  expect(prompts).toEqual([])
+  expect(toasts.at(-1)).toBe('Binnacle HUD already gave Claude this heads-up. It was not sent again.')
+  await ui.unmount()
+  const again = await $.ui.mount({ ...row(cardText(TIP)), surface: 'terminal' })
+  expect(await again.find({ key: 'act' })).toBeUndefined()
+})
+
+for (const how of ['held', 'waiting', 'host']) {
+  test(`a heads-up the HUD still holds ("${how}") can be handed over here`, async ($, on) => {
+    inHud(on, how)
+    const { prompts } = await engineBeneath($, on, TIP)
+    expect((await tips($, 'do')).text).toContain('Handed to Claude.')
+    await land()
+    expect(prompts.length).toBe(1)
+  })
+}
+
+test('a heads-up dismissed in the HUD is dismissed here', async ($, on) => {
+  const { asks } = inHud(on, 'held', { gone: true })
+  await engineBeneath($, on, TIP)
+  await land()
+  expect(asks).toEqual([])
+  expect((await tips($)).text).toBe('Nothing from the side agent is waiting.')
+})
+
+test('a line the HUD kept without an invisible character is still the same heads-up', async ($, on) => {
+  const { asks } = inHud(on, 'own turn', {}, 'Check \u2714 this.')
+  await engineBeneath($, on, { line: 'Check \u2714\uFE0F this.', explanation: '' })
+  await land()
+  expect(asks).toEqual([])
+})
+
 // Consent: the person approves what the question shows, so the prompt must hold that text and no other.
 const HIDDEN_KINDS: Record<string, string> = {
   control: '\u0007\u001b\u007f\u0085', format: '\u200b\u200d\u2060\ufeff\u00ad\u202e\u2066', tag: String.fromCodePoint(0xe0041, 0xe007f),
@@ -558,6 +643,14 @@ test('nothing in a note is left out by an app that draws it as Markdown', () => 
   expect(clean('a\n\n[x]: # (b)\n[^1]: c\n```d e\nf\n````\n~~~g', 400)).toBe('a\n\n[x] : # (b)\n[^1] : c\n`` `d e\nf\n`` ``\n~~ ~g')
   expect(clean('a\n\n:-\nb', 400)).toBe('a\n\n:-\nb')
   expect(clean('a | b\n-|-\n1 | 2 | c\nd\n:-\n1 | e', 400)).toBe('a | b\n\n-|-\n1 | 2 | c\nd\n\n:-\n1 | e')
+  expect(clean('| a |\n---\n| 1 | b |', 400)).toBe('| a |\n\n---\n| 1 | b |')
+  for (const marks of ['>', '> ', '> > ', '>>', '> > > ', '- > ', '1. > ']) {
+    const table = [`${marks}a | b`, `${marks}-|-`, `${marks}1 | 2 | c`]
+    expect(clean(table.join('\n'), 400)).toBe(table.join('\n\n'))
+  }
+  expect(clean('> >\na\n- b', 400)).toBe('> >\n\na\n- b')
+  expect(clean('>>a\nb\n> - c\nd', 400)).toBe('>>a\n\nb\n\n> - c\n\nd')
+  expect(clean('- a\n- b: c > d\ne >> f', 400)).toBe('- a\n- b: c > d\ne >> f')
   const text = 'if a < b: use `x`, ~~old~~, list[0], R&D, a && b; **bold** - https://e.test/a_b'
   expect(clean(text, 400)).toBe(text)
 })

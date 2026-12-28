@@ -87,6 +87,44 @@ describe("headPolicy ancestor", () => {
     expect(result.notes).toContain("branch changed: packet=main current=side");
   }, SLOW);
 
+  /** A clone whose origin/main holds pushed commit P, and a checkout that no longer holds P. */
+  async function onMain() {
+    const { root, head } = await makeRepo();
+    const bare = await makeRemote(root);
+    await git(root, "commit", "-q", "--allow-empty", "-m", "on main");
+    const p = await git(root, "rev-parse", "HEAD");
+    await git(root, "push", "-q", "origin", "main");
+    await git(root, "reset", "-q", "--hard", head);
+    return { root, bare, head, p };
+  }
+
+  test("a packet HEAD that origin dropped from its default branch is drift, though the local copy still has it", async () => {
+    const { root, bare, head, p } = await onMain();
+    const other = await cloneRepo(bare);
+    await git(other, "push", "-q", "-f", "origin", `${head}:refs/heads/main`);
+    expect(await git(root, "rev-parse", "origin/main")).toBe(p);
+    const result = await ancestor(packetAt(root, p, "main"), root);
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toContain("not reachable from origin/main");
+  }, SLOW);
+
+  test("a packet HEAD on origin's default branch is accepted when the local copy is behind", async () => {
+    const { root, head, p } = await onMain();
+    await git(root, "update-ref", "refs/remotes/origin/main", head);
+    const result = await ancestor(packetAt(root, p, ""), root);
+    expect(result.errors).toEqual([]);
+    expect(result.notes.some((n) => n.includes("reachable from origin/main"))).toBe(true);
+  }, SLOW);
+
+  test("with origin out of reach, the local copy of its default branch proves nothing", async () => {
+    const { root, bare, p } = await onMain();
+    await git(root, "remote", "set-url", "origin", `${bare}-gone`);
+    const result = await ancestor(packetAt(root, p, ""), root);
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toContain("origin/main not checked for the packet HEAD");
+    expect(result.notes.some((n) => n.startsWith("could not fetch branch main from origin"))).toBe(true);
+  }, SLOW);
+
   test("a packet HEAD whose branch still exists on origin is accepted", async () => {
     const { root, p } = await featureFork();
     const result = await ancestor(packetAt(root, p, "feature"), root);
@@ -111,7 +149,7 @@ describe("headPolicy ancestor", () => {
     expect(result.errors).toHaveLength(1);
     const [drift] = result.errors;
     expect(drift).toStartWith(`HEAD drift: packet=${p} current=`);
-    expect(drift).toContain("not reachable from HEAD or origin/main");
+    expect(drift).toContain("not reachable from HEAD; not reachable from origin/main");
     expect(drift).toContain("branch feature is absent on origin");
     expect(drift).toContain("no merged PR for feature");
   }, SLOW);

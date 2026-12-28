@@ -2265,23 +2265,26 @@ def case_sub_reasons_match_harness_enum() -> None:
 
 
 def case_evidence_scope_live_tree_rows_match_the_closed_set() -> None:
-    """The live tree: 13 sub-reasoned UNMEASURED no-receipt sentences and
-    pull-rebase's NOT DEMONSTRATED sentence, read from the cards themselves."""
+    """Every live card except pull-rebase has a sub-reasoned UNMEASURED sentence."""
     from validate_card_files import find_cards as card_files_find_cards
 
     counts = {"UNMEASURED": 0, "NOT DEMONSTRATED": 0, "other": []}
-    for card in card_files_find_cards(REPO_ROOT):
+    cards = list(card_files_find_cards(REPO_ROOT))
+    for card in cards:
         rows = scoreboard.evidence_fields(card / "EVIDENCE.md", ("Evidence scope",))
         value = rows.get("Evidence scope", "").strip("* `")
         if not conformance.no_receipt_scope_breaches(card.name, value):
             counts["UNMEASURED"] += 1
-        elif value == conformance.expected_evidence_scope([{"verdict": "CANT_TELL_YET"}]):
+        elif (
+            card.name == "pull-rebase"
+            and value == conformance.expected_evidence_scope([{"verdict": "CANT_TELL_YET"}])
+        ):
             counts["NOT DEMONSTRATED"] += 1
         else:
             counts["other"].append(f"{card.name}: {value!r}")
     check(
-        "live tree: 13 cards carry the UNMEASURED (<sub_reason>) no-receipt sentence",
-        counts["UNMEASURED"] == 13,
+        "live tree: each card except pull-rebase carries an UNMEASURED no-receipt sentence",
+        counts["UNMEASURED"] == len(cards) - 1,
         f"count={counts['UNMEASURED']} other={counts['other']}",
     )
     check(

@@ -24,5 +24,5 @@ async function start($:any,on:any, initial:any = {}) {
 }
 for(const placement of ['dock','inline']) test(`acceptance: ${placement} refusal says Not sent`,{options:{narrow:'strip'}},async($,on)=>{
  const s=await start($,on,{memory:['not sent'],view:{ring:2,expand:1,failed:'injected refusal',refusedLines:['not sent']}})
- const text=await s.shown(placement);expect(text).toContain('Not sent. injected refusal');expect(text.split('Not sent.').length-1).toBe(placement==='dock'?1:2)
+ const text=await s.shown(placement);expect(text).toMatch(placement==='dock'?/"Not sent"[^●]*"\. injected refusal/:/Not sent\. injected refusal/);expect(text.split('Not sent').length-1).toBe(placement==='dock'?1:2)
 })

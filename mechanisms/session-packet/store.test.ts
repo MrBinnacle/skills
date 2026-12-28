@@ -1,8 +1,9 @@
 import { describe, expect } from "bun:test";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { type Snapshot, snapshotPacket, validateFilled } from "./close";
+import { safeExec } from "../shared/program";
 import { extract } from "./packet";
 import type { Exec } from "./repo";
 import type { PacketConfig } from "./settings";
@@ -69,6 +70,23 @@ describe("branch store", () => {
     expect(receipt.verdict).toBe("ACCEPTED");
   }, SLOW);
 
+  test("only a file named like a packet is listed, in the directory and on the store branch", async () => {
+    const { root } = await makeRepo();
+    const dir = config({ store: { kind: "dir" } });
+    const snap = await close(root, dir);
+    for (const name of ["README.md", "zz.md", "20270101.md", "20270101T000000Z-x.md.bak"]) writeFileSync(join(root, dir.dir, name), "notes");
+    expect((await listPackets({ repoRoot: root, config: dir, exec: nodeExec })).packets.map((p) => p.name)).toEqual([basename(snap.path)]);
+
+    await makeRemote(root);
+    const stored = await close(root, config({ chain: true }), 1);
+    await publishPacket({ repoRoot: root, config: config(), path: stored.path, exec: nodeExec });
+    const worktree = join(root, "var", "session-log-worktree");
+    writeFileSync(join(worktree, "README.md"), "notes");
+    await git(worktree, "add", "README.md");
+    await git(worktree, "commit", "-q", "-m", "about this branch");
+    expect((await listPackets({ repoRoot: root, config: config(), exec: nodeExec })).packets.map((p) => p.name)).toEqual([basename(stored.path)]);
+  }, SLOW);
+
   test("an offline push warns and does not refuse; the next open reports the packet unpushed", async () => {
     const { root } = await makeRepo();
     await git(root, "remote", "add", "origin", join(tmpdir(), "session-packet-no-such-remote.git"));
@@ -86,7 +104,7 @@ describe("branch store", () => {
     expect(receipt.notes?.some((n) => n.startsWith("packet unpushed:"))).toBe(true);
   }, SLOW);
 
-  test("a non-fast-forward push is resolved by fetch and rebase", async () => {
+  test("a push that origin refuses as not a fast-forward is made again on top of the newer packets", async () => {
     const chain = config({ chain: true });
     const { root: a } = await makeRepo();
     const bare = await makeRemote(a);
@@ -100,7 +118,7 @@ describe("branch store", () => {
 
     const published = await publishPacket({ repoRoot: b, config: chain, path: p2.path, exec: nodeExec });
     expect(published.status).toBe("pushed");
-    expect(published.message).toContain("rebase");
+    expect(published.message).toContain("on top of the newer packets");
     expect((await git(bare, "ls-tree", "--name-only", REF)).split("\n").sort()).toEqual(
       [p1, p2, p3].map((p) => basename(p.path)).sort(),
     );
@@ -186,7 +204,7 @@ describe("branch store: the bytes committed are the bytes validated", () => {
     expect(await refExists(bare, `refs/heads/${REF}`)).toBe(false);
   }, SLOW);
 
-  test("a store commit is refused unless the staged set is exactly the packet file", async () => {
+  test("a store commit holds the packet file and nothing else that was staged in the worktree", async () => {
     const { root } = await makeRepo();
     const bare = await makeRemote(root);
     const snap = await close(root, config());
@@ -194,10 +212,9 @@ describe("branch store: the bytes committed are the bytes validated", () => {
     writeFileSync(join(worktree, "stray.md"), "never scanned");
     await git(worktree, "add", "stray.md");
     const published = await publishPacket({ repoRoot: root, config: config(), path: snap.path, text: readFileSync(snap.path, "utf-8"), exec: nodeExec });
-    expect(published.status).toBe("refused");
-    expect(published.message).toContain("stray.md");
-    expect(await refExists(root, `refs/heads/${REF}`)).toBe(false);
-    expect(await refExists(bare, `refs/heads/${REF}`)).toBe(false);
+    expect(published.status).toBe("pushed");
+    expect(await git(bare, "ls-tree", "-r", "--name-only", REF)).toBe(basename(snap.path));
+    expect(readFileSync(join(worktree, "stray.md"), "utf-8")).toBe("never scanned");
   }, SLOW);
 });
 
@@ -258,19 +275,20 @@ describe("branch store: a packet reaches only its own project's repository", () 
     const { root } = await makeRepo();
     const bare = await makeRemote(root);
     await git(root, "config", "extensions.worktreeConfig", "true");
-    // Another machine's packet is on origin, so the first push is refused and publish retries after a rebase.
+    // Another machine's packet is on origin, so the first push is refused and publish commits again on top of it.
     const other = await cloneRepo(bare);
     const chain = config({ chain: true });
     const snap = await close(root, chain);
     await publish(other, chain, await close(other, chain, 1));
     const tip = await git(bare, "rev-parse", REF);
-    for (const step of ["commit", "rebase"]) {
+    for (const step of [1, 2]) {
+      let commits = 0;
       const redirect: Exec = async (command, args, options) => {
         const result = await nodeExec(command, args, options);
-        if (args[0] === step) await git(worktreeOf(root), "config", "--worktree", "remote.origin.pushurl", b.bare);
+        if (args[0] === "update-ref" && ++commits === step) await git(worktreeOf(root), "config", "--worktree", "remote.origin.pushurl", b.bare);
         return result;
       };
-      const next = step === "commit" ? snap : await close(root, chain, 2);
+      const next = step === 1 ? snap : await close(root, chain, 2);
       const published = await publishPacket({ repoRoot: root, config: chain, path: next.path, exec: redirect });
       expect(published.status).toBe("unpushed");
       expect(published.message).toContain("different origin");
@@ -341,7 +359,7 @@ describe("branch store: a packet reaches only its own project's repository", () 
     // Control: with the same address again, the same store accepts the next packet.
     await git(worktreeOf(root), "config", "--worktree", "--unset", "remote.origin.pushurl");
     expect((await publish(root, config(), await close(root, config(), 5))).status).toBe("pushed");
-  }, SLOW);
+  }, 4 * SLOW); // about 300 git calls, near 0.1 s each on Windows
 
   test("a relative origin, which git resolves against the store's own directory, is refused; the absolute one is pushed", async () => {
     const { root } = await makeRepo();
@@ -361,5 +379,146 @@ describe("branch store: a packet reaches only its own project's repository", () 
     expect((await publish(root, config(), await close(root, config()))).status).toBe("pushed");
     expect(await refExists(bare, `refs/heads/${REF}`)).toBe(true);
     expect(await refExists(decoy, `refs/heads/${REF}`)).toBe(false);
+  }, SLOW);
+});
+
+describe("branch store: others can write to the branch", () => {
+  const worktreeOf = (root: string) => join(root, "var", "session-log-worktree");
+  const publish = (root: string, cfg: PacketConfig, snap: Snapshot, exec: Exec = nodeExec) =>
+    publishPacket({ repoRoot: root, config: cfg, path: snap.path, text: readFileSync(snap.path, "utf-8"), exec });
+  const chain = config({ chain: true });
+  /** Put `files` on origin's store branch from another machine. A value of null is a link. */
+  async function plant(bare: string, files: Record<string, string | null>) {
+    const other = await cloneRepo(bare);
+    if ((await nodeExec("git", ["checkout", "-q", REF], { cwd: other })).code !== 0) {
+      await git(other, "checkout", "-q", "--orphan", REF);
+      await git(other, "rm", "-rfq", ".");
+    }
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(join(other, name, ".."), { recursive: true });
+      if (text === null) symlinkSync("README.md", join(other, name));
+      else writeFileSync(join(other, name), text);
+    }
+    await git(other, "add", "-A");
+    await git(other, "commit", "-qm", "planted");
+    await git(other, "push", "-q", "origin", REF);
+    return other;
+  }
+
+  test("a branch that holds packets and a README is used, and none of its files is checked out", async () => {
+    const { root } = await makeRepo();
+    const bare = await makeRemote(root);
+    await plant(bare, { "20260101T000000Z-aaaaaaaa.md": "x", "README.md": "about this branch" });
+    const snap = await close(root, config(), 1);
+    expect(readdirSync(worktreeOf(root)).sort()).toEqual([".git", basename(snap.path)]);
+    expect((await publish(root, config(), snap)).status).toBe("pushed");
+    expect((await git(bare, "ls-tree", "--name-only", REF)).split("\n")).toEqual(["20260101T000000Z-aaaaaaaa.md", basename(snap.path), "README.md"]);
+  }, SLOW);
+
+  for (const [what, files] of [
+    ["git settings", { ".gitattributes": "* filter=x" }],
+    ["a folder", { ".githooks/pre-commit": "#!/bin/sh" }],
+    ...(process.platform === "win32" ? [] : [["a link named like a packet", { "20260101T000000Z-link.md": null }] as const]),
+  ] as const) {
+    test(`a branch that holds ${what} is refused at the close, with what to do`, async () => {
+      const { root } = await makeRepo();
+      await plant(await makeRemote(root), files);
+      const result = await snapshotPacket({ repoRoot: root, config: config(), objective: "x", exec: nodeExec });
+      expect(result).toEqual({ ok: false, error: expect.stringContaining("holds more than packets") });
+      if (!result.ok) expect(result.error).toContain("the store branch origin/session-log holds more than packets");
+      if (!result.ok) expect(result.error).toContain("Remove those from the branch, or name a branch of its own in sessionPacket.store.ref");
+      expect(existsSync(worktreeOf(root))).toBe(false);
+    }, SLOW);
+  }
+
+  test("a clone that left file contents on origin still reads the packets", async () => {
+    const { root } = await makeRepo();
+    const bare = await makeRemote(root);
+    await git(bare, "config", "uploadpack.allowFilter", "true");
+    await plant(bare, { "20260101T000000Z-aaaaaaaa.md": "the text" });
+    const partial = await cloneRepo(bare, "--no-local", "--filter=blob:none");
+    const { packets } = await listPackets({ repoRoot: partial, config: config(), exec: safeExec(nodeExec) });
+    expect(await packets[0]!.read()).toBe("the text");
+  }, SLOW);
+
+  test("files that arrive on origin after the close leave the packet committed here and unpushed", async () => {
+    const { root } = await makeRepo();
+    const bare = await makeRemote(root);
+    await publish(root, chain, await close(root, chain));
+    const snap = await close(root, chain, 1);
+    await plant(bare, { ".gitattributes": "* filter=x" });
+    const tip = await git(bare, "rev-parse", REF);
+    const published = await publish(root, chain, snap);
+    expect(published).toEqual({ status: "unpushed", message: expect.stringContaining('holds more than packets: ".gitattributes"') });
+    expect(await git(bare, "rev-parse", REF)).toBe(tip);
+    expect(await git(root, "ls-tree", "--name-only", REF)).toContain(basename(snap.path));
+    expect(existsSync(join(worktreeOf(root), ".gitattributes"))).toBe(false);
+  }, SLOW);
+
+  test("every packet that was still unpushed goes on top of origin's newer ones", async () => {
+    const { root } = await makeRepo();
+    const bare = await makeRemote(root);
+    const offline: Exec = (command, args, options) =>
+      args.includes("push") || args.includes("fetch") ? Promise.resolve({ code: 128, stdout: "", stderr: "offline" }) : nodeExec(command, args, options);
+    const first = await close(root, chain);
+    expect((await publish(root, chain, first, offline)).status).toBe("unpushed");
+    await plant(bare, { "20260101T000009Z-other.md": "x" });
+    const second = await close(root, chain, 1);
+    expect((await publish(root, chain, second)).status).toBe("pushed");
+    expect((await git(bare, "ls-tree", "--name-only", REF)).split("\n")).toEqual([basename(first.path), basename(second.path), "20260101T000009Z-other.md"]);
+    expect(await git(root, "rev-parse", REF)).toBe(await git(bare, "rev-parse", REF));
+  }, SLOW);
+});
+
+describe("branch store: what leaves the machine", () => {
+  const withChecks = (command: string) => config({ publishChecks: [{ name: "team scan", command }] });
+  const publish = (root: string, cfg: PacketConfig, snap: Snapshot) =>
+    publishPacket({ repoRoot: root, config: cfg, path: snap.path, text: readFileSync(snap.path, "utf-8"), exec: nodeExec });
+
+  test("a publish check reads the finished packet before the commit; red refuses, green publishes", async () => {
+    const { root } = await makeRepo("a repo");
+    const bare = await makeRemote(root);
+    const red = withChecks('! grep "Filled in" "$SESSION_PACKET"');
+    const snap = await close(root, red);
+    const refused = await publish(root, red, snap);
+    expect(refused).toEqual({ status: "refused", message: expect.stringContaining('the publish check "team scan" failed (exit 1)') });
+    expect(refused.message).toContain("Filled in.");
+    expect(await refExists(root, `refs/heads/${REF}`)).toBe(false);
+    expect(await refExists(bare, `refs/heads/${REF}`)).toBe(false);
+    expect((await publish(root, withChecks('grep -q "Filled in" "$SESSION_PACKET" && test "$(git rev-parse --show-prefix)$?" = 0'), snap)).status).toBe("pushed");
+  }, SLOW);
+
+  test("a publish check that rewrites the packet does not get the new bytes published", async () => {
+    const { root } = await makeRepo();
+    await makeRemote(root);
+    const cfg = withChecks('echo more >> "$SESSION_PACKET"');
+    const published = await publish(root, cfg, await close(root, cfg));
+    expect(published).toEqual({ status: "refused", message: expect.stringContaining("changed since it was validated") });
+    expect(await refExists(root, `refs/heads/${REF}`)).toBe(false);
+  }, SLOW);
+
+  test("the packet names no folder of this machine: the measured root is a dot, and a path in the text is refused", async () => {
+    const { root } = await makeRepo();
+    const bare = await makeRemote(root);
+    const snap = await close(root, config());
+    const text = readFileSync(snap.path, "utf-8");
+    expect(text).not.toContain(root);
+    for (const folder of [root, homedir()]) {
+      writeFileSync(snap.path, `${text}\nSee ${join(folder, "notes.txt")}.\n`);
+      const receipt = await validateFilled({ snapshot: snap, repoRoot: root, config: config(), exec: nodeExec });
+      expect(receipt.errors).toEqual(["an absolute path of this machine detected: write paths relative to the repository root"]);
+      expect((await publish(root, config(), snap)).status).toBe("refused");
+    }
+    writeFileSync(snap.path, text);
+    expect((await publish(root, config(), snap)).status).toBe("pushed");
+    expect(await git(bare, "show", `${REF}:${basename(snap.path)}`)).not.toContain(root);
+  }, SLOW);
+
+  test("a measured fact that may not leave the machine is refused before the agent is asked", async () => {
+    const { root } = await makeRepo();
+    await makeRemote(root);
+    const cfg = config({ receiverChecks: [{ name: "here", command: `test -d '${root}'` }] });
+    const result = await snapshotPacket({ repoRoot: root, config: cfg, objective: "x", exec: nodeExec });
+    expect(result).toEqual({ ok: false, error: expect.stringContaining("a command or wake condition in the sessionPacket config") });
   }, SLOW);
 });

@@ -80,7 +80,7 @@ test('text after /log is refused unasked and not echoed, since the command line 
 test('a failed recovery save gives the phone a retry instruction without the thought', async ($, on) => {
   await start($, on, 'call the venue', {}, [], 'both')
   const out = JSON.stringify(await run($, 'bridge'))
-  expect(out).toContain('Run /log to try again')
+  expect(out).toContain('Run /log and type it again')
   expect(out).not.toContain('venue')
   expect(out).not.toContain('shown in the HUD')
 })

@@ -38,7 +38,7 @@ The mod works by itself once installed. To see it before a real heads-up arrives
 | `/tips do` | Hands the heads-up to Claude. If it took the place of one that was still waiting, shows it first. |
 | `/tips why` | Shows the longer explanation. |
 | `/tips skip` | Dismisses the heads-up. |
-| `/tips via buttons` | Asks in the chat with buttons, on every app. This is the default. |
+| `/tips via buttons` | Asks in the chat with buttons. This is the default. |
 | `/tips via computer` | Shows a pop-up on the computer only and asks nothing. |
 | `/tips demo` | Sends a sample heads-up after eight seconds. |
 

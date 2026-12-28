@@ -42,7 +42,7 @@ for (const placement of ['dock', 'inline'] as const) {
     const after = await $.ui.mount(pane(placement))
     const text = JSON.stringify(await after.drawn()); await after.unmount()
     expect(s.cell('approved').value).toBeUndefined()
-    expect(text).toContain('Not sent.')
+    expect(text).toContain('Not sent')
     expect(text).toContain('injected approval write failure')
   })
 }

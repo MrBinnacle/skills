@@ -2,7 +2,7 @@
 // model replies from faux providers, and a temp git repository per scenario. No network, no key.
 // Usage: node mechanisms/reviewer/host-check.mjs
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -19,6 +19,12 @@ if (!PI_DIR || !existsSync(join(PI_DIR, "dist", "index.js"))) {
 const pi = await import(pathToFileURL(join(PI_DIR, "dist", "index.js")).href);
 const ai = await import(pathToFileURL(join(PI_DIR, "..", "pi-ai", "dist", "index.js")).href);
 console.log(`reviewer host check on Pi ${JSON.parse(readFileSync(join(PI_DIR, "package.json"), "utf-8")).version}`);
+
+// A person's saved decision to trust the temp projects made here.
+const settings = mkdtempSync(join(tmpdir(), "pi-agent-"));
+writeFileSync(join(settings, "trust.json"), JSON.stringify({ [realpathSync.native(tmpdir())]: true }));
+process.env.PI_CODING_AGENT_DIR = settings;
+process.on("exit", () => rmSync(settings, { recursive: true, force: true }));
 
 const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf-8" }).trim();
 const GOOD = "export const add = (a, b) => a + b;\n";
@@ -50,7 +56,9 @@ const lastToolText = (context) => {
   return r ? r.content.map((c) => c.text ?? "").join("") : "";
 };
 const toolResults = (context) => context.messages.filter((m) => m.role === "toolResult").length;
-const submit = (findings, status = "nominal") => call("submit_review", { findings, status, filesRead: ["src/calc.js"] });
+const submit = (findings, status = "nominal", filesRead = ["src/calc.js"]) => call("submit_review", { findings, status, filesRead });
+/** After `n` other calls: reads src/calc.js, then submits `status`. */
+const readThenSubmit = (c, n, status) => toolResults(c) === n ? call("read", { path: "src/calc.js" }) : submit([], status);
 
 /** Reads src/calc.js, then reports the planted subtraction only if the file it read holds it. */
 const honest = ({ reads = 1, beforeRead } = {}) => (context) => {
@@ -296,10 +304,11 @@ await scenario("trusted project, policy path is a dangling link: blocked, no mod
 
 {
   const p = repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")), trusted: false });
-  git(p.cwd, "config", "core.sparseCheckout", "true");
-  await scenario("refused policy and a failing review copy: the error still gives the refusal", p,
+  git(p.cwd, "config", "core.sparseCheckout", "true"); // A copy, had one been started, would fail on this.
+  await scenario("refused policy: blocked before a review copy is started", p,
     { "claude-opus-5-5": honest(), "openai/rev": honest() }, {},
-    (r) => want([r.errors.length === 1 && r.errors[0].includes("ignored") && r.errors[0].includes("sparse") && r.errors[0].includes("No model was called"), `error: ${r.errors[0]}`],
+    (r) => want([one(r)?.status === "blocked" && one(r).statusReason.includes("ignored") && one(r).statusReason.includes("No model was called"), `reason: ${one(r)?.statusReason}`],
+      [r.errors.length === 0 && one(r)?.receipt.tree === "(not read)", `no copy: ${r.errors[0]}`],
       [!r.calls["openai/rev"] && !r.calls["claude-opus-5-5"], "no reviewer call"]));
 }
 
@@ -314,6 +323,15 @@ await scenario("untrusted project whose policy file configures no reviewer: defa
   await scenario("Pi started in a subdirectory under a root policy: refused before anything is sent", p, { "claude-opus-5-5": honest() }, { sub: "pkg" },
     (r) => want([r.errors.length === 1 && r.errors[0].includes("subdirectory"), `error: ${r.errors[0]}`],
       [!r.calls["openai/rev"] && !r.calls["claude-opus-5-5"], "no reviewer call"]));
+}
+for (const [env, refused] of [[{ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) }, true], [{ checks: { test: "bun test" } }, false]]) {
+  const p = repo({});
+  mkdirSync(join(p.cwd, "pkg", ".pi"), { recursive: true });
+  writeFileSync(join(p.cwd, "pkg", ".pi", "engineering-env.json"), JSON.stringify(env));
+  await scenario(`Pi started in a subdirectory whose own file ${refused ? "configures a reviewer: refused before anything is sent" : "configures none: the default model reviews"}`, p,
+    { "claude-opus-5-5": honest(), "openai/rev": honest() }, { sub: "pkg" },
+    (r) => refused ? want([r.errors.length === 1 && r.errors[0].includes("subdirectory"), `error: ${r.errors[0]}`], [!r.calls["openai/rev"] && !r.calls["claude-opus-5-5"], "no reviewer call"])
+      : want([one(r)?.selection?.requested === "anthropic/claude-opus-5-5", `default (${r.errors[0] ?? "no error"})`]));
 }
 
 {
@@ -333,14 +351,92 @@ await scenario("untrusted project whose policy file configures no reviewer: defa
       if (n === 1) return call("read", { path: "../../secret.env" });
       if (n === 2) return call("ls", { path: dirname(p.cwd) });
       const refused = c.messages.filter((m) => m.role === "toolResult" && m.isError && m.content.some((x) => (x.text ?? "").includes("outside the review copy"))).length;
-      return submit([], refused === 3 ? "nominal" : "degraded");
+      return readThenSubmit(c, 3, refused === 3 ? "nominal" : "degraded");
     } }, {},
     (r) => want([one(r).status === "nominal", `all three refused (${one(r).status})`]));
 }
 
+{
+  const p = repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) });
+  const file = pathToFileURL(join(p.cwd, "src", "calc.js")).href; // Pi opens a file: URL as the path it names
+  const folder = file.slice(0, file.lastIndexOf("/"));
+  await scenario("a file: URL does not reach outside the copy, in any of the four tools", p,
+    { "openai/rev": (c) => {
+      const n = toolResults(c);
+      if (n === 0) return call("read", { path: file });
+      if (n === 1) return call("ls", { path: `@${folder}` });
+      if (n === 2) return call("grep", { pattern: "export", path: file });
+      if (n === 3) return call("find", { pattern: "*.js", path: folder });
+      const errors = c.messages.filter((m) => m.role === "toolResult" && m.isError && m.content.some((x) => (x.text ?? "").includes("outside the review copy"))).length;
+      return readThenSubmit(c, 4, errors === 4 ? "nominal" : "degraded");
+    } }, {},
+    (r) => want([one(r).status === "nominal", `all four refused (${one(r).status})`]));
+}
+
+for (const [name, attributes, status] of [["a text file git keeps out of the diff: degraded and named", "*.js -diff\n", "degraded"], ["control: the attribute is on another file type", "*.txt2 -diff\n", "nominal"]]) {
+  const p = repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) });
+  writeFileSync(join(p.cwd, ".gitattributes"), attributes);
+  await scenario(name, p, { "openai/rev": honest() }, {},
+    (r) => want([one(r).status === status, `${status} (${one(r).status})`], [!!one(r).statusReason?.includes("calc.js") === (status === "degraded"), `reason: ${one(r).statusReason}`]));
+}
+
 await scenario("ignored files are not in the reviewer's copy", repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) }),
-  { "openai/rev": (c) => toolResults(c) === 0 ? call("read", { path: "secret.env" }) : submit([], lastToolText(c).includes("do-not-send") ? "degraded" : "nominal") }, {},
+  { "openai/rev": (c) => toolResults(c) === 0 ? call("read", { path: "secret.env" }) : readThenSubmit(c, 1, JSON.stringify(c.messages).includes("do-not-send") ? "degraded" : "nominal") }, {},
   (r) => want([one(r).status === "nominal", "secret not readable in the copy"]));
+
+// The change under review must not choose its reviewer, its data scope or its cost limit.
+const COMMITTED = ROLE(CAND("openrouter/openai/rev", "openai"));
+const policyFile = (p) => join(p.cwd, ".pi", "engineering-env.json");
+for (const [name, project, edit, model, says] of [
+  ["the working tree names another reviewer: the review base's policy governs", repo({ reviewer: COMMITTED }), (p) => writeFileSync(policyFile(p), JSON.stringify({ reviewer: { ...ROLE(CAND("openrouter/x-ai/rev2", "x-ai")), maxCostUsd: 99 } })), "openrouter/openai/rev", "says something else"],
+  ["the working tree deletes the policy: the review base's policy governs", repo({ reviewer: COMMITTED }), (p) => rmSync(policyFile(p)), "openrouter/openai/rev", "has no reviewer policy"],
+  ["a policy that is not committed yet is used, and the result says so", repo({}), (p) => writeFileSync(policyFile(p), JSON.stringify({ reviewer: COMMITTED })), "openrouter/openai/rev", "the working tree, because"],
+]) {
+  edit(project);
+  await scenario(name, project, { "openai/rev": honest(), "x-ai/rev2": honest(), "claude-opus-5-5": honest() }, {},
+    (r) => want([one(r).selection?.requested === model, `${model} (${one(r).selection?.requested ?? r.errors[0]})`], [one(r).selection?.limits.maxCostUsd === 1, "cost limit"],
+      [!!one(r).selection?.policy.includes(says), `policy: ${one(r).selection?.policy}`], [one(r).status === "nominal", `nominal (${one(r).statusReason})`]));
+}
+for (const [name, options, edit, says] of [
+  ["the working tree deletes the policy of an untrusted project: blocked, no model called", { reviewer: COMMITTED, trusted: false }, (p) => rmSync(policyFile(p)), "does not trust"],
+  ["the working tree corrects a policy the review base has broken: blocked, no model called", { env: "{not json" }, (p) => writeFileSync(policyFile(p), JSON.stringify({ reviewer: COMMITTED })), "Commit a corrected file"],
+]) {
+  const p = repo(options);
+  edit(p);
+  await scenario(name, p, { "openai/rev": honest(), "claude-opus-5-5": honest() }, {},
+    (r) => want([one(r).status === "blocked", `blocked (${one(r).status})`], [!!one(r).statusReason?.includes(says), `reason: ${one(r).statusReason}`], [!r.calls["openai/rev"] && !r.calls["claude-opus-5-5"], "no reviewer call"]));
+}
+{
+  const p = repo({ reviewer: COMMITTED });
+  mkdirSync(join(p.cwd, "pkg"));
+  rmSync(policyFile(p));
+  await scenario("the working tree deletes the root policy and Pi runs in a subdirectory: blocked, no model called", p, { "claude-opus-5-5": honest() }, { sub: "pkg" },
+    (r) => want([!!one(r).statusReason?.includes("subdirectory"), `reason: ${one(r).statusReason}`], [!r.calls["claude-opus-5-5"], "no reviewer call"]));
+}
+
+await scenario("the reviewer lists a file it did not open: degraded and named", repo({ reviewer: COMMITTED }),
+  { "openai/rev": (c) => toolResults(c) === 0 ? call("read", { path: "./notes.txt" }) : submit([], "nominal", ["notes.txt", "src/calc.js"]) }, {},
+  (r) => want([one(r).status === "degraded", "degraded"], [!!one(r).statusReason?.includes("did not open: src/calc.js."), `reason: ${one(r).statusReason}`], [one(r).filesOpened?.join() === "./notes.txt", "files opened"]));
+
+{
+  const p = repo({ reviewer: COMMITTED });
+  const lib = repo({});
+  git(p.cwd, "-c", "protocol.file.allow=always", "submodule", "add", "-q", lib.cwd, "lib");
+  rmSync(lib.cwd, { recursive: true, force: true });
+  await scenario("a changed submodule: degraded and named", p, { "openai/rev": honest() }, {},
+    (r) => want([one(r).status === "degraded", "degraded"], [!!one(r).statusReason?.includes("submodule lib changed"), `reason: ${one(r).statusReason}`]));
+}
+
+if (process.platform !== "win32") {
+  const p = repo({ reviewer: COMMITTED });
+  const ran = join(p.cwd, ".git", "planted-ran");
+  writeFileSync(join(p.cwd, "git"), `#!/bin/sh\ntouch "${ran}"\nPATH=/usr/local/bin:/usr/bin:/bin exec git "$@"\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `.:${path}`;
+  await scenario("a git program in the project's folder is not started, also with that folder on PATH", p, { "openai/rev": honest() }, {},
+    (r) => want([one(r).status === "nominal", `nominal (${one(r).statusReason ?? r.errors[0]})`], [!existsSync(ran), "the project's git ran"]));
+  process.env.PATH = path;
+}
 
 await scenario("cancelled review: blocked, nothing passes", repo({ reviewer: ROLE(CAND("openrouter/openai/rev", "openai")) }),
   { "openai/rev": async (c) => { await new Promise((ok) => setTimeout(ok, 1500)); return honest()(c); } }, { abortOnCall: "openai/rev" },

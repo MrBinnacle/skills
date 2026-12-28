@@ -84,21 +84,6 @@ def case_clean_tree_passes(root: Path) -> None:
     )
 
 
-def case_bytecode_with_source_passes(root: Path) -> None:
-    folder = make_skill(root, "skills/engineering/example")
-    (folder / "helper.py").write_text("print('hi')\n", encoding="utf-8")
-    cache = folder / "__pycache__"
-    cache.mkdir()
-    (cache / "helper.cpython-313.pyc").write_bytes(b"\x00compiled\n")
-    (cache / "helper.cpython-313-pytest-8.4.1.pyc").write_bytes(b"\x00compiled\n")
-    result = run_gate(root)
-    check(
-        "compiled Python with its source beside it passes",
-        result.returncode == 0,
-        result.stderr.strip(),
-    )
-
-
 # ---------------------------------------------------------------------------
 # Poison controls: each must fail, and for the right reason
 # ---------------------------------------------------------------------------
@@ -116,61 +101,45 @@ def case_planted_shell_script_is_red(root: Path) -> None:
     )
 
 
-def case_orphan_bytecode_is_red(root: Path) -> None:
+def case_bytecode_is_red(root: Path) -> None:
+    """No place or name admits a .pyc: neither says what it was compiled from."""
     folder = make_skill(root, "skills/engineering/example")
     (folder / "helper.py").write_text("print('hi')\n", encoding="utf-8")
-    cache = folder / "__pycache__"
-    cache.mkdir()
-    (cache / "evil.cpython-313.pyc").write_bytes(b"\x00compiled\n")
-    result = run_gate(root)
-    check("bytecode with no source is rejected", result.returncode != 0)
-    check(
-        "bytecode with no source is rejected for the right reason",
-        "evil.cpython-313.pyc" in result.stderr
-        and "no readable source" in result.stderr,
-        result.stderr.strip(),
-    )
-
-
-def case_nested_bytecode_is_red(root: Path) -> None:
-    """A .pyc one level below __pycache__ is not admitted bytecode.
-
-    `bytecode_source` requires the file to be a DIRECT child of __pycache__.
-    This case exists because the PUBLISHED reader command originally used a bare
-    `-path '*/__pycache__/*.pyc'`, whose `*` spans slashes: a payload at
-    `__pycache__/sub/helper.cpython-313.pyc` was excluded by its step 1 and then
-    passed by its step 2, because `${f%/__pycache__/*}` resolved back to the
-    skill root where an unrelated helper.py sat. The gate rejected that tree and
-    the command published to reproduce the gate said PASS. Both instruments are
-    now anchored to one level, and `case_reader_script_agrees_with_the_walker`
-    is what keeps them together.
-    """
-    folder = make_skill(root, "skills/engineering/example")
-    (folder / "helper.py").write_text("print('hi')\n", encoding="utf-8")
-    nested = folder / "__pycache__" / "sub"
-    nested.mkdir(parents=True)
-    (nested / "helper.cpython-313.pyc").write_bytes(b"\x00payload\n")
-    result = run_gate(root)
-    check("bytecode nested below __pycache__ is rejected", result.returncode != 0)
-    check(
-        "nested bytecode is rejected for the right reason",
-        "helper.cpython-313.pyc" in result.stderr
-        and "not a declared readable format" in result.stderr,
-        result.stderr.strip(),
-    )
-
     shell = shutil.which("sh")
     if shell is None or not READER_SH.is_file():
-        note("nested-bytecode reader agreement SKIPPED: no POSIX sh on this host")
-        return
-    reader = subprocess.run(
-        [shell, str(READER_SH), str(folder)], capture_output=True, text=True
-    )
-    check(
-        "the published reader command also rejects nested bytecode",
-        reader.returncode == 1 and "helper.cpython-313.pyc" in reader.stderr,
-        f"rc={reader.returncode} {reader.stderr.strip()}",
-    )
+        note("bytecode reader agreement SKIPPED: no POSIX sh on this host")
+        shell = None
+    for relative in (
+        "__pycache__/helper.cpython-313.pyc",
+        "__pycache__/helper.cpython-313-pytest-8.4.1.pyc",
+        "__pycache__/evil.cpython-313.pyc",
+        "__pycache__/sub/helper.cpython-313.pyc",
+        "helper.pyc",
+    ):
+        planted = folder / relative
+        planted.parent.mkdir(parents=True, exist_ok=True)
+        planted.write_bytes(b"\x00compiled\n")
+        result = run_gate(root)
+        check(
+            f"{relative} is rejected, and the gate says to delete it",
+            result.returncode != 0
+            and relative in result.stderr
+            and "delete it and check again" in result.stderr,
+            result.stderr.strip(),
+        )
+        if shell:
+            reader = subprocess.run(
+                [shell, str(READER_SH), str(folder)], capture_output=True, text=True
+            )
+            check(
+                f"the installed-copy check lists {relative}, and says to delete a __pycache__ folder",
+                reader.returncode == 1
+                and relative in reader.stderr
+                and ("Delete the __pycache__ folders" in reader.stderr)
+                == ("__pycache__" in relative),
+                f"rc={reader.returncode} {reader.stderr.strip()}",
+            )
+        planted.unlink()
 
 
 def case_extensionless_file_is_red(root: Path) -> None:
@@ -299,9 +268,6 @@ def case_reader_script_agrees_with_the_walker(root: Path) -> None:
         return
     folder = make_skill(root, "example")
     (folder / "helper.py").write_text("print('hi')\n", encoding="utf-8")
-    cache = folder / "__pycache__"
-    cache.mkdir()
-    (cache / "helper.cpython-313.pyc").write_bytes(b"\x00\n")
 
     clean_sh = subprocess.run(
         [shell, str(READER_SH), str(folder)], capture_output=True, text=True
@@ -314,7 +280,9 @@ def case_reader_script_agrees_with_the_walker(root: Path) -> None:
         f"{clean_sh.stderr.strip()} {clean_gate.stderr.strip()}",
     )
 
-    (cache / "evil.cpython-313.pyc").write_bytes(b"\x00\n")
+    cache = folder / "__pycache__"
+    cache.mkdir()
+    (cache / "helper.cpython-313.pyc").write_bytes(b"\x00\n")
     (folder / "payload.sh").write_text("#!/bin/sh\n", encoding="utf-8")
     dirty_sh = subprocess.run(
         [shell, str(READER_SH), str(folder)], capture_output=True, text=True
@@ -325,7 +293,7 @@ def case_reader_script_agrees_with_the_walker(root: Path) -> None:
         dirty_sh.returncode == 1 and dirty_gate.returncode == 1,
         f"sh={dirty_sh.returncode} gate={dirty_gate.returncode}",
     )
-    for name in ("payload.sh", "evil.cpython-313.pyc"):
+    for name in ("payload.sh", "helper.cpython-313.pyc"):
         check(
             f"both instruments name {name}",
             name in dirty_sh.stderr and name in dirty_gate.stderr,
@@ -455,10 +423,8 @@ def case_repository_fixture_trees_are_guarded() -> None:
 def main() -> None:
     isolated = [
         case_clean_tree_passes,
-        case_bytecode_with_source_passes,
         case_planted_shell_script_is_red,
-        case_orphan_bytecode_is_red,
-        case_nested_bytecode_is_red,
+        case_bytecode_is_red,
         case_extensionless_file_is_red,
         case_all_violations_listed_not_first_fail,
         case_marker_outside_skills_dir_is_guarded,

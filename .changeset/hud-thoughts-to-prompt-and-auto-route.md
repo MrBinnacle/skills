@@ -1,0 +1,5 @@
+---
+"mrbinnacle-skills": minor
+---
+
+Binnacle HUD for Claude Code: use a kept thought later, and choose where heads-ups go. Review the whole Log, copy a thought into your next prompt after anything already typed there, and mark it handled or undo that. Auto-route, beside Heads-ups, decides whether new notes go to Claude or stay in the panel until you hand one over. A new install starts OFF and an updated one starts ON, as before. Notes that came while it was OFF are not sent when it is turned ON, and a note is not handed over twice, with Tips Anywhere or Claude Code's own auto-send included. Memory shows the lines Claude has apart from your unsent draft. On Claude Code older than 2.1.299, which leaves Memory out of what Claude gets, the panel now refuses Send and says which version it needs. In the terminal, on Claude Code 2.1.337 or later, a long Log or a short window no longer hides the field or the thought you selected, and Memory's state stays in view. The field no longer drops letters when keys arrive quickly or straight after Enter, and a thought that could not be saved goes back into it.

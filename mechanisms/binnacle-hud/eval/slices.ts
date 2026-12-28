@@ -5,11 +5,12 @@
 //
 //   bun mechanisms/binnacle-hud/eval/slices.ts <out-dir> <transcript.jsonl>... [--notes forwarded.jsonl] [--per-session N] [--seed S]
 //
-// Transcripts hold private work: write <out-dir> outside the repository.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+// Transcripts hold private work: write <out-dir> outside the repository. It is closed to other accounts.
+import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { newest, PROMPT_VERSION, REVIEW_EVERY, serialize, SETTLE_MIN, SYSTEM, TRANSCRIPT_CHARS, userMessage, type Msg } from "../observer";
 import { TYPE } from "../state";
+import { privateFolder, writePrivate } from "./private";
 
 /** Text Claude Code puts in a user turn that carries a side-agent note into the conversation. */
 export const NOTE_CARRIERS = ["Here is a note offered by a side agent", "A side agent watching this session offers this note", "The binnacle-hud plugin sent a message", "The side-notes plugin sent a message"];
@@ -152,8 +153,8 @@ if (import.meta.main) {
   }
   const forwarded: Forwarded[] = notes ? readFileSync(notes, "utf-8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l)) : [];
   const samples = build(files, forwarded, perSession, seed);
-  mkdirSync(out, { recursive: true });
-  writeFileSync(join(out, "samples.jsonl"), samples.map((s) => JSON.stringify(s)).join("\n") + "\n");
+  privateFolder(out);
+  writePrivate(join(out, "samples.jsonl"), samples.map((s) => JSON.stringify(s)).join("\n") + "\n");
   const chars = samples.reduce((n, s) => n + s.input.reduce((m, x) => m + x.content.length, 0), 0);
   console.log(`${samples.length} samples (${samples.filter((s) => s.metadata.kind === "incumbent-note").length} at incumbent notes) from ${files.length} transcripts, ~${Math.round(chars / 4 / 1000)}k input tokens, prompt ${PROMPT_VERSION}`);
 }

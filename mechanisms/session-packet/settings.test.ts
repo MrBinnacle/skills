@@ -32,6 +32,7 @@ describe("parseSessionPacketConfig", () => {
   test.each([
     [{ dir: 3 }, "sessionPacket.dir"],
     [{ receiverChecks: [{ name: "x" }] }, "sessionPacket.receiverChecks[0].command"],
+    [{ receiverChecks: [{ command: "true" }, { command: " " }] }, "sessionPacket.receiverChecks[1].command"],
     [{ trustedProbeCommands: "bun test" }, "sessionPacket.trustedProbeCommands"],
     [{ closeCommit: { contains: "" } }, "sessionPacket.closeCommit.contains"],
     [{ wakeConditions: [1] }, "sessionPacket.wakeConditions"],
@@ -71,5 +72,23 @@ describe("parseSessionPacketConfig opt-in keys", () => {
     const result = parseSessionPacketConfig(raw);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toContain(key);
+  });
+});
+
+describe("publishChecks", () => {
+  const store = { kind: "branch", ref: "session-log" };
+
+  test("they have the shape of receiverChecks", () => {
+    const result = parseSessionPacketConfig({ store, publishChecks: [{ name: "scan", command: "scan $SESSION_PACKET" }, { command: "true" }] });
+    expect(result.ok && result.config.publishChecks).toEqual([{ name: "scan", command: "scan $SESSION_PACKET" }, { name: "true", command: "true" }]);
+  });
+
+  test.each([
+    [{ store, publishChecks: "scan" }, "publishChecks must be an array"],
+    [{ store, publishChecks: [{ name: "scan" }] }, "publishChecks[0].command must be a non-empty string"],
+    [{ publishChecks: [{ command: "scan" }] }, "publishChecks would never run"],
+    [{ store: { kind: "dir" }, publishChecks: [{ command: "scan" }] }, "publishChecks would never run"],
+  ])("%j is refused: a check that would not run is never dropped in silence", (raw, why) => {
+    expect(parseSessionPacketConfig(raw as Record<string, unknown>)).toEqual({ ok: false, error: `sessionPacket.${why}${why.endsWith("run") ? ": only a store of kind \"branch\" publishes packets. Set that store, or remove the key" : ""}` });
   });
 });

@@ -1,8 +1,21 @@
-import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import extension from "./index";
+
+// A person's saved decision to trust every project these tests make.
+const agentDir = mkdtempSync(join(tmpdir(), "pi-agent-"));
+const agentDirBefore = process.env.PI_CODING_AGENT_DIR;
+beforeAll(() => {
+  writeFileSync(join(agentDir, "trust.json"), JSON.stringify({ [realpathSync.native(tmpdir())]: true }));
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+});
+afterAll(() => {
+  if (agentDirBefore === undefined) delete process.env.PI_CODING_AGENT_DIR;
+  else process.env.PI_CODING_AGENT_DIR = agentDirBefore;
+  rmSync(agentDir, { recursive: true, force: true });
+});
 
 type Handler = (...args: any[]) => any;
 
@@ -93,5 +106,55 @@ describe("verify-gate adapter", () => {
     await events.get("tool_execution_start")!({ toolName: "bash", args: { command: "npm test" }, toolCallId: "t1/1", parentToolCallId: "t1" });
     await events.get("tool_result")!({ toolName: "bash", input: { command: "npm test" }, isError: false, toolCallId: "t1/1", parentToolCallId: "t1" });
     expect(await events.get("agent_before_settle")!({ outcome: "completed", entries: [] })).toBeUndefined();
+  });
+
+  test("a misspelled key warns, and the gate stays on with its default patterns", async () => {
+    const { nudged, notes, levels } = await settleAfterWriteThenEvil(true, JSON.stringify({ check: { test: "evil" } }));
+    expect(nudged).toBe(true);
+    expect(notes[0]).toContain('unknown key "check"');
+    expect(levels).toEqual(["warning"]);
+  });
+
+  test("started in a subfolder, the gate covers the whole repository and runs the declared checks at its root", async () => {
+    const root = join(realpathSync.native(projectCountingEvilAsCheck()), "it's a repo");
+    const cwd = join(root, "web");
+    for (const dir of [".git", ".pi", "web"]) mkdirSync(join(root, dir), { recursive: true });
+    writeFileSync(join(root, ".pi", "engineering-env.json"), JSON.stringify({ checks: { test: "npm test" } }));
+    writeFileSync(join(root, ".pi", "settings.json"), "{}");
+    const agentDir = mkdtempSync(join(tmpdir(), "pi-agent-"));
+    roots.push(agentDir);
+    writeFileSync(join(agentDir, "trust.json"), JSON.stringify({ [root]: true }));
+    const before = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    try {
+      const events = new Map<string, Handler>();
+      const tools: any[] = [];
+      const notes: string[] = [];
+      extension({ on: (event: string, handler: Handler) => events.set(event, handler), registerTool: (t: any) => tools.push(t) } as any);
+      await events.get("session_start")!({}, { cwd, hasUI: true, isProjectTrusted: () => true, ui: { notify: (m: string) => notes.push(m) } });
+      expect(notes).toEqual([]);
+      const ran: { command: string }[] = [];
+      const executeTool = async (_name: string, args: { command: string }) => (ran.push(args), { result: { content: [] }, isError: false });
+      await tools[0].execute("t1", { check: "test" }, undefined, undefined, { executeTool });
+      expect(ran).toEqual([{ command: `cd '${root.replace("'", String.raw`'\''`)}' && npm test` }]);
+
+      const settles = async (path: string, command?: string) => {
+        await events.get("before_agent_start")!();
+        await events.get("tool_result")!({ toolName: "write", input: { path }, isError: false, toolCallId: "w" });
+        if (command) {
+          await events.get("tool_execution_start")!({ toolName: "bash", args: { command }, toolCallId: "b" });
+          await events.get("tool_result")!({ toolName: "bash", input: { command }, isError: false, toolCallId: "b" });
+        }
+        return (await events.get("agent_before_settle")!({ outcome: "completed", entries: [] })) === undefined;
+      };
+      expect(await settles("../lib.js")).toBe(false);
+      expect(await settles("page.js")).toBe(false);
+      expect(await settles("../../outside.js")).toBe(true);
+      expect(await settles("../lib.js", "npm test")).toBe(false); // that ran in the subfolder
+      expect(await settles("../lib.js", ran[0]!.command)).toBe(true);
+    } finally {
+      if (before === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = before;
+    }
   });
 });

@@ -11,7 +11,7 @@ digraph Observer {
   given [label="Delivery unconfirmed\n(Copy, no second Send;\na late note adds one model call)"];
   sent [label="Counted as sent"];
   grounded -> dropped [xlabel="look cancelled [mode change, tree change, shutdown]", style=dashed];
-  grounded -> stale [xlabel="later turns settled it", style=dashed];
+  grounded -> stale [xlabel="later turns settled it, with a matching quote", style=dashed];
   grounded -> mine [xlabel="[panel mode, or observer judged agent knows it]"];
   grounded -> waits [xlabel="[forward, agent idle] or steer refused"];
   grounded -> given [xlabel="[forward, agent busy]"];

@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { loadConfig } from "../shared/config";
+import { resolve } from "node:path";
+import { configRoot, loadConfig } from "../shared/config";
 import { createGate, RUN_CHECK_TOOL, type Gate } from "./gate";
 
 function report(ctx: ExtensionContext, message: string, level: "warning" | "error" = "error"): void {
@@ -45,8 +46,11 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_start", async (_event, ctx) => {
     const result = loadConfig(ctx.cwd, ctx.isProjectTrusted());
     if (result.ok) {
-      checks = result.config.checks;
-      gate = createGate(result.config.checkCommands, ctx.cwd, checks);
+      const root = configRoot(ctx.cwd);
+      // Pi's shell starts in ctx.cwd, and a declared check belongs to the root.
+      const enter = root === resolve(ctx.cwd) ? "" : `cd '${root.replaceAll("'", String.raw`'\''`)}' && `;
+      checks = result.config.checks && Object.fromEntries(Object.entries(result.config.checks).map(([name, command]) => [name, enter + command]));
+      gate = createGate(result.config.checkCommands, root, checks, ctx.cwd);
       if (checks) registerRunCheck(Object.keys(checks));
       if (result.ignored) report(ctx, `verify-gate: ${result.ignored}`, "warning");
     } else {

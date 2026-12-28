@@ -108,6 +108,11 @@ DISPATCH_MEASURED_RE: Final[re.Pattern[str]] = re.compile(
 # nothing -- the same boundary every other contract row already sits behind.
 EVIDENCE_SCOPE_ROW: Final[str] = "Evidence scope"
 
+# ADR 0010: a card that rests on no counted failure states what it contributes
+# instead, with the date of the run where that was seen. Owed only at zero
+# occasions; at one or more, the occasions row already carries the case.
+CONTRIBUTION_ROW: Final[str] = "Contribution"
+
 # #355: the applicability-scope row, written by the card's author in the form
 # `For: <situations>. Not established for: <situations>.` Only the FORM is
 # checked: both labels, case-sensitive, each followed by something. Whether the
@@ -522,16 +527,34 @@ def evidence_breaches(card: Path) -> list[str]:
         )
 
     labelled = THIN_LABEL in evidence.read_text(encoding="utf-8", errors="replace")
-    if count < INDEPENDENT_OCCASIONS and not labelled:
+    if count == 0:
+        contribution = scoreboard.evidence_fields(evidence, (CONTRIBUTION_ROW,)).get(
+            CONTRIBUTION_ROW, ""
+        )
+        if not contribution.strip("* `"):
+            breaches.append(
+                f"0 counted occasions and no {CONTRIBUTION_ROW} row. A card that "
+                "rests on no failure states what a person can accomplish with it "
+                "(ADMISSION.md criterion 1)"
+            )
+        elif not DATE_RE.search(contribution):
+            breaches.append(
+                f"{CONTRIBUTION_ROW} cites no dated run. Say when and where the "
+                "contribution was seen"
+            )
+    elif count < INDEPENDENT_OCCASIONS and not labelled:
         breaches.append(
             f"{count} counted occasion(s) is under {INDEPENDENT_OCCASIONS}, so "
             f"EVIDENCE.md must carry the {THIN_LABEL} label. ADMISSION.md "
-            "criterion 2 asks for a failure that is not a one-off"
+            "criterion 2 asks for occasions that are counted, and one is a one-off"
         )
-    if count >= INDEPENDENT_OCCASIONS and labelled:
+    if labelled and count != 1:
         breaches.append(
             f"{count} counted occasions, so the {THIN_LABEL} label is stale and "
             "must come off"
+            if count
+            else f"0 counted occasions, so the {THIN_LABEL} label has no recurrence "
+            "to describe. Drop it"
         )
     return breaches
 

@@ -1,11 +1,22 @@
 {
   "name": "mrbinnacle-meta",
+  "displayName": "Binnacle Skill Diagnostics",
   "version": "4.4.0",
   "description": "Skills about the skill system itself: whether a skill can be reached.",
   "author": {
     "name": "MrBinnacle",
     "url": "https://github.com/MrBinnacle"
   },
+  "license": "MIT",
+  "keywords": [
+    "skills",
+    "skill-authoring",
+    "debugging"
+  ],
+  "repository": "https://github.com/MrBinnacle/skills",
+  "homepage": "https://github.com/MrBinnacle/skills/tree/main/skills/meta",
+  "documentationUrl": "https://github.com/MrBinnacle/skills/tree/main/skills/meta#readme",
+  "supportUrl": "https://github.com/MrBinnacle/skills/issues",
   "skills": [
     "./dead-predicate"
   ]

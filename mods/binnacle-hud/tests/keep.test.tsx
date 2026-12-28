@@ -95,7 +95,7 @@ test('a failed keep leaves the field and records what was not kept', async ($, o
   expect(state.failed!.value.map((e: any) => e.text)).toEqual(['first capture'])
   await state.ui.unmount()
   const again = await $.ui.mount(pane('dock', 46))
-  expect(JSON.stringify(await again.drawn())).toContain('Not kept, the save failed')
+  expect(JSON.stringify(await again.drawn())).toContain('Not saved to the Log')
 })
 
 test('a failed keep after newer typing keeps both the new draft and the failed text', async ($, on) => {

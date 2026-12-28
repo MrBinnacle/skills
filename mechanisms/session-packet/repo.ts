@@ -3,8 +3,13 @@
  * process execution is injected as `Exec` (same shape as Pi's `pi.exec`) so tests run real git
  * or a fake.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { createHash } from "node:crypto";
+import { type BigIntStats, existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { readRegularFile } from "../shared/config";
+import { followInside } from "../shared/inside";
+import { asData } from "../shared/text";
+import { compareTree } from "./digest";
 import { checkMovedHead, type SquashMergeProbe } from "./head";
 import { extract, type Manifest } from "./packet";
 import type { HeadPolicy } from "./settings";
@@ -75,27 +80,80 @@ export async function git(exec: Exec, cwd: string, ...args: string[]): Promise<s
   return result.stdout.trim();
 }
 
-/** HEAD and branch: the revision a verdict binds to. */
-export async function repoIdentity(exec: Exec, cwd: string): Promise<readonly [string, string]> {
-  return [await git(exec, cwd, "rev-parse", "HEAD"), await git(exec, cwd, "branch", "--show-current")];
+/** HEAD, branch, and each tracked file that differs from HEAD with what it holds. */
+export type RepoIdentity = readonly [head: string, branch: string, changes: ReadonlyMap<string, string>];
+
+/** The revision and tracked content a verdict binds to. */
+export async function repoIdentity(exec: Exec, cwd: string): Promise<RepoIdentity> {
+  return [
+    await git(exec, cwd, "rev-parse", "HEAD"), await git(exec, cwd, "branch", "--show-current"), await trackedChanges(exec, cwd),
+  ];
+}
+
+/** What stands at `path` itself, or nothing. A folder above it that became a file leaves nothing there, which Node reports as ENOTDIR. */
+export function standing(path: string | Buffer): BigIntStats | undefined {
+  try {
+    return lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOTDIR") return undefined;
+    throw e;
+  }
 }
 
 /**
- * Refuse a verdict whose probes or checks moved HEAD or branch (MRB-350). Read before the first
- * probe, after each command probe and check, and after the last one, a change means the passes belong to no single revision. This
- * sees a persistent move, not an ABA move or content changed at the same HEAD.
+ * Tracked files whose working copy differs from HEAD, or that git was told not to look at
+ * (assume-unchanged, skip-worktree), each with its mode and a hash of its bytes. Only a regular
+ * file is read: a pipe or a device would block the read.
+ * The hash is what shows a second edit to a file that was already modified (MRB-372).
  */
-export function identityDrift(entry: readonly [string, string], final: readonly [string, string]): string[] {
-  if (entry[0] === final[0] && entry[1] === final[1]) return [];
+async function trackedChanges(exec: Exec, cwd: string): Promise<Map<string, string>> {
+  const top = await git(exec, cwd, "rev-parse", "--show-toplevel");
+  const diff = await exec("git", ["diff", "--name-only", "--no-relative", "--no-ext-diff", "-z", "HEAD"], { cwd });
+  if (diff.code !== 0) throw new Error(diff.stderr.trim() || "git diff failed");
+  // `ls-files -v` marks assume-unchanged with a lower-case letter and skip-worktree with S.
+  const hidden = (await git(exec, top, "ls-files", "-v", "-z")).split("\0").filter((entry) => /^[a-zS] /.test(entry)).map((entry) => entry.slice(2));
+  const real = realpathSync.native(top);
+  const changes = new Map<string, string>();
+  for (const name of [...diff.stdout.split("\0").filter(Boolean), ...hidden]) {
+    const path = join(top, name);
+    let held = "deleted";
+    // Git counts a file as gone when a folder above it became a link.
+    const stat = followInside(top, dirname(name))?.path === join(real, dirname(name)) ? standing(path) : undefined;
+    if (stat?.isDirectory()) held = `submodule ${(await exec("git", ["rev-parse", "HEAD"], { cwd: path })).stdout.trim()}`;
+    else if (stat) {
+      const bytes = stat.isSymbolicLink() ? readlinkSync(path) : stat.isFile() ? readFileSync(path) : "";
+      held = `${stat.mode.toString(8)} ${createHash("sha256").update(bytes).digest("hex")}`;
+    }
+    changes.set(name, held);
+  }
+  return changes;
+}
+
+/**
+ * Refuse a verdict whose probes or checks moved HEAD or branch (MRB-350) or changed a tracked file
+ * (MRB-372). Read before the first probe, after each command probe and check, and after the last
+ * one, a change means the passes belong to no single state of the tree. This sees a change that is
+ * still there at a read, not one made and undone between two reads.
+ */
+export function identityDrift(entry: RepoIdentity, final: RepoIdentity): string[] {
+  if (entry[0] === final[0] && entry[1] === final[1]) {
+    const names = [...new Set([...entry[2].keys(), ...final[2].keys()])].filter((n) => entry[2].get(n) !== final[2].get(n)).sort();
+    if (!names.length) return [];
+    const more = names.length > 5 ? ` and ${names.length - 5} more` : "";
+    return [
+      `tracked files changed during validation: ${names.slice(0, 5).join(", ")}${more}. A probe or check changed them, ` +
+        "so no verdict binds to one state of the tree.",
+    ];
+  }
   return [
     `repository moved during validation: HEAD ${entry[0]} -> ${final[0]}, branch ${JSON.stringify(entry[1])} -> ` +
       `${JSON.stringify(final[1])}. A probe or check changed it, so no verdict binds to one revision.`,
   ];
 }
 
-/** Run a trusted command line. A bare `bash` may resolve to WSL on Windows. */
-export function shell(exec: Exec, cwd: string, command: string): Promise<ExecResult> {
-  return execTimed(exec, exec.shell ?? "sh", ["-c", command], cwd, CHECK_TIMEOUT_MS);
+/** Run a trusted command line, with `args` as `$1` and on. A bare `bash` may resolve to WSL on Windows. */
+export function shell(exec: Exec, cwd: string, command: string, ...args: string[]): Promise<ExecResult> {
+  return execTimed(exec, exec.shell ?? "sh", ["-c", command, ...(args.length ? ["sh", ...args] : [])], cwd, CHECK_TIMEOUT_MS);
 }
 
 /** True when `rel`, a slash-form `relative()` result, names a path strictly inside its base. */
@@ -139,8 +197,8 @@ export async function validateRepository(args: {
   headPolicy?: HeadPolicy;
   /** Consulted by the ancestor policy only. */
   squashMerged?: SquashMergeProbe;
-  /** Probing stops at the first command probe that ends away from it (MRB-350). */
-  entryIdentity?: readonly [string, string];
+  /** Probing stops at the first command probe that ends away from it (MRB-350, MRB-372). */
+  entryIdentity?: RepoIdentity;
 }): Promise<RepositoryResult> {
   const { data, repoRoot, exec } = args;
   const allowed = new Set(args.allowedCommands ?? []);
@@ -175,38 +233,108 @@ export async function validateRepository(args: {
     const recorded = String(expected.status_porcelain ?? "").trim();
     const status = (await statusPorcelain(exec, repoRoot, args.packetDir)).trim();
     if (recorded !== status) errors.push(`status drift: packet='${recorded}' current='${status}'`);
+    else if (status && !headMoved) {
+      const tree = await compareTree({
+        recorded: expected.tree_digest, present: "tree_digest" in expected, createdAt: data.created_at,
+        exec, repoRoot, excludes: typeof args.packetDir === "string" ? [args.packetDir] : args.packetDir ?? [],
+      });
+      errors.push(...tree.errors);
+      notes.push(...tree.notes);
+    }
   }
   for (const raw of Array.isArray(data.claims) ? data.claims : []) {
-    const claim = isRecord(raw) ? raw : {};
-    if (claim.status !== "verified") continue;
-    const probe = isRecord(claim.probe) ? claim.probe : {};
-    const value = String(probe.value);
-    if (probe.kind === "path") {
-      if (!existsSync(resolve(repoRoot, value))) errors.push(`claim ${claim.id} path probe failed: ${value}`);
-    } else if (probe.kind === "commit") {
-      const result = await exec("git", ["cat-file", "-e", `${value}^{commit}`], { cwd: repoRoot });
-      if (result.code !== 0) errors.push(`claim ${claim.id} commit probe failed: ${value}`);
-    } else if (probe.kind === "command") {
+    const claim = verifiedClaim(raw);
+    if (!claim) continue;
+    if (claim.kind === "command" && !allowed.has(claim.value)) {
       // A command supplied only by the packet is never executed. An unexecuted probe cannot
       // support "verified", so the claim is rejected rather than passed on an advisory note.
-      if (!allowed.has(value)) {
-        errors.push(
-          `claim ${claim.id} command probe is absent from the trusted config allowlist, ` +
-            `so a verified status is unsupported: ${value}`,
-        );
-        continue;
-      }
-      const result = await shell(exec, repoRoot, value);
-      if (result.code !== 0) errors.push(`claim ${claim.id} command probe failed (exit ${result.code}): ${value}`);
-      else notes.push(`claim ${claim.id} command probe passed: ${value}`);
-      if (args.entryIdentity && identityDrift(args.entryIdentity, await repoIdentity(exec, repoRoot)).length) {
-        // A later probe or check could move HEAD or branch back and hide the move.
-        errors.push(`claim ${claim.id} command probe moved HEAD or branch; no later probe or check runs: ${value}`);
-        break;
-      }
+      errors.push(
+        `claim ${claim.id} command probe is absent from the trusted config allowlist, ` +
+          `so a verified status is unsupported: ${claim.value}`,
+      );
+      continue;
+    }
+    const failure = await probeFailure(claim, repoRoot, exec);
+    if (failure) errors.push(failure);
+    if (claim.kind !== "command") continue;
+    if (!failure) notes.push(`claim ${claim.id} command probe passed: ${claim.value}`);
+    if (args.entryIdentity && identityDrift(args.entryIdentity, await repoIdentity(exec, repoRoot)).length) {
+      // A later probe or check could put it back and hide the change.
+      errors.push(`claim ${claim.id} command probe moved HEAD or branch, or changed a tracked file; no later probe or check runs: ${claim.value}`);
+      break;
     }
   }
   return { errors, notes };
+}
+
+interface VerifiedClaim {
+  id: unknown;
+  kind: unknown;
+  value: string;
+}
+
+/** The claim's probe when the packet says it is verified. */
+function verifiedClaim(raw: unknown): VerifiedClaim | undefined {
+  if (!isRecord(raw) || raw.status !== "verified") return undefined;
+  const probe = isRecord(raw.probe) ? raw.probe : {};
+  return { id: raw.id, kind: probe.kind, value: String(probe.value) };
+}
+
+/** Why a path probe fails, or `undefined`: a file or folder must exist there, strictly inside the repository, links followed. Nothing outside is looked up. */
+function pathFailure(repoRoot: string, value: string): string | undefined {
+  let found;
+  try {
+    found = followInside(repoRoot, value);
+  } catch (e) {
+    return `${value} (${(e as NodeJS.ErrnoException).code ?? "it cannot be read"})`;
+  }
+  if (!found || found.path === realpathSync.native(repoRoot)) return `${value} (it is not inside the repository)`;
+  if (!found.exists) return value;
+  // Windows answers for a device name such as `NUL` in every folder.
+  const stat = statSync(found.path, { throwIfNoEntry: false });
+  return stat?.isFile() || stat?.isDirectory() ? undefined : `${value} (it is not a file or a folder)`;
+}
+
+/** A commit's own id, whole or shortened to 7 or more characters. A name such as `HEAD` moves to other commits. */
+const COMMIT_ID = /^[0-9a-f]{7,64}$/i;
+
+/** Run one claim's probe: why it failed, or `undefined`. The caller has checked that a command is allowed. */
+async function probeFailure(claim: VerifiedClaim, repoRoot: string, exec: Exec): Promise<string | undefined> {
+  const { id, kind, value } = claim;
+  if (kind === "path") {
+    const failed = pathFailure(repoRoot, value);
+    return failed === undefined ? undefined : `claim ${id} path probe failed: ${failed}`;
+  }
+  if (kind === "commit") {
+    const failed = `claim ${id} commit probe failed: ${value} (it must be the id of a commit in the repository, 7 or more hex characters)`;
+    if (!COMMIT_ID.test(value)) return failed;
+    const result = await exec("git", ["rev-parse", "--verify", "--quiet", `${value}^{commit}`], { cwd: repoRoot });
+    // A branch or tag can be named like an id, and it then resolves to some other commit.
+    return result.code === 0 && result.stdout.trim().startsWith(value.toLowerCase()) ? undefined : failed;
+  }
+  if (kind === "command") {
+    const result = await shell(exec, repoRoot, value);
+    return result.code === 0 ? undefined : `claim ${id} command probe failed (exit ${result.code}): ${value}`;
+  }
+  return undefined;
+}
+
+/**
+ * Probe the verified claims again once every command has run (MRB-372). A receiver check or a
+ * later probe can undo what a claim says in a file git does not track, and leave HEAD, branch and
+ * every tracked file as they were. A command probe runs again only when another command ran after
+ * it; path and commit probes come last, so no command runs after them.
+ */
+export async function reverifyClaims(args: { data: Manifest; repoRoot: string; exec: Exec; checksRan: boolean }): Promise<string[]> {
+  const claims = (Array.isArray(args.data.claims) ? args.data.claims : []).map(verifiedClaim).filter((c) => c !== undefined);
+  const commands = claims.filter((c) => c.kind === "command");
+  const again = [...(args.checksRan ? commands : commands.slice(0, -1)), ...claims.filter((c) => c.kind !== "command")];
+  const errors: string[] = [];
+  for (const claim of again) {
+    const failure = await probeFailure(claim, args.repoRoot, args.exec);
+    if (failure) errors.push(`${failure}. It held before the other probes and checks ran, so one of them undid it.`);
+  }
+  return errors;
 }
 
 /**
@@ -229,14 +357,41 @@ export async function validateCloseCommit(args: {
   ];
 }
 
-/** Packet files in `dir`, newest first by name (names start with a UTC timestamp). */
-export function packetFiles(dir: string): string[] {
-  if (!existsSync(dir) || !statSync(dir).isDirectory()) return [];
-  return readdirSync(dir)
-    .filter((name) => name.endsWith(".md"))
-    .sort()
-    .reverse()
-    .map((name) => join(dir, name));
+/** Whether `name` is a packet's file name: `<UTC stamp>-<id8>.md`. A README kept beside the packets is not. */
+export const isPacketName = (name: string): boolean => /^\d{8}T\d{6}Z-.+\.md$/.test(name);
+
+/** Bytes a packet may hold. Real ones are a few kilobytes. */
+export const PACKET_LIMIT = 4 * 1024 * 1024;
+
+/**
+ * Whether a packet's name carries a time that has come, with a day to spare for another machine's
+ * clock. A name dated later would stay the newest packet for good.
+ */
+export function isDue(name: string): boolean {
+  const at = Date.parse(name.replace(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z.*$/s, "$1-$2-$3T$4:$5:$6Z"));
+  return at <= Date.now() + 86_400_000;
+}
+
+/**
+ * The packets among `entries`, newest first by name (names start with a UTC timestamp). A link, a
+ * pipe or a folder is not one. A packet left out is named in `notes`.
+ */
+export function packetNames(entries: readonly { name: string; file: boolean }[], notes: string[]): string[] {
+  const named = entries.filter(({ name }) => isPacketName(name));
+  const names = named.filter(({ name, file }) => file && isDue(name)).map(({ name }) => name).sort().reverse();
+  const left = named.filter(({ name }) => !names.includes(name)).map(({ name }) => asData(name, 80));
+  if (left.length) notes.push(`${left.length} stored packet(s) left out, not a regular file or dated in the future: ${left.slice(0, 3).join(", ")}`);
+  return names;
+}
+
+/**
+ * Why `dir` cannot hold this project's packets, or `undefined`: a folder of the repository that is
+ * a link to somewhere outside it, which a cloned repository can carry.
+ */
+export function leadsOutside(repoRoot: string, dir: string): string | undefined {
+  if (!isInsideRelative(relative(repoRoot, dir).split(sep).join("/"))) return undefined; // the config names a folder elsewhere
+  if (followInside(repoRoot, dir)) return undefined;
+  return `${dir} leads outside the repository through a link. Remove the link, or name the folder it leads to in .pi/engineering-env.json under sessionPacket`;
 }
 
 /** One stored packet: a file in the packet directory, or a file on the branch store. */
@@ -249,8 +404,15 @@ export interface StoredPacket {
 }
 
 /** Packets in `dir`, newest first, as stored packets. */
-export function dirPackets(dir: string): StoredPacket[] {
-  return packetFiles(dir).map((path) => ({ name: basename(path), source: path, read: async () => readFileSync(path, "utf-8") }));
+export function dirPackets(repoRoot: string, dir: string, notes: string[] = []): StoredPacket[] {
+  const outside = leadsOutside(repoRoot, dir);
+  if (outside) throw new Error(outside);
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) return [];
+  const entries = readdirSync(dir, { withFileTypes: true }).map((entry) => ({ name: entry.name, file: entry.isFile() }));
+  return packetNames(entries, notes).map((name) => {
+    const path = join(dir, name);
+    return { name, source: path, read: async () => readRegularFile(path, PACKET_LIMIT) };
+  });
 }
 
 /**
@@ -266,7 +428,7 @@ export async function validateUnclaimedHead(args: {
   exec: Exec;
 }): Promise<string[]> {
   const own = resolve(args.packetPath);
-  const priors = dirPackets(resolve(args.repoRoot, args.packetDir)).filter((p) => resolve(p.source) !== own);
+  const priors = dirPackets(args.repoRoot, resolve(args.repoRoot, args.packetDir)).filter((p) => resolve(p.source) !== own);
   return unclaimedHeadErrors({ priors, repoRoot: args.repoRoot, exec: args.exec });
 }
 

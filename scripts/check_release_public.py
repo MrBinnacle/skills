@@ -4,13 +4,17 @@ Run: python scripts/check_release_public.py
 Run it as the last release step, after the tag is pushed. It exits 1 and names the fix for
 each gap, and exits 0 only when every public surface carries the release in package.json:
 
-- the tag v<version> exists on origin and points at a commit on main;
+- the tag v<version> exists on origin and points at a commit on main whose package.json has that version;
 - every v* tag has a published GitHub Release, and v<version> is the one marked Latest;
 - the newest Pages deploy on main succeeded at or after the last commit that pages.yml deploys on;
 - the repository social preview GitHub serves is byte for byte assets/social-preview.png;
 - the newest Pi install receipt (docs/product/receipts/*-pi-install.md, kept out of git) tested the
-  pin the README's `pi install` command names, since the README sends Pi users to that pin.
-  It compares pins, not whether the recorded install passed.
+  pin the README's `pi install` command names, since the README sends Pi users to that pin, names no
+  other pin, and says that the install passed.
+
+That receipt needs a line that is exactly `Result: PASS` or `PASS` (markdown marks, table bars and a final
+full stop aside). Exit code 0 alone is not a pass. FAIL, FAILED or NOT RUN in capitals, or a nonzero exit
+code such as `Exit code: 1` or `exited 2`, blocks anywhere in the receipt, even beside that line.
 
 The marketplace pin has its own check, scripts/check_marketplace_pin.py. The skills.sh
 listing has no API this script can read, so it prints it as a manual step on every run.
@@ -77,6 +81,7 @@ def check(version: str, run: Run, get: Fetch, root: Path = ROOT) -> list[str]:
             run(["git", "merge-base", "--is-ancestor", found[tag], "origin/main"])
         except RuntimeError:
             gaps.append(f"{tag} names {found[tag][:7]}, which is not on main: tag the squash commit on main.")
+        gaps += tag_version_gaps(version, found[tag], run)
     releases = {r["tagName"]: r for r in json.loads(run(
         ["gh", "release", "list", "--repo", REPO, "--limit", "200", "--json", "tagName,isDraft,isLatest"]))}
     for name in sorted(found):
@@ -89,6 +94,18 @@ def check(version: str, run: Run, get: Fetch, root: Path = ROOT) -> list[str]:
     if tag in found and latest != [tag]:
         gaps.append(f"GitHub marks {latest[0] if latest else 'no release'} as Latest, not {tag}: gh release edit {tag} --latest.")
     return gaps + site_gaps(run) + preview_gaps(run, get) + pi_gaps(root)
+
+
+def tag_version_gaps(version: str, sha: str, run: Run) -> list[str]:
+    """An older commit on main passes the ancestry check, so read the version the tagged commit carries."""
+    try:
+        tagged = json.loads(run(["git", "show", f"{sha}:package.json"]))["version"]
+    except (RuntimeError, ValueError, KeyError, TypeError) as err:
+        return [f"package.json at v{version} ({sha[:7]}) could not be read ({err}): tag the release squash commit."]
+    if tagged != version:
+        return [f"v{version} names {sha[:7]}, where package.json says {tagged}, not {version}: "
+                "tag the release squash commit."]
+    return []
 
 
 def preview_gaps(run: Run, get: Fetch) -> list[str]:
@@ -107,21 +124,31 @@ def preview_gaps(run: Run, get: Fetch) -> list[str]:
     return []
 
 
-PI_PIN = re.compile(r"pi install git:github\.com/MrBinnacle/skills@(v[0-9.]+)")
+PI_PIN = re.compile(r"pi install git:github\.com/MrBinnacle/skills@([\w.+-]*\w)")
+MARKS = re.compile(r"[*`_| \t]+")
+PASS_LINE = re.compile(r"(?m)^ ?(?:Result: )?PASS ?\.? ?$")
+BLOCKED = re.compile(r"FAIL|NOT RUN|\b(?i:exit(?:ed)?|rc)(?i: with| code| status)*[ :=]*(?!0\b)-?\d+")
 
 
 def pi_receipt_gaps(readme: str, receipts: list[str]) -> list[str]:
-    """The README's Pi pin must be the pin the newest receipt installed. Receipts are given oldest first."""
+    """The newest receipt must record a passing install of the README's Pi pin. Receipts are given oldest first."""
     pin = PI_PIN.search(readme)
     if not pin:
         return []
     fix = (f"run the Pi install receipt at {pin[1]} and save it as docs/product/receipts/<date>-pi-install.md "
-           "(see the newest receipt for the steps).")
-    tested = PI_PIN.search(receipts[-1]) if receipts else None
+           "(see the newest receipt for the steps). Name only that pin. If every step passed, add a line that is exactly "
+           "`Result: PASS`; if not, write `Result: FAIL`.")
+    tested = sorted(set(PI_PIN.findall(receipts[-1]))) if receipts else []
     if not tested:
         return [f"No Pi install receipt names a pin, but the README sends Pi users to {pin[1]}: {fix}"]
-    if tested[1] != pin[1]:
-        return [f"The newest Pi install receipt tested {tested[1]}, but the README sends Pi users to {pin[1]}: {fix}"]
+    if tested != [pin[1]]:
+        return [f"The newest Pi install receipt tested {', '.join(tested)}, but the README sends Pi users to {pin[1]}: {fix}"]
+    text = MARKS.sub(" ", receipts[-1])
+    blocked = BLOCKED.search(text)
+    if blocked:
+        return [f'The newest Pi install receipt at {pin[1]} says "{blocked[0]}", so the install did not pass: {fix}']
+    if not PASS_LINE.search(text):
+        return [f"The newest Pi install receipt at {pin[1]} has no `Result: PASS` line: {fix}"]
     return []
 
 

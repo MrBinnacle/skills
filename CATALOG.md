@@ -5,7 +5,7 @@ The checked detail behind the [README](README.md): how cards are admitted, what 
 ## About the collection
 
 A skill card is a Markdown file that Claude Code loads as instructions. This repository publishes
-cards in three groups: `engineering`, `orchestration`, and `meta`. The
+cards in four groups: `engineering`, `orchestration`, `discovery`, and `meta`. The
 [card evidence](#card-evidence) table below names every published card, and `scripts/test_readme_admission_lead.py` compares each
 row of that table with the card's own record, so it is where to read what ships today.
 
@@ -18,9 +18,9 @@ Most of what lands is Markdown. Every card also ships an `evals/evals.json`, and
 and `im-up` cards ship the Python scripts their own procedures call. Those scripts run only
 when you run them.
 
-No card here has evidence that it helps. Where a card carries a controlled result, that result is
+No card has a conclusive controlled result showing that it improves agent performance. Where a card carries a controlled result, that result is
 `CANT_TELL_YET`. Most carry a dated record of the failure that produced them and no screen, and
-some carry neither. Which card is in which state comes from the cards' own `EVIDENCE.md` records,
+some carry neither. A record can establish the failure and a remedy without establishing that loading the card changes an agent's behavior. Which card is in which state comes from the cards' own `EVIDENCE.md` records,
 and the [card evidence](#card-evidence) table marks it card by card rather than tallying it. What
 every card does carry is a pre-registered retirement trigger: the specific change that would
 remove the failure the card addresses, named in advance. Membership is governed by the
@@ -48,17 +48,19 @@ Code mods in `mods/` carry hooks.
 
 ## Admission method
 
-The [admission policy](ADMISSION.md) governs membership. It asks four questions: whether an
-unaided failure exists, whether it recurs independently, whether a skill is the correct control
-surface, and whether the evidence supports admission and retirement. A card is admitted only if
-all four answers are yes. An unanswered question counts as no.
+The [admission policy](ADMISSION.md) governs membership. It asks one question: does this
+capability make a demonstrable, worthwhile contribution to someone's ability to accomplish
+something valuable? Preventing a mistake that keeps happening is one kind of contribution. A card
+that rests on no failure counts zero occasions and states what it contributes instead, with the
+run where that was seen. [ADR 0010](docs/adr/0010-a-skill-enters-on-what-it-contributes.md)
+records why the rule widened on 2026-12-16.
 
 The policy's [naming table](ADMISSION.md#naming-the-gate) separates two live instruments. The
 **admission policy** states the rule. The **screen** runs a model on the same task with the
 candidate and without it. Screening happens in a separate repository,
 [`skill-harness`](https://github.com/MrBinnacle/skill-harness), which reports what the evidence
 supports about the difference and most often reports that it supports nothing. A third name was
-retired on 2026-08-31 along with the card it named, so the four questions are now answered
+retired on 2026-08-31 along with the card it named, so the admission question is now answered
 directly rather than through a reference method.
 
 Two limits belong beside any result that comes back. A task the model passes with the card
@@ -86,7 +88,7 @@ These cards use three forms:
 | Type | What it is | Cards |
 |---|---|---|
 | Trap | A warning and recovery path for a command or platform behavior that can report success after doing the wrong work. | `pull-rebase`, `stale-deploy`, `clirunner-env`, `mocked-stub`, `pretooluse-prose`, `vacuous-check` |
-| Procedure | An ordered set of actions for a boundary, handoff, or verification task. | `im-down`, `im-up`, `closure-mode`, `subagent-handback`, `decision-rights`, `dead-predicate`, `halt-as-deliverable` |
+| Procedure | An ordered set of actions for a boundary, handoff, or verification task. | `im-down`, `im-up`, `closure-mode`, `subagent-handback`, `decision-rights`, `dead-predicate`, `halt-as-deliverable`, `binnacle-advantage`, `reconsider`, `what-else` |
 | Schema | A fixed output shape for comparable parallel reviews. | `disposition-schema` |
 
 ## Card evidence
@@ -101,6 +103,9 @@ integer that opens the card's `Occasions counted` row.
 
 | Card | Evidence posture | Occasions counted |
 |---|---|---:|
+| [`binnacle-advantage`](skills/engineering/binnacle-advantage/EVIDENCE.md) | unmeasured | 0 |
+| [`reconsider`](skills/discovery/reconsider/EVIDENCE.md) | unmeasured | 0 |
+| [`what-else`](skills/discovery/what-else/EVIDENCE.md) | unmeasured | 0 |
 | [`clirunner-env`](skills/engineering/clirunner-env/EVIDENCE.md) | origin-trace | 1 |
 | [`closure-mode`](skills/engineering/closure-mode/EVIDENCE.md) | origin-trace | 1 |
 | [`pull-rebase`](skills/engineering/pull-rebase/EVIDENCE.md) | measured | 1 |
@@ -141,37 +146,53 @@ decision and why a thin card runs by hand rather than leaving the published set.
 
 ## What the cards cover
 
-Every published card appears once below, grouped by the failure it addresses. The
-[Card map](#card-map) above groups the same cards by form.
+### Find a skill by task
+
+Choose a card by the problem you need to solve. You can read the instructions and use them in an ordinary review before installing anything. The names in the first column are the installed identifiers, not the product titles. See [which cards load in every session](#which-cards-load-in-every-session) before choosing how to invoke one. The [Card map](#card-map) groups the same cards by form.
 
 ### A tool, test or agent reports success over wrong work
 
 | Card | What goes wrong |
 |---|---|
-| `pull-rebase` | On diverged history under `pull.rebase=true`, a pull rebases silently and rewrites every local commit, even with `--no-ff`. |
-| `stale-deploy` | A poll matches content already on the page, so the check confirms a deploy that has not landed. |
-| `mocked-stub` | A test patches a helper that is a stub in production, so the suite passes over a branch that never ran. |
-| `vacuous-check` | A success test accepts an error body, because it asks only whether the output is non-empty. |
-| `clirunner-env` | A test's environment override leaves a key in place, the call the test exists to prevent happens, and the assertion still passes. |
-| `subagent-handback` | A subagent returns claims and citations nobody checked, from tools it may not hold. |
+| [`pull-rebase`](skills/engineering/pull-rebase/SKILL.md) | **Git pull and rebase safety.** On diverged history under `pull.rebase=true`, a pull rebases silently and rewrites every local commit, even with `--no-ff`. |
+| [`stale-deploy`](skills/engineering/stale-deploy/SKILL.md) | **Verify deployment freshness.** A poll matches content already on the page, so the check confirms a deploy that has not landed. |
+| [`mocked-stub`](skills/engineering/mocked-stub/SKILL.md) | **Detect bugs hidden by test mocks.** A test patches a helper that is a stub in production, so the suite passes over a branch that never ran. |
+| [`vacuous-check`](skills/engineering/vacuous-check/SKILL.md) | **Detect false success checks.** A success test accepts an error body, because it asks only whether the output is non-empty. |
+| [`clirunner-env`](skills/engineering/clirunner-env/SKILL.md) | **Test Click CLI environment variables.** A test's environment override leaves a key in place, the call the test exists to prevent happens, and the assertion still passes. |
+| [`subagent-handback`](skills/orchestration/subagent-handback/SKILL.md) | **Verify subagent research.** A subagent returns claims and citations nobody checked, from tools it may not hold. |
 
 ### A guard or hook misfires
 
 | Card | What goes wrong |
 |---|---|
-| `pretooluse-prose` | A command guard reads prose that mentions the command it polices, and blocks the text instead of the action. |
-| `dead-predicate` | A router's silence reads as "no prompt needed it" when the cause is a predicate that cannot match. |
+| [`pretooluse-prose`](skills/engineering/pretooluse-prose/SKILL.md) | **Debug Claude Code PreToolUse Bash guards.** A command guard reads prose that mentions the command it polices, and blocks the text instead of the action. |
+| [`dead-predicate`](skills/meta/dead-predicate/SKILL.md) | **Debug skill routing triggers.** A router's silence reads as "no prompt needed it" when the cause is a predicate that cannot match. |
+
+### You want to think further
+
+| Card | What it does |
+|---|---|
+| [`what-else`](skills/discovery/what-else/SKILL.md) | **Find what the current framing misses.** Looks for another explanation, a better way to check, or a use nobody has considered. |
+| [`reconsider`](skills/discovery/reconsider/SKILL.md) | **Reopen a decision.** Checks whether the reasons behind it still hold. |
+
+### A tool you build on just improved
+
+| Card | What it does |
+|---|---|
+| [`binnacle-advantage`](skills/engineering/binnacle-advantage/SKILL.md) | **Put an update to work.** Shows which changes touch your own code, then turns the best one into a working improvement in your project. |
 
 ### Boundaries and handoffs
 
 | Card | What it does |
 |---|---|
-| `im-down` | Writes the session's closing state as a packet the receiver can validate. |
-| `im-up` | A session start checks the previous session's stated paths, predicates, and sequence against the repository. |
-| `closure-mode` | Runs the verification list at a boundary instead of handing it back as options. |
-| `decision-rights` | Separates what the reader may re-examine from what the handoff has settled. |
-| `disposition-schema` | Fixes the output shape so parallel reviews can be compared. |
-| `halt-as-deliverable` | Records a halt by your own gate as the result, rather than routing around it. |
+| [`im-down`](skills/engineering/im-down/SKILL.md) | **Save a session handoff.** Writes the session's closing state as a packet the receiver can validate. |
+| [`im-up`](skills/engineering/im-up/SKILL.md) | **Resume a session from a handoff.** A session start checks the previous session's stated paths, predicates, and sequence against the repository. |
+| [`closure-mode`](skills/engineering/closure-mode/SKILL.md) | **Verify work before starting the next phase.** Runs the verification list at a boundary instead of handing it back as options. |
+| [`decision-rights`](skills/orchestration/decision-rights/SKILL.md) | **Set decision rights for agent handoffs.** Separates what the reader may re-examine from what the handoff has settled. |
+| [`disposition-schema`](skills/orchestration/disposition-schema/SKILL.md) | **Consolidate parallel agent reviews.** Fixes the output shape so parallel reviews can be compared. |
+| [`halt-as-deliverable`](skills/engineering/halt-as-deliverable/SKILL.md) | **Report a blocked validation.** Records a halt by your own gate as the result, rather than routing around it. |
+
+For Claude Code session handoffs, use `im-down` and `im-up` as a pair. They require project configuration and run by hand; `im-down` can commit session state. Read both procedures before using them. Pi has a separate [session-packet extension](mechanisms/session-packet/README.md) with different close and open behavior. A passing packet check is not proof that all checks ran against the state being accepted; the released tools have known revision-binding and cache limitations. Verify the current repository state independently before acting on a packet.
 
 ## Evidence records
 
@@ -286,7 +307,7 @@ malformed URL (#408).
 /plugin install mrbinnacle-engineering
 ```
 
-The other plugins are `mrbinnacle-orchestration`, `mrbinnacle-meta`, and the two Claude Code mods
+The other plugins are `mrbinnacle-orchestration`, `binnacle-discovery`, `mrbinnacle-meta`, and the two Claude Code mods
 `binnacle-hud` and `tips-anywhere`. Install only the ones you want. Pi installs from the
 [README](README.md).
 

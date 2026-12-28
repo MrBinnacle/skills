@@ -3,7 +3,7 @@
 // use every entry, so a /tree jump loses no thought. Permission to add Memory is not in the fold:
 // index.ts holds it for one window, and `approve` and `delivered` records that an older version
 // saved are skipped.
-import type { Tag } from "./observer";
+import { clean, cleanBlock, DETAILS_MAX, EVIDENCE_MAX, LINE_MAX, type Tag } from "./observer";
 
 export const TYPE = "binnacle-hud";
 export const LOG_MAX = 100;
@@ -14,8 +14,10 @@ export const NOTES_MAX = 50;
 export type Thought = { text: string; at: number };
 export type Approved = { lines: string[]; at: number };
 /** How a note reached the agent, or why it has not. "delivery unconfirmed": Pi may hold it, and the HUD has seen no model reply to a request that holds it. */
-export type How = "for you only" | "delivery unconfirmed" | "steered into the run" | "waits for your next message" | "sent with your message" | "you sent it";
-export type Mark = "known" | "dismissed" | "read" | "wrong" | "useful";
+const HOWS = ["for you only", "delivery unconfirmed", "steered into the run", "waits for your next message", "sent with your message", "you sent it"] as const;
+export type How = (typeof HOWS)[number];
+const MARKS = ["known", "dismissed", "read", "wrong", "useful"] as const;
+export type Mark = (typeof MARKS)[number];
 export type Note = { key: string; tag: Tag; line: string; details: string; evidence?: string; agentKnows: boolean; at: number; how: How; mark?: Mark; version?: string; stakes?: string; decision?: string };
 /** Marks that close a note. isOpen decides whether it leaves the panel. */
 export const CLOSED: ReadonlySet<Mark | undefined> = new Set(["known", "dismissed", "wrong", "useful"]);
@@ -30,8 +32,8 @@ export type Rec =
   | { k: "how"; key: string; how: How }
   | { k: "mark"; key: string; mark: Mark }
   | { k: "reviewed"; upTo: string }
-  /** A drafted note the later turns had already settled: kept for the record, never shown. */
-  | { k: "stale"; line: string; why: string; version: string };
+  /** A drafted note the later turns had already settled: kept for the record, never shown. `evidence` is the quote that dropped it; older records have none. */
+  | { k: "stale"; line: string; why: string; evidence?: string; version: string };
 
 export type State = {
   log: Thought[];
@@ -49,6 +51,22 @@ type EntryLike = { type: string; customType?: string; data?: unknown; id?: strin
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === "string");
 
+const one = <T extends string>(allowed: readonly T[], v: unknown): T | undefined => allowed.find((a) => a === v);
+const textIn = (v: unknown, max: number) => (typeof v === "string" ? clean(v, max) : "");
+
+/** A saved note, cleaned as a new one is: the session file can come from someone else, and its text is drawn in the terminal. */
+function restored(n: Record<string, unknown>): Note {
+  const [evidence, stakes, decision] = [textIn(n.evidence, EVIDENCE_MAX), textIn(n.stakes, LINE_MAX), textIn(n.decision, LINE_MAX)];
+  const mark = one(MARKS, n.mark);
+  return {
+    key: String(n.key), tag: n.tag === "worth-knowing" ? n.tag : "heads-up", line: textIn(n.line, LINE_MAX),
+    details: typeof n.details === "string" ? cleanBlock(n.details, DETAILS_MAX) : "", agentKnows: n.agentKnows === true,
+    at: typeof n.at === "number" ? n.at : 0, how: one(HOWS, n.how) ?? "delivery unconfirmed",
+    ...(evidence && { evidence }), ...(stakes && { stakes }), ...(decision && { decision }),
+    ...(mark && { mark }), ...(typeof n.version === "string" && { version: clean(n.version, LINE_MAX) }),
+  };
+}
+
 /** Our records in order. A record that does not have its fields is skipped: the session file is outside our control. */
 export function records(entries: readonly EntryLike[]): Rec[] {
   const out: Rec[] = [];
@@ -59,8 +77,9 @@ export function records(entries: readonly EntryLike[]): Rec[] {
       (d.k === "thought" && typeof d.text === "string" && typeof d.at === "number")
       || (d.k === "forget" && typeof d.at === "number")
       || (d.k === "draft" && strings(d.lines))
-      || (d.k === "note" && isRecord(d.note) && typeof d.note.key === "string" && typeof d.note.line === "string")
-      || ((d.k === "how" || d.k === "mark") && typeof d.key === "string")
+      || (d.k === "note" && isRecord(d.note) && typeof d.note.key === "string" && textIn(d.note.line, LINE_MAX) !== "")
+      || (d.k === "how" && typeof d.key === "string" && !!one(HOWS, d.how))
+      || (d.k === "mark" && typeof d.key === "string" && !!one(MARKS, d.mark))
       || (d.k === "reviewed" && typeof d.upTo === "string")
       || (d.k === "stale" && typeof d.line === "string");
     if (ok) out.push(d as Rec);
@@ -71,9 +90,9 @@ export function records(entries: readonly EntryLike[]): Rec[] {
 export function fold(all: readonly EntryLike[], branch: readonly EntryLike[]): State {
   const s: State = { log: [], draft: [], approved: null, delivered: null, notes: [], reviewedUpTo: null };
   for (const r of records(all)) {
-    if (r.k === "thought") s.log = [...s.log, { text: r.text, at: r.at }].slice(-LOG_MAX);
+    if (r.k === "thought") s.log = [...s.log, { text: visible(r.text), at: r.at }].slice(-LOG_MAX);
     else if (r.k === "forget") s.log = s.log.filter((t) => t.at !== r.at);
-    else if (r.k === "note") s.notes = [...s.notes.filter((n) => n.key !== r.note.key), r.note].slice(-NOTES_MAX);
+    else if (r.k === "note") s.notes = [...s.notes.filter((n) => n.key !== r.note.key), restored(r.note)].slice(-NOTES_MAX);
     else if (r.k === "how") s.notes = s.notes.map((n) => (n.key === r.key ? { ...n, how: r.how } : n));
     else if (r.k === "mark") s.notes = s.notes.map((n) => (n.key === r.key ? { ...n, mark: r.mark } : n));
     else if (r.k === "reviewed") s.reviewedUpTo = r.upTo;

@@ -801,6 +801,32 @@ def case_thin_label_is_required_under_two_occasions(root: Path) -> None:
     )
 
 
+ZERO_OCCASION_EVIDENCE = CONFORMING_EVIDENCE.replace(
+    "| 1 - 2026-03-04 the one incident. RECURRENCE-THIN.",
+    "| 0 - this card rests on no failure.",
+) + "| **Contribution** | A person can do a new thing. Seen 2026-03-04 in one run. |\n"
+
+
+def case_a_card_with_no_failure_states_its_contribution(root: Path) -> None:
+    """ADR 0010, each refusal beside the tree that clears it."""
+    gotchas = CONFORMING_GOTCHAS.replace("occurrence", "note")
+    check("the zero-occasion row replaced the count", "| 0 - " in ZERO_OCCASION_EVIDENCE)
+    for name, evidence, wanted in (
+        ("states-it", ZERO_OCCASION_EVIDENCE, None),
+        ("says-nothing", re.sub(r"\| \*\*Contribution.*\n", "", ZERO_OCCASION_EVIDENCE), "no Contribution row"),
+        ("no-date", ZERO_OCCASION_EVIDENCE.replace("Seen 2026-03-04 in one run", "It helps"), "cites no dated run"),
+        ("thin-label", ZERO_OCCASION_EVIDENCE.replace("no failure.", "no failure. RECURRENCE-THIN."), "no recurrence to describe"),
+    ):
+        tree = root / name
+        write_card(tree, "zero-card", evidence, gotchas)
+        result = run_checker(tree)
+        ok = result.returncode == 0 if wanted is None else result.returncode != 0 and wanted in result.stderr
+        check(f"a zero-occasion card: {name}", ok, result.stdout + result.stderr)
+    write_card(root / "always-on", "zero-card", ZERO_OCCASION_EVIDENCE, gotchas, by_hand=False)
+    result = run_checker(root / "always-on")
+    check("a zero-occasion card may not load in every session", "below the always-on bar" in result.stderr, result.stderr)
+
+
 def case_thin_label_is_refused_at_two_occasions(root: Path) -> None:
     """A stale honesty label is its own kind of dishonest."""
     evidence = CONFORMING_EVIDENCE.replace(
@@ -1065,7 +1091,8 @@ def case_live_thin_labels_match_the_counts() -> None:
     # then pinned it anyway, at 6 and at a three-name set, so the suite went
     # red on exactly the events it calls ordinary. What actually has to hold
     # is AGENTS.md's rule in both directions: under two counted occasions the
-    # card carries the label, at two or more it does not. That is checked
+    # card carries the label, at two or more it does not, and at zero there is
+    # no recurrence to label (ADR 0010). That is checked
     # here against each card's own row, and it needs no maintenance when a
     # card enters, leaves, or earns its way out of the thin tier.
     counts = {}
@@ -1077,11 +1104,11 @@ def case_live_thin_labels_match_the_counts() -> None:
         counts[card.name] = int(opening.group(1)) if opening else None
     threshold = validate_card_files.INDEPENDENT_OCCASIONS
     mislabelled = sorted(
-        n for n in labelled if counts[n] is None or counts[n] >= threshold
+        n for n in labelled if not counts[n] or counts[n] >= threshold
     )
     unlabelled = {c.name for c in cards} - labelled
     missing_label = sorted(
-        n for n in unlabelled if counts[n] is None or counts[n] < threshold
+        n for n in unlabelled if counts[n] is None or 0 < counts[n] < threshold
     )
     check(
         "every RECURRENCE-THIN card counts fewer occasions than the threshold",
@@ -1534,7 +1561,8 @@ def _absent_evidence() -> str:
         "# EVIDENCE - fixture\n\n"
         "| Field | Value |\n|---|---|\n"
         "| **Origin** | ABSENT. No incident recorded. |\n"
-        "| **Occasions counted** | 0 - no occurrence to count. RECURRENCE-THIN. |\n"
+        "| **Occasions counted** | 0 - no occurrence to count. |\n"
+        "| **Contribution** | A person can do a new thing. Seen 2026-01-02 in one run. |\n"
         "| **Dispatches recorded** | No recorded dispatch, fixture counter, measured 2026-01-02. |\n"
         "| **Re-screen trigger** | A platform fix that makes the failure impossible. |\n"
         "| **Evidence scope** | UNMEASURED — no receipt. |\n"
@@ -2145,6 +2173,7 @@ def main() -> None:
         case_gotchas_pointer_with_when_cue_passes,
         case_size_counts_lf_normalised_bytes,
     ]
+    isolated.append(case_a_card_with_no_failure_states_its_contribution)
     for func in isolated:
         with tempfile.TemporaryDirectory() as tmp:
             func(Path(tmp))

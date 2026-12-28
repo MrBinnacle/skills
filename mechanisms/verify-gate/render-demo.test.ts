@@ -55,23 +55,21 @@ describe("render-demo", () => {
     expect(read("demo-output.txt")).not.toContain("Guard: ");
   });
 
-  test("colours come from tokens.json, red is for FAIL only, and no font, plank or grain travels in the file", () => {
-    const tokens = JSON.parse(readFileSync(join(import.meta.dir, "..", "..", "assets", "tokens.json"), "utf-8"));
-    const dark = render(OUTPUT, { scheme: "dark" });
-    const light = render(OUTPUT, { scheme: "light" });
-    expect(dark).toContain(tokens.color.structural.bg.value);
-    expect(light).toContain(tokens.color.structural_light.bg.value);
-    expect(dark).not.toContain(tokens.color.structural_light.bg.value);
-    for (const [svg, set] of [[dark, "structural"], [light, "structural_light"]] as const) {
-      const known = new Set(Object.values(tokens.color[set]).map((t: any) => t.value));
-      const extra = [...new Set(svg.match(/#[0-9A-Fa-f]{6}/g))].filter((h) => !known.has(h));
+  test("colours come from the site's stylesheet, red is for FAIL only, and no font, plank or grain travels in the file", () => {
+    const hexes = (text: string) => [...new Set(text.toUpperCase().match(/#[0-9A-F]{6}\b/g))];
+    const site = new Set(hexes(readFileSync(join(import.meta.dir, "..", "..", "site", "style.css"), "utf-8")));
+    const grounds = { dark: "#1E2020", light: "#F2F4EF" };
+    for (const scheme of ["dark", "light"] as const) {
+      const svg = render(OUTPUT, { scheme });
+      expect(svg.match(/<rect width="\d+" height="\d+" fill="(#\w+)"/)![1]).toBe(grounds[scheme]);
+      const extra = hexes(svg).filter((h) => !site.has(h));
       expect(extra).toHaveLength(1); // the red
       expect(svg.split(extra[0]!).length - 1).toBe(2); // the FAILED tool line and the FAIL note
       expect(svg).toContain("IBM Plex");
       expect(svg).not.toMatch(/@font-face|feTurbulence|Barlow|Overpass/);
     }
     const passing = render(OUTPUT.replace("bash FAILED", "bash ok").replace("itself: FAIL. The bug would have shipped.", "itself: ok."));
-    expect([...new Set(passing.match(/#[0-9A-Fa-f]{6}/g))].every((h) => Object.values(tokens.color.structural).some((t: any) => t.value === h))).toBe(true);
+    expect(hexes(passing).every((h) => site.has(h))).toBe(true);
   });
 
   test("escapes XML in demo text", () => {

@@ -22,13 +22,16 @@ DECLARED DIVERGENCES, AND WHY EACH IS ALLOWED RATHER THAN FIXED
     tolerated error is named, scoped to a tree, and carries its reason. Anything
     not on this list fails the run.
 
-    published tree (`skills/`) -- ONE allowance:
+    published tree (`skills/`) -- TWO allowances:
       * `disable-model-invocation` is not in the specification's frontmatter
         vocabulary, and it is a real Claude Code key with load-bearing
         behaviour: it is what stops a procedure card auto-firing. Dropping it to
         satisfy the validator would change how four published cards behave in
         the product in order to satisfy a document. The key stays; the
         divergence is recorded here and in AGENTS.md.
+      * `argument-hint` beside it. Claude Code shows it in the command menu, so a
+        person sees an example of what to ask. A host that does not know the key
+        ignores it.
 
     candidate tree (`_quarantine/`) -- the allowances promotion already closes:
       * `author` / `date` / `version` frontmatter keys. AGENTS.md step 2a
@@ -88,10 +91,14 @@ PUBLISHED_ALLOWANCES: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
         re.compile(r"^Unexpected fields in frontmatter: disable-model-invocation\."),
         "live Claude Code key, load-bearing: it stops a procedure card auto-firing",
     ),
+    (
+        re.compile(r"^Unexpected fields in frontmatter: argument-hint, disable-model-invocation\."),
+        "the key above, plus the Claude Code key that shows what to type after the command",
+    ),
 )
 
 CANDIDATE_ALLOWANCES: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
-    PUBLISHED_ALLOWANCES[0],
+    *PUBLISHED_ALLOWANCES,
     (
         re.compile(
             r"^Unexpected fields in frontmatter: "

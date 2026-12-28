@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { clip, fold, LOG_MAX, memoryText, records, type State, statusOf, TYPE, visible } from "./state";
+import { clip, fold, LOG_MAX, memoryText, type Note, records, type State, statusOf, TYPE, visible } from "./state";
 
 const e = (data: unknown, customType = TYPE) => ({ type: "custom", customType, data });
 
@@ -17,6 +17,22 @@ describe("fold", () => {
     const s = fold([...many, e({ k: "forget", at: LOG_MAX + 2 })], []);
     expect(s.log.length).toBe(LOG_MAX - 1);
     expect(s.log[0]!.text).toBe("t3");
+  });
+  test("saved thoughts and notes are cleaned as new ones are, and a status or mark this version does not know is not taken", () => {
+    const evil = "a\u001b]0;title\u0007\u001b[2J\u009b31mb\u202e\u200b";
+    const saved = { key: "n", tag: evil, line: evil, details: `${evil}\n${evil}`, evidence: evil, stakes: evil, decision: evil, version: evil, agentKnows: "yes", at: "now", how: evil, mark: evil };
+    const all = [e({ k: "thought", text: `${evil}\nc`, at: 1 }), e({ k: "note", note: saved }), e({ k: "how", key: "n", how: evil }), e({ k: "mark", key: "n", mark: evil }), e({ k: "note", note: { key: "blank", line: "\u001b" } }), e({ k: "note", note: { ...saved, key: "list", details: ["x"], stakes: {} } })];
+    const s = fold(all, []);
+    const text = "a]0;title[2J31mb";
+    expect(s.log).toEqual([{ text: `${text}\nc`, at: 1 }]);
+    expect(s.notes).toEqual([
+      { key: "n", tag: "heads-up", line: text, details: `${text}\n${text}`, evidence: text, stakes: text, decision: text, version: text, agentKnows: false, at: 0, how: "delivery unconfirmed" },
+      { key: "list", tag: "heads-up", line: text, details: "", evidence: text, decision: text, version: text, agentKnows: false, at: 0, how: "delivery unconfirmed" },
+    ]);
+  });
+  test("a note the HUD saved itself is restored as it was", () => {
+    const note: Note = { key: "n", tag: "worth-knowing", line: "The café test: “skipped” 2 × 3", details: "**T**\n- a\n\n- b", evidence: "ran 0 tests", agentKnows: true, at: 5, how: "waits for your next message", mark: "read", version: "v", stakes: "s", decision: "d" };
+    expect(fold([e({ k: "note", note })], []).notes).toEqual([note]);
   });
   test("how and mark update a note", () => {
     const all = [e({ k: "note", note: { key: "n", line: "L", how: "waits for your next message" } }), e({ k: "how", key: "n", how: "sent with your message" }), e({ k: "mark", key: "n", mark: "read" })];

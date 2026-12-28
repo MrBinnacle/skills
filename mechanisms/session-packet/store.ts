@@ -3,10 +3,14 @@
  * each packet to an orphan branch through a private worktree and pushes it to origin, so a packet
  * reaches the next machine without entering the code history. No Pi imports.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { readRegularFile } from "../shared/config";
+import { asData } from "../shared/text";
 import { publishScan } from "./packet";
-import { dirPackets, type Exec, type ExecResult, git, isInsideRelative, networkGit, type StoredPacket } from "./repo";
+import { dirPackets, type Exec, type ExecResult, git, isInsideRelative, isPacketName, leadsOutside, networkGit, PACKET_LIMIT, packetNames, shell, type StoredPacket } from "./repo";
 import type { PacketConfig } from "./settings";
 
 export type ResolvedStore = { kind: "dir"; dir: string } | { kind: "branch"; ref: string; worktree: string };
@@ -34,20 +38,49 @@ const run = (exec: Exec, cwd: string, ...args: string[]): Promise<ExecResult> =>
 const firstLine = (result: ExecResult) => result.stderr.trim().split(/\r?\n/)[0] || `exit ${result.code}`;
 const refExists = async (exec: Exec, cwd: string, ref: string) => (await run(exec, cwd, "rev-parse", "--verify", "--quiet", ref)).code === 0;
 
-/** Update origin/<ref>. A store origin does not have yet is not a failure. */
-async function fetchStore(exec: Exec, cwd: string, ref: string): Promise<string | undefined> {
-  const result = await networkGit(exec, cwd, "fetch", "-q", "origin", `+refs/heads/${ref}:refs/remotes/origin/${ref}`);
+/** Update origin/<ref>. A store origin does not have yet is not a failure. `again` also gets the files a partial clone left out. */
+async function fetchStore(exec: Exec, cwd: string, ref: string, again = false): Promise<string | undefined> {
+  const result = await networkGit(exec, cwd, "fetch", "-q", "--no-filter", ...(again ? ["--refetch"] : []), "origin", `+refs/heads/${ref}:refs/remotes/origin/${ref}`);
   if (result.code === 0 || /couldn't find remote ref/i.test(result.stderr)) return undefined;
   return `store fetch failed, reading the local copy: ${firstLine(result)}`;
+}
+
+interface TreeEntry {
+  mode: string;
+  oid: string;
+  name: string;
+}
+
+/** What the top folder of `ref` holds, read without checking anything out. */
+async function treeEntries(exec: Exec, cwd: string, ref: string): Promise<TreeEntry[]> {
+  const listed = await run(exec, cwd, "ls-tree", "-z", "--full-tree", ref);
+  if (listed.code !== 0) throw new Error(`cannot list ${ref}: ${firstLine(listed)}`);
+  return listed.stdout.split("\0").filter(Boolean).map((line) => {
+    const [mode, , oid] = line.split(/[ \t]/, 3);
+    return { mode, oid, name: line.slice(line.indexOf("\t") + 1) };
+  });
+}
+
+const isFile = ({ mode }: TreeEntry): boolean => mode === "100644" || mode === "100755";
+
+/** The text of a stored packet. */
+async function readBlob(exec: Exec, cwd: string, ref: string, oid: string): Promise<string> {
+  let size = await run(exec, cwd, "cat-file", "-s", oid);
+  if (size.code !== 0 && !(await fetchStore(exec, cwd, ref, true))) size = await run(exec, cwd, "cat-file", "-s", oid);
+  if (size.code !== 0) throw new Error(firstLine(size));
+  if (Number(size.stdout) > PACKET_LIMIT) throw new Error(`larger than ${PACKET_LIMIT} bytes`);
+  const result = await run(exec, cwd, "cat-file", "blob", oid);
+  if (result.code !== 0) throw new Error(firstLine(result));
+  return result.stdout;
 }
 
 /** Stored packets, newest first. The branch store reads its local branch and origin's, after a fetch. */
 export async function listPackets(args: { repoRoot: string; config: PacketConfig; exec: Exec }): Promise<PacketListing> {
   const { repoRoot, exec } = args;
   const store = resolveStore(repoRoot, args.config);
-  if (store.kind === "dir") return { packets: dirPackets(store.dir), notes: [] };
-
   const notes: string[] = [];
+  if (store.kind === "dir") return { packets: dirPackets(repoRoot, store.dir, notes), notes };
+
   const fetchNote = await fetchStore(exec, repoRoot, store.ref);
   if (fetchNote) notes.push(fetchNote);
   const local = `refs/heads/${store.ref}`;
@@ -57,17 +90,16 @@ export async function listPackets(args: { repoRoot: string; config: PacketConfig
   const byName = new Map<string, StoredPacket>();
   for (const [full, label, present] of [[local, store.ref, hasLocal], [remote, `origin/${store.ref}`, hasRemote]] as const) {
     if (!present) continue;
-    const names = (await git(exec, repoRoot, "ls-tree", "--name-only", full)).split(/\r?\n/).filter((n) => n.endsWith(".md"));
-    for (const name of names) {
+    const entries = await treeEntries(exec, repoRoot, full);
+    for (const name of packetNames(entries.map((entry) => ({ name: entry.name, file: isFile(entry) })), notes)) {
       if (byName.has(name)) continue;
+      const { oid } = entries.find((entry) => entry.name === name)!;
       byName.set(name, {
         name,
         source: `${label}:${name}`,
-        read: async () => {
-          const result = await run(exec, repoRoot, "show", `${full}:${name}`);
-          if (result.code !== 0) throw new Error(`cannot read ${label}:${name}: ${firstLine(result)}`);
-          return result.stdout;
-        },
+        read: () => readBlob(exec, repoRoot, store.ref, oid).catch((e: Error) => {
+          throw new Error(`cannot read ${label}:${name}: ${e.message}`);
+        }),
       });
     }
   }
@@ -100,7 +132,7 @@ async function excludeLocally(exec: Exec, repoRoot: string, worktree: string): P
   if (!isInsideRelative(rel)) return;
   const file = join(resolve(repoRoot, await git(exec, repoRoot, "rev-parse", "--git-common-dir")), "info", "exclude");
   const line = `/${rel}/`;
-  const current = existsSync(file) ? readFileSync(file, "utf-8") : "";
+  const current = existsSync(file) ? readRegularFile(file) : "";
   if (current.split(/\r?\n/).includes(line)) return;
   mkdirSync(dirname(file), { recursive: true });
   appendFileSync(file, `${current && !current.endsWith("\n") ? "\n" : ""}${line}\n`);
@@ -160,27 +192,81 @@ async function storeMismatch(exec: Exec, repoRoot: string, store: BranchStore): 
 }
 
 /**
+ * Why nothing is published on top of `ref`, or undefined. The store branch holds packets, and at
+ * most a README.md: anything else means it is some other branch, or that someone else put a file there.
+ */
+async function foreignFiles(exec: Exec, cwd: string, ref: string): Promise<string | undefined> {
+  const foreign = (await treeEntries(exec, cwd, ref)).filter((entry) => !isFile(entry) || !(isPacketName(entry.name) || entry.name === "README.md"));
+  if (!foreign.length) return undefined;
+  return `the store branch ${ref.replace(/^refs\/(?:heads|remotes)\//, "")} holds more than packets: ${foreign.slice(0, 3).map(({ name }) => asData(name, 80)).join(", ")}. ` +
+    "Remove those from the branch, or name a branch of its own in sessionPacket.store.ref";
+}
+
+/**
  * Make the store's private worktree if it is absent: from the local store branch, else from
- * origin's, else as a new orphan branch. Throws unless the worktree is this project's own store.
+ * origin's, else as a new orphan branch. No file of the branch is checked out: others can write to
+ * it, and git acts on some files. Throws unless the worktree is this project's own store and the
+ * branch holds packets only.
  */
 export async function ensureStoreWorktree(args: { repoRoot: string; store: BranchStore; exec: Exec }): Promise<void> {
   const { repoRoot, store, exec } = args;
   const { ref, worktree } = store;
-  if (existsSync(join(worktree, ".git"))) {
+  const [local, remote] = [`refs/heads/${ref}`, `refs/remotes/origin/${ref}`];
+  const check = async () => {
     const wrong = await storeMismatch(exec, repoRoot, store);
     if (wrong) throw new Error(wrong);
-    return;
+  };
+  const checkFiles = async () => {
+    for (const tip of [local, remote]) {
+      const wrong = (await refExists(exec, repoRoot, tip)) && (await foreignFiles(exec, repoRoot, tip));
+      if (wrong) throw new Error(wrong);
+    }
+  };
+  if (existsSync(join(worktree, ".git"))) {
+    await check();
+    return checkFiles();
   }
+  const outside = leadsOutside(repoRoot, worktree);
+  if (outside) throw new Error(outside);
   await requireOrphanCapableGit(exec, repoRoot);
   await excludeLocally(exec, repoRoot, worktree);
   await run(exec, repoRoot, "worktree", "prune");
   await fetchStore(exec, repoRoot, ref);
-  if (await refExists(exec, repoRoot, `refs/heads/${ref}`)) await git(exec, repoRoot, "worktree", "add", "-q", worktree, ref);
-  else if (await refExists(exec, repoRoot, `refs/remotes/origin/${ref}`)) {
-    await git(exec, repoRoot, "worktree", "add", "-q", "--track", "-b", ref, worktree, `origin/${ref}`);
+  await checkFiles();
+  if (await refExists(exec, repoRoot, local)) await git(exec, repoRoot, "worktree", "add", "-q", "--no-checkout", worktree, ref);
+  else if (await refExists(exec, repoRoot, remote)) {
+    await git(exec, repoRoot, "worktree", "add", "-q", "--no-checkout", "--track", "-b", ref, worktree, `origin/${ref}`);
   } else await git(exec, repoRoot, "worktree", "add", "-q", "--orphan", "-b", ref, worktree);
-  const wrong = await storeMismatch(exec, repoRoot, store);
-  if (wrong) throw new Error(wrong);
+  await check();
+}
+
+/** Absolute paths that name this machine or its user. A packet on the store branch carries none. */
+export function ownFolders(repoRoot: string, store: BranchStore): string[] {
+  return [repoRoot, store.worktree, homedir()].flatMap((path) => [path, real(path)]);
+}
+
+/** The id git gives these bytes as a file, in the hash of `like`. */
+const blobId = (text: string, like: string): string => {
+  const bytes = Buffer.from(text, "utf-8");
+  return createHash(like.length === 64 ? "sha256" : "sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+};
+
+/**
+ * Commit `added` on top of `base` (none: the first commit) and move the store branch there from
+ * `old`. Only git's index and object store are used: no file is checked out, so nothing the branch
+ * carries takes effect. The commit is made only when it holds exactly the files of `base` and `added`.
+ */
+async function commitOn(args: { exec: Exec; worktree: string; ref: string; base?: string; old?: string; added: readonly TreeEntry[]; message: string }): Promise<void> {
+  const { exec, worktree, ref, base, added } = args;
+  const listed = (entries: readonly TreeEntry[]) => entries.map(({ mode, oid, name }) => `${mode} ${oid} ${name}`).sort().join("\0");
+  await git(exec, worktree, "read-tree", base ?? "--empty");
+  await git(exec, worktree, "update-index", "--add", ...added.flatMap(({ mode, oid, name }) => ["--cacheinfo", `${mode},${oid},${name}`]));
+  const tree = await git(exec, worktree, "write-tree");
+  const names = new Set(added.map(({ name }) => name));
+  const kept = base ? (await treeEntries(exec, worktree, base)).filter(({ name }) => !names.has(name)) : [];
+  if (listed(await treeEntries(exec, worktree, tree)) !== listed([...kept, ...added])) throw new Error("the commit would hold other files than the packets");
+  const commit = await git(exec, worktree, "commit-tree", tree, ...(base ? ["-p", base] : []), "-m", args.message);
+  await git(exec, worktree, "update-ref", `refs/heads/${ref}`, commit, args.old ?? "0".repeat(commit.length));
 }
 
 export interface PublishResult {
@@ -189,13 +275,26 @@ export interface PublishResult {
   message: string;
 }
 
+/** The files that `mine` added or changed since it parted from `theirs`. */
+async function onlyIn(exec: Exec, cwd: string, mine: string, theirs: string): Promise<TreeEntry[]> {
+  const fork = (await run(exec, cwd, "merge-base", mine, theirs)).stdout.trim();
+  const shared = fork ? await treeEntries(exec, cwd, fork) : [];
+  const newer = await treeEntries(exec, cwd, theirs);
+  const at = (entries: TreeEntry[], name: string) => entries.find((entry) => entry.name === name)?.oid;
+  return (await treeEntries(exec, cwd, mine)).filter(({ name, oid }) => {
+    if (oid === at(shared, name) || oid === at(newer, name)) return false;
+    if (at(newer, name) !== at(shared, name)) throw new Error(`${name} was changed on both sides`);
+    return true;
+  });
+}
+
 /**
  * Commit an accepted packet to the store branch and push it. The bytes committed are the bytes
- * validated: the blob is written first, compared with `text` (the bytes produce mode accepted),
- * scanned, and only then staged, and the commit is refused unless the staged set is exactly that
- * one file. The worktree is checked again here, before anything is written and before each push,
- * because it can be moved or replaced after the close made it. A failed push never refuses; a non-fast-forward is resolved by fetch and rebase, which
- * cannot conflict because every packet file name is unique.
+ * validated: `text` (the bytes produce mode accepted) is scanned, the project's own publishChecks
+ * run on the file, and the file must still hold exactly `text` after them. The worktree is checked
+ * before anything is written and before each push, because it can be moved or replaced after the
+ * close made it. A failed push never refuses. When origin has newer packets, the local ones are
+ * committed again on top of them; that cannot conflict, because every packet file name is unique.
  */
 export async function publishPacket(args: {
   repoRoot: string;
@@ -205,55 +304,69 @@ export async function publishPacket(args: {
   text?: string;
   exec: Exec;
 }): Promise<PublishResult> {
-  const { exec } = args;
-  const store = resolveStore(args.repoRoot, args.config);
+  const { exec, repoRoot } = args;
+  const store = resolveStore(repoRoot, args.config);
   if (store.kind !== "branch") throw new Error("publishPacket needs a branch store");
   const { ref, worktree } = store;
+  const [local, remote] = [`refs/heads/${ref}`, `refs/remotes/origin/${ref}`];
   const name = basename(args.path);
+  const message = `session-packet: ${name}`;
   const refuse = (why: string): PublishResult => ({ status: "refused", message: `refusing to commit ${name} to ${ref}: ${why}` });
+  const moved = () => storeMismatch(exec, repoRoot, store);
+  const tipOf = async (full: string) => ((await refExists(exec, worktree, full)) ? git(exec, worktree, "rev-parse", "--verify", full) : undefined);
 
-  const wrong = await storeMismatch(exec, args.repoRoot, store);
+  let wrong = await moved();
   if (wrong) return refuse(`${wrong}. Nothing was committed or pushed.`);
-  const blob = await git(exec, worktree, "hash-object", "-w", "--", name);
-  const bytes = (await run(exec, worktree, "cat-file", "blob", blob)).stdout;
-  if (args.text !== undefined && bytes !== args.text) {
+  const text = args.text ?? readRegularFile(args.path, PACKET_LIMIT);
+  const leaks = publishScan(text, ownFolders(repoRoot, store));
+  if (leaks.length) return refuse(`${leaks.join("; ")}. Remove it from the packet and close again.`);
+  for (const check of args.config.publishChecks ?? []) {
+    // The path is an argument of sh, so no character in it is read as part of the command.
+    const result = await shell(exec, repoRoot, `SESSION_PACKET=$1; export SESSION_PACKET; ${check.command}`, args.path.replaceAll("\\", "/"));
+    if (result.code !== 0) {
+      const output = `${result.stdout}${result.stderr}`.trim().slice(-2000);
+      return refuse(`the publish check ${JSON.stringify(check.name)} failed (exit ${result.code}). Correct what it names and close again.${output ? `\n${output}` : ""}`);
+    }
+  }
+  const oid = await git(exec, worktree, "hash-object", "-w", "--no-filters", "--", args.path);
+  if (oid !== blobId(text, oid)) {
     return refuse("the packet file changed since it was validated. Close again so the bytes committed are the bytes validated.");
   }
-  const leaks = publishScan(bytes);
-  if (leaks.length) return refuse(`${leaks.join("; ")}. Remove it from the packet and close again.`);
-  await git(exec, worktree, "update-index", "--add", "--cacheinfo", `100644,${blob},${name}`);
-  // The commit takes the whole index, and only the packet file was scanned.
-  const staged = (await git(exec, worktree, "diff", "--cached", "--name-only", "-z")).split("\0").filter(Boolean);
-  const stray = staged.filter((path) => path !== name);
-  if (stray.length || !staged.includes(name)) {
-    return refuse(`the staged set must be exactly the packet file, and it also holds ${stray.join(", ") || "nothing else"}. Unstage those in ${worktree} and publish again.`);
+  wrong = await moved();
+  if (wrong) return refuse(`${wrong}. Nothing was committed or pushed.`);
+  const base = await tipOf(local);
+  const foreign = base && (await foreignFiles(exec, worktree, local));
+  if (foreign) return refuse(foreign);
+  try {
+    await commitOn({ exec, worktree, ref, base, old: base, added: [{ mode: "100644", oid, name }], message });
+  } catch (e) {
+    return { status: "failed", message: `store commit of ${name} failed: ${(e as Error).message}` };
   }
-  // --no-verify on the store's own commit and push only: the repository's hooks are written for
-  // the code tree, and in this orphan tree (no hook config) they fail every store commit. The
-  // publishScan above is the gate on these bytes instead.
-  const commit = await run(exec, worktree, "commit", "--no-verify", "-q", "-m", `session-packet: ${name}`);
-  if (commit.code !== 0) return { status: "failed", message: `store commit of ${name} failed: ${firstLine(commit)}` };
 
-  const push = () => networkGit(exec, worktree, "push", "--no-verify", "-q", "-u", "origin", `refs/heads/${ref}:refs/heads/${ref}`);
-  const moved = () => storeMismatch(exec, args.repoRoot, store);
+  // --no-verify: the repository's hooks are written for the code tree, and in this orphan tree (no
+  // hook config) they fail every push. The scan and the publishChecks above are the gate instead.
+  const push = () => networkGit(exec, worktree, "push", "--no-verify", "-q", "-u", "origin", `${local}:${local}`);
   const unpushed = (why: string): PublishResult => ({
     status: "unpushed",
     message: `packet ${name} committed to ${ref} but unpushed: ${why}. The next open reports it unpushed; push ${ref} when origin is reachable.`,
   });
-  let elsewhere = await moved();
-  if (elsewhere) return unpushed(elsewhere);
+  wrong = await moved();
+  if (wrong) return unpushed(wrong);
   const first = await push();
   if (first.code === 0) return { status: "pushed", message: `packet ${name} committed to ${ref} and pushed to origin` };
-  const fetchNote = await fetchStore(exec, worktree, ref);
-  if (fetchNote) return unpushed(firstLine(first));
-  const rebase = await run(exec, worktree, "rebase", "-q", `refs/remotes/origin/${ref}`);
-  if (rebase.code !== 0) {
-    await run(exec, worktree, "rebase", "--abort");
-    return unpushed(`rebase onto origin/${ref} failed: ${firstLine(rebase)}`);
+  if (await fetchStore(exec, worktree, ref)) return unpushed(firstLine(first));
+  try {
+    const [mine, theirs] = [await tipOf(local), await tipOf(remote)];
+    if (!mine || !theirs || (await run(exec, worktree, "merge-base", "--is-ancestor", theirs, mine)).code === 0) return unpushed(firstLine(first));
+    const other = await foreignFiles(exec, worktree, remote);
+    if (other) return unpushed(other);
+    await commitOn({ exec, worktree, ref, base: theirs, old: mine, added: await onlyIn(exec, worktree, mine, theirs), message });
+  } catch (e) {
+    return unpushed(`the packets could not be put on top of origin/${ref}: ${(e as Error).message}`);
   }
-  elsewhere = await moved();
-  if (elsewhere) return unpushed(elsewhere);
+  wrong = await moved();
+  if (wrong) return unpushed(wrong);
   const second = await push();
   if (second.code !== 0) return unpushed(firstLine(second));
-  return { status: "pushed", message: `packet ${name} committed to ${ref} and pushed to origin after fetch and rebase onto origin/${ref}` };
+  return { status: "pushed", message: `packet ${name} committed to ${ref} and pushed to origin on top of the newer packets there` };
 }

@@ -1,6 +1,6 @@
 # Engineering skills
 
-Workflow disciplines for shipping software. This bucket installs as the `mrbinnacle-engineering` plugin, and its [`plugin.json`](.claude-plugin/plugin.json) is the authoritative list of what it installs. The cards fall under the three headings that manifest names. Each card's `EVIDENCE.md` records where the card came from and what has and has not been measured; an installed card is not thereby shown to work. `im-down`, `im-up`, `pretooluse-prose` and `stale-deploy` name Claude Code mechanisms. For what delivery has been observed on each runtime, read the [runtime delivery matrix](https://github.com/MrBinnacle/skills/blob/main/docs/product/runtime-delivery-matrix.md).
+Find false-green tests, check whether a deployment is live, prevent unexpected Git rebases, and save work for the next session. This bucket installs as the `mrbinnacle-engineering` plugin, and its [`plugin.json`](.claude-plugin/plugin.json) is the authoritative list of what it installs. Choose a card by the problem below. Each card's `EVIDENCE.md` records where the card came from and what has and has not been measured; an installed card is not thereby shown to work. `im-down`, `im-up`, `pretooluse-prose` and `stale-deploy` name Claude Code mechanisms. For what delivery has been observed on each runtime, read the [runtime delivery matrix](https://github.com/MrBinnacle/skills/blob/main/docs/product/runtime-delivery-matrix.md).
 
 A card marked *(by hand)* sets `disable-model-invocation: true`, so it runs only when you invoke it by name, as `/mrbinnacle-engineering:<card>`. The other cards load in every session. A card runs by hand when it is below the always-on bar in [ADR 0008](../../docs/adr/0008-always-on-needs-two-occasions-or-a-controlled-result.md), or when it is a procedure.
 
@@ -17,7 +17,11 @@ A card marked *(by hand)* sets `disable-model-invocation: true`, so it runs only
 - [**pretooluse-prose**](pretooluse-prose/SKILL.md) — a Claude Code `PreToolUse` Bash guard receives the whole command string, so a heredoc or commit message that only names a banned command trips it; write such prose with a file-write tool, and anchor a matcher to command position outside quotes ([the receipt](pretooluse-prose/EVIDENCE.md)).
 - [**pull-rebase**](pull-rebase/SKILL.md) — with `pull.rebase=true` configured, `git pull --no-ff` still rebases and every local commit gets a new SHA, while `--ff-only` refuses on diverged history and rewrites nothing; check the setting before pulling, and recover through the reflog if a pull already rebased your work. The origin incident rewrote 22 local commits ([the receipt](pull-rebase/EVIDENCE.md)).
 
-### Rituals at phase and session boundaries
+### Put an update to work
+
+- [**binnacle-advantage**](binnacle-advantage/SKILL.md) *(by hand)* — after your coding agent or a library ships something new, see which changes touch your own code, put the best one to work in your project, and pick up next time where you stopped ([the receipt](binnacle-advantage/EVIDENCE.md)).
+
+### Finish a phase or hand off a session
 
 These three are procedures, so each runs by hand whatever its evidence.
 

@@ -48,12 +48,14 @@ const mount = async ($: any, on: any, denied: string[], placement = 'dock', expa
     await clock.settle()
     await ui.unmount()
     ui = await $.ui.mount(pane)
-    return (await ui.findAll({ type: 'Text', text: /Not kept, the save failed:/ })).map((n: any) => n.text).join('\n')
+    const texts: string[] = (await ui.findAll({ type: 'Text' })).map((n: any) => n.text)
+    const from = texts.indexOf('Not saved to the Log')
+    return from < 0 ? '' : texts.slice(from, texts.findIndex(t => /^(It is still in the field|This copy stays)/.test(t))).join('\n')
   }
   return { state, entered, release, input, failureText, settle: clock.settle }
 }
 const containsFailure = (shown: string, text: string) => {
-  expect(shown).toContain('Not kept, the save failed:')
+  expect(shown).toContain('Not saved to the Log')
   expect(shown).toContain(text)
 }
 

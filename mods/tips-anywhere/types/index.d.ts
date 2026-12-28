@@ -1,6 +1,8 @@
-export type Tip = { line: string; explanation: string }
+// `key` is the id of the turn it was offered on; absent when the side agent gave none, or an older version kept it.
+export type Tip = { key?: string; line: string; explanation: string }
 
-// What the person did with a heads-up, keyed by its line.
+// What the person did with a heads-up. `outcomes` files it under the key and, for an older Binnacle HUD, under the line and a
+// space; under the line alone when it has no key. The other lists hold the key, or the line when there is none.
 export type Outcome = 'handed' | 'dismissed'
 
 declare module 'claude-code' {
@@ -12,5 +14,7 @@ declare module 'claude-code' {
       asked: string[]
       shown: string[]
     }
+    // What Binnacle HUD keeps for the same notes, read only.
+    'binnacle-hud': { notes: { list: { key?: string; line: string; how: string; gone?: boolean }[] } }
   }
 }

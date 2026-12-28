@@ -60,6 +60,30 @@ describe("validateStructure field rules", () => {
     expect(validateStructure(m, text)).toContain(expected);
   });
 
+  test("a field in the wrong container is refused, and named; empty ones are sound (MRB-372)", () => {
+    const wrong: Record<string, unknown[]> = {
+      repository: [[], null, "x"], next_action: [[], null], skills_dispatched: [[], null], scope: [[], null],
+      claims: [{}, null, "x", 0, ["x"], [null], [[]]], tests: [{}, null, "x", ["x"], [null]],
+      blockers: [{}, null], wake_conditions: [{}, null], failed_approaches: ["x"], references: [{}],
+    };
+    const text = fixture("fixture-clean.md");
+    const data = extract(text);
+    for (const [field, values] of Object.entries(wrong)) {
+      for (const value of values) {
+        const errors = validateStructure({ ...data, [field]: value }, text);
+        expect(errors.length).toBeGreaterThan(0);
+        for (const error of errors) expect(error).toMatch(new RegExp(`^${field}(\\[0\\])? must be an (object|array)$`));
+      }
+    }
+    expect(validateStructure({ ...data, claims: [], tests: [], blockers: [] }, text)).toEqual([]);
+  });
+
+  test("a verified claim's probe value must be text", () => {
+    const text = fixture("fixture-clean.md");
+    const claim = { id: "c", text: "x", status: "verified", evidence: "x", probe: { kind: "path", value: 1 } };
+    expect(validateStructure({ ...extract(text), claims: [claim] }, text)).toContain("claims[0] lacks a typed probe");
+  });
+
   test("an unverified claim with a source passes", () => {
     const m = clean();
     claim({ status: "unverified", probe: undefined, evidence: "operator said so" })(m);
@@ -85,6 +109,13 @@ describe("validateStructure field rules", () => {
     ["an AWS temporary key id", "ASIA" + "Q7ZX".repeat(4)],
     ["a Slack bot token", ["xoxb", "123456789012", "123456789012", letters.slice(0, 24)].join("-")],
     ["a Slack user token", ["xoxp", "123456789012", "123456789012", "123456789012", "0a1b2c3d".repeat(4)].join("-")],
+    ["a GitLab token", "glpat-" + letters.slice(0, 20)],
+    ["an npm token", ["npm", letters.slice(0, 36)].join("_")],
+    ["a Google API key", "AIza" + letters.slice(0, 35)],
+    ["a Stripe live key", ["sk", "live", letters.slice(0, 24)].join("_")],
+    ["a Stripe restricted live key", ["rk", "live", letters.slice(0, 24)].join("_")],
+    ...["", "RSA ", "EC ", "DSA ", "OPENSSH ", "ENCRYPTED ", "ANY OTHER "].map((kind) => [`a ${kind}private key`, `-----BEGIN ${kind}PRIVATE KEY-----`]),
+    ["a PGP private key", "-----BEGIN PGP PRIVATE KEY BLOCK-----"],
     ["a Slack app token", ["xapp", "1", "A0123456789", "1234567890123", "0a1b2c3d".repeat(8)].join("-")],
   ])("%s is a secret for the validator and for the store's scan", (_what, token) => {
     const text = `${fixture("fixture-clean.md")}\nthe key is ${token}.\n`;
@@ -96,7 +127,8 @@ describe("validateStructure field rules", () => {
     const words = [
       ["github", "pat", "rotation_schedule_for_the_release_job"].join("_"), "github_pat_", "ghs_123456_summary_of_the_run",
       "0123456789abcdef".repeat(4), "0123456789ABCDEF".repeat(4), "AKIA is the prefix of an AWS key id", "X" + "AKIA" + "Q7ZX".repeat(4), "AKIA" + "Q7ZX".repeat(4) + "Z",
-      "arn:aws:iam::123456789012:role/release", "xoxb-token-rotation-runbook-for-the-team", "xapp-1-of-2", "20260101T000000Z-sound",
+      "arn:aws:iam::123456789012:role/release", "xoxb-token-rotation-runbook-for-the-team", "xapp-1-of-2", "npm_config_registry", "npm_lifecycle_event", "sk_live is documented", "glpat-short", "AIza",
+      "-----BEGIN PUBLIC KEY-----", "-----BEGIN PGP PUBLIC KEY BLOCK-----", "-----BEGIN CERTIFICATE-----", "the PRIVATE KEY header", "20260101T000000Z-sound",
     ];
     const text = `${fixture("fixture-clean.md")}\n${words.join("\n")}\n`;
     expect(validateStructure(extract(text), text)).not.toContain("possible secret detected");
@@ -157,5 +189,32 @@ describe("lintReceiverChecks", () => {
 
   test("a check that can fail is not flagged", () => {
     expect(lintReceiverChecks([{ name: "clean-tree", command: "git diff --quiet && git diff --cached --quiet" }])).toEqual([]);
+  });
+});
+
+describe("a key given twice in the manifest", () => {
+  test("is refused, because a reader sees one value and the validator judges the other", () => {
+    const text = fixture("fixture-clean.md");
+    const twice = text.replace(/"packet_version"/, '"packet_id": "another",\n  "packet_version"');
+    expect(twice).not.toBe(text);
+    expect(() => extract(twice)).toThrow("given twice");
+    expect(() => extract(text)).not.toThrow();
+  });
+});
+
+describe("publishScan with this machine's folders", () => {
+  const found = ["an absolute path of this machine detected: write paths relative to the repository root"];
+
+  test("a folder is found in every spelling, once", () => {
+    const windows = ["C:\\Users\\matt", "C:/work/app"];
+    for (const text of [
+      "see C:\\Users\\matt\\notes.txt", JSON.stringify({ cwd: "C:\\Users\\matt" }), "c:/users/Matt/x", "/c/Users/matt/x", "file:///C:/work/app/x", "C:/work/app", "C:/work/app and C:/Work/App/x",
+    ]) expect([text, publishScan(text, windows)]).toEqual([text, found]);
+    for (const text of ["/home/matt", "in /home/matt/app.", "'/home/matt/'"]) expect([text, publishScan(text, ["/home/matt"])]).toEqual([text, found]);
+    expect(publishScan("/home/matt/app/x", ["/home/matt/app", "/home/matt"])).toEqual(found);
+  });
+
+  test("another folder, a relative path and a root folder are not", () => {
+    for (const text of ["/home/matthew/x", "docs/home/matt", "~/notes", "/home/matt-2", "a/b", "/"]) expect([text, publishScan(text, ["/home/matt", "/", "C:\\"])]).toEqual([text, []]);
   });
 });

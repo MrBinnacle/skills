@@ -34,12 +34,7 @@ def _load_validator():
 validator = _load_validator()
 
 
-def git(root: Path, *args: str) -> str:
-    result = subprocess.run(
-        ["git", *args], cwd=root, capture_output=True, check=True,
-        encoding="utf-8", errors="replace",
-    )
-    return result.stdout.strip()
+git = validator.git
 
 
 class CloseError(Exception):
@@ -55,8 +50,8 @@ def run_checks(root: Path, config: dict) -> list[dict]:
 
     The checks run through the validator's runner, so a passing check is
     cached under the same key the open computes, and an open on the unchanged
-    tree serves it as `cached` instead of running it again. The weekly full
-    run applies here too: a cached pass the fresh run contradicts is red.
+    tree serves it as `cached` instead of running it again. The weekly
+    recheck applies here too: a cached pass the fresh run contradicts is red.
 
     The receiver will re-run these and reject the packet on a red one. That
     is known here, one session earlier, while the cause is still in context,
@@ -122,17 +117,25 @@ def write_state(root: Path, config: dict, objective: str, next_action: str,
     if not state_path_str:
         raise CloseError({"error": "config lacks state_file key"})
 
-    state_path = Path(state_path_str)
-    if not state_path.is_absolute():
-        state_path = root / state_path
+    if validator.below(str(root), state_path_str) is None:
+        raise CloseError({"error": "config state_file is outside the repository, so it cannot be committed. Name a file inside it."})
+    state_path = validator.place(root, config, "state_file")
+    if state_path.exists() and not state_path.is_file():
+        raise CloseError({"error": "config state_file is not a regular file. Move it or name another file."})
+    if validator.local_settings(root, r"^gpg\.(.*\.)?(program|defaultkeycommand)$") and (
+        git(root, "config", "--type=bool", "--default=false", "--get", "commit.gpgsign") == "true"
+    ):
+        raise CloseError({"error": "this repository's own git settings name a program that signs commits, and the close "
+                                   "does not start it. Move the gpg setting to your own settings (git config --global), "
+                                   "or remove it here."})
 
     head_before = git(root, "rev-parse", "HEAD")
     now = datetime.now(timezone.utc)
     state = {
         "session_boundary_state_version": "1",
         "created_at": now.isoformat().replace("+00:00", "Z"),
+        # No absolute path: this file is committed, and the path names the person's own folders.
         "repository": {
-            "root": str(root),
             "branch": git(root, "branch", "--show-current"),
             "head": head_before,
         },
@@ -140,20 +143,21 @@ def write_state(root: Path, config: dict, objective: str, next_action: str,
         "next_action": {"task": next_action, "purpose": purpose},
     }
 
+    body = json.dumps(state, indent=2) + "\n"
+    if validator.holds_secret(body):
+        raise CloseError({"error": "the objective, next action or purpose looks like it holds a key or token. "
+                                   "It would be committed, so leave it out."})
     state_path.parent.mkdir(parents=True, exist_ok=True)
-    state_path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    state_path.write_text(body, encoding="utf-8")
     if not state_path.is_file():
         raise CloseError({"error": "state file missing after write"})
 
-    subprocess.run(
-        ["git", "add", str(state_path)], cwd=root, check=True, capture_output=True,
-    )
+    git(root, "add", "--", str(state_path))
     close_commit = config.get("close_commit", {})
     marker = close_commit.get("contains", "SESSION-STATE:")
     commit_msg = f"chore(state): session close\n\n{marker} {now.isoformat()}"
-    subprocess.run(
-        ["git", "commit", "-m", commit_msg], cwd=root, check=True, capture_output=True,
-    )
+    # The state file alone: no hook runs here, so a file the person staged waits for a commit of theirs.
+    git(root, "commit", "-m", commit_msg, "--", str(state_path))
 
     head_after = git(root, "rev-parse", "HEAD")
     if head_after == head_before:
@@ -172,7 +176,11 @@ def snapshot_packet(root: Path, config: dict, objective: str, next_action: str,
             "current": current_head,
         })
     tests = run_checks(root, config)
-    packet_dir = root / config["packet_dir"]
+    try:
+        measured = validator.measure_tree(root, config["packet_dir"])
+    except validator.PacketError as exc:
+        raise CloseError({"error": f"refusing to write a packet: {exc}"}) from exc
+    packet_dir = validator.place(root, config, "packet_dir")
     packet_dir.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc)
     packet_id = str(uuid.uuid4())
@@ -184,7 +192,7 @@ def snapshot_packet(root: Path, config: dict, objective: str, next_action: str,
             "root": str(root),
             "branch": git(root, "branch", "--show-current"),
             "head": head,
-            "status_porcelain": git(root, "status", "--porcelain"),
+            **measured,
         },
         "tests": tests,
         "skills_dispatched": {"source": "model-reported", "items": []},
@@ -218,6 +226,7 @@ def main() -> int:
     )
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--repo-root", type=Path, default=Path.cwd())
+    parser.add_argument("--approve-commands", metavar="CODE", help="record that the person approved the config's commands")
     parser.add_argument("--objective", required=True)
     parser.add_argument("--next-action", required=True)
     parser.add_argument("--purpose", required=True)
@@ -230,13 +239,12 @@ def main() -> int:
     root = args.repo_root.resolve()
     try:
         try:
-            config = json.loads(args.config.read_text(encoding="utf-8"))
+            config = validator.load_config(args.config, root, args.approve_commands)
         except (OSError, json.JSONDecodeError) as exc:
             raise CloseError({"error": f"config unreadable: {exc}"}) from exc
-        if not isinstance(config, dict):
-            raise CloseError({"error": "config must be a JSON object"})
-        if "packet_dir" not in config:
+        if not config.get("packet_dir"):
             raise CloseError({"error": "config lacks packet_dir key"})
+        validator.place(root, config, "packet_dir")  # refuse a bad folder before the commit
 
         # Stage 1–2: doctrine write + close commit (moves HEAD).
         state_path, head = write_state(
@@ -274,10 +282,13 @@ def main() -> int:
                 result["validation_stdout"] = proc.stdout
                 result["validation_stderr"] = proc.stderr
 
-        print(json.dumps(result, indent=2))
+        validator.show(result)
         return 0
     except CloseError as exc:
-        print(json.dumps(exc.payload, indent=2))
+        validator.show(exc.payload)
+        return 1
+    except (OSError, validator.PacketError) as exc:
+        validator.show({"error": str(exc), **getattr(exc, "payload", {})})
         return 1
 
 

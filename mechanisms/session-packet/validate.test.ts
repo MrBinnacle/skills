@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { extract } from "./packet";
 import { execNetwork, type Exec } from "./repo";
@@ -113,6 +113,94 @@ describe("validatePacket receipts", () => {
     const receipt = await validatePacket({ text, packetPath, mode: "receive", repoRoot: root, config: GREEN, exec: nodeExec });
     expect(receipt.verdict).toBe("ACCEPTED");
   });
+
+  test("claims and tests in the wrong container are REJECTED before any check runs (MRB-372)", async () => {
+    const { root, packetPath } = await soundPacket();
+    const cfg = config({ receiverChecks: [{ name: "ran", command: "git tag it-ran" }] });
+    for (const field of ["claims", "tests"]) {
+      const text = renderPacket({ ...extract(readFileSync(packetPath, "utf8")), [field]: { id: "c", status: "verified" } });
+      const receipt = await validatePacket({ text, packetPath, mode: "receive", repoRoot: root, config: cfg, exec: nodeExec });
+      expect(receipt).toMatchObject({ verdict: "REJECTED", errors: [`${field} must be an array`], checks: [], packet_assertions_held: false });
+    }
+    expect(await git(root, "tag")).toBe("");
+  });
+
+  /** Receive a packet in a repo with a tracked file, an untracked one and the given claims. */
+  async function receive(args: { check?: string; claims: Array<[kind: string, value: string]>; dirty?: boolean; trusted?: string[]; parked?: boolean }) {
+    const { root, packetPath, text } = await soundPacket();
+    writeFileSync(join(root, "tracked.txt"), "one");
+    await git(root, "add", "tracked.txt");
+    await git(root, "commit", "-qm", "chore(state): close\n\nRITUAL: 2");
+    writeFileSync(join(root, "notes.txt"), "untracked");
+    if (args.dirty) writeFileSync(join(root, "tracked.txt"), "two");
+    const head = await git(root, "rev-parse", "HEAD");
+    const m = extract(text);
+    m.repository = { ...m.repository, head, status_porcelain: `${args.dirty ? "M tracked.txt\n" : ""}?? notes.txt` };
+    if (args.parked) {
+      await git(root, "branch", "later");
+      m.parked = [{ kind: "branch-exists", ref: "later", reason: "set aside" }];
+    }
+    m.claims = args.claims.map(([kind, value], i) => ({ id: `c${i}`, text: "x", status: "verified", evidence: "x", probe: { kind, value } }));
+    const receipt = await validatePacket({
+      text: renderPacket(m), packetPath, mode: "receive", repoRoot: root, exec: nodeExec,
+      config: config({ receiverChecks: args.check ? [{ name: "check", command: args.check }] : [], trustedProbeCommands: args.trusted ?? [] }),
+    });
+    expect(await git(root, "rev-parse", "HEAD")).toBe(head);
+    if (!("checks" in receipt)) throw new Error("unreadable receipt");
+    return receipt;
+  }
+
+  for (const [label, check, claims, dirty] of [
+    ["deletes a claimed file", "rm tracked.txt", [["path", "tracked.txt"]], false],
+    ["edits a tracked file that no claim names", "echo three > tracked.txt", [], false],
+    ["edits a file that was already modified", "echo three > tracked.txt", [], true],
+    ["restores a file that was modified", "git checkout -q tracked.txt", [], true],
+    ["edits a file and tells git to assume it unchanged", "git update-index --assume-unchanged tracked.txt; echo three > tracked.txt", [], false],
+    ["edits a file and tells git to skip it", "git update-index --skip-worktree tracked.txt; echo three > tracked.txt", [], false],
+  ] as Array<[string, string, Array<[string, string]>, boolean]>) {
+    test(`a passing check that ${label} at the same HEAD is REJECTED (MRB-372)`, async () => {
+      const receipt = await receive({ check, claims, dirty });
+      expect(receipt.verdict).toBe("REJECTED");
+      expect(receipt.checks[0]!.exit_code).toBe(0);
+      expect(receipt.errors.join("\n")).toContain("tracked files changed during validation: tracked.txt.");
+      expect(receipt.packet_assertions_held).toBe(false);
+      expect(receipt.failed_receiver_checks).toEqual([]);
+    });
+  }
+
+  const PRESENT = "git ls-files --others --error-unmatch notes.txt";
+  for (const [label, args] of [
+    ["a check that deletes a claimed untracked file", { check: "rm notes.txt", claims: [["path", "notes.txt"]] }],
+    ["a check that undoes a command claim", { check: "rm notes.txt", claims: [["command", PRESENT]], trusted: [PRESENT] }],
+    ["a later probe that undoes a command claim", { claims: [["command", PRESENT], ["command", "rm notes.txt"]], trusted: [PRESENT, "rm notes.txt"] }],
+  ] as Array<[string, Parameters<typeof receive>[0]]>) {
+    test(`${label} is REJECTED (MRB-372)`, async () => {
+      const receipt = await receive(args);
+      expect(receipt.verdict).toBe("REJECTED");
+      expect(receipt.errors).toHaveLength(1);
+      expect(receipt.errors[0]).toMatch(/^claim c0 .*notes\.txt\. It held before the other probes and checks ran/);
+      expect(receipt.packet_assertions_held).toBe(false);
+    });
+  }
+
+  test("a check that deletes a parked branch is REJECTED (MRB-372)", async () => {
+    const receipt = await receive({ check: "git branch -D later", claims: [], parked: true });
+    expect(receipt.errors).toEqual(["parked[0] branch-exists probe failed: later (set aside)"]);
+    expect(receipt.packet_assertions_held).toBe(false);
+  });
+
+  for (const [label, args] of [
+    ["a check that changes nothing", { check: "git status", claims: [["path", "tracked.txt"], ["path", "notes.txt"]] }],
+    ["a modified file that stays as it was", { check: "git status", claims: [["path", "tracked.txt"]], dirty: true }],
+    ["a check that writes a file git does not track", { check: "echo x > report.txt", claims: [["path", "tracked.txt"]] }],
+    ["a probe that can run only once, with no command after it", { claims: [["command", "git tag once"], ["path", "tracked.txt"]], trusted: ["git tag once"] }],
+  ] as Array<[string, Parameters<typeof receive>[0]]>) {
+    test(`${label} is still ACCEPTED (MRB-372 control)`, async () => {
+      const receipt = await receive(args);
+      expect(receipt.errors).toEqual([]);
+      expect(receipt.verdict).toBe("ACCEPTED");
+    });
+  }
 
   test("a receiver check that hangs is cut off by its timeout and fails, never read as success", async () => {
     const { root, packetPath, text } = await soundPacket();

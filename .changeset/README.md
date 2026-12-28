@@ -88,6 +88,8 @@ the site goes live as its own approved step, after the installation checks pass.
 The check fails when the tag is missing or off `main`, when any `v*` tag has no published
 GitHub Release, when another release is marked Latest, or when the newest Pages deploy is older
 than the last change it deploys, or when the repository social preview GitHub serves is not
-`assets/social-preview.png`. Each failure names its fix. It also prints the one check it cannot
-make: the skills.sh listing. The release is done when it prints `PASS` and that listing is
+`assets/social-preview.png`. It also fails when `package.json` at the tag holds another
+version, or when the newest Pi install receipt does not name the README's pin with a
+`Result: PASS` line and no failing result. Each failure names its fix. It also prints the one
+check it cannot make: the skills.sh listing. The release is done when it prints `PASS` and that listing is
 checked.

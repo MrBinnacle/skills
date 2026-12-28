@@ -1,6 +1,6 @@
 import { mock, afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import extension, { readMode, settingsPath, STRIP_PROMPTS } from "./index";
 
@@ -9,7 +9,7 @@ const agentDir = mkdtempSync(join(tmpdir(), "binnacle-hud-agent-"));
 process.env.PI_CODING_AGENT_DIR = agentDir;
 afterAll(() => rmSync(agentDir, { recursive: true, force: true }));
 import { REVIEW_EVERY } from "./observer";
-import { SECTION, TYPE } from "./state";
+import { fold, LOG_MAX, SECTION, TYPE } from "./state";
 
 type Handler = (...args: any[]) => any;
 
@@ -97,6 +97,28 @@ describe("Log", () => {
     await h.emit("session_start");
     await h.run("log", "call the bank");
     expect(h.entries.at(-1)).toMatchObject({ customType: TYPE, data: { k: "thought", text: "call the bank" } });
+  });
+
+  test("Forget offers every kept thought, newest first, and forgets the one picked, also between two that read the same", async () => {
+    const h = harness();
+    await h.emit("session_start");
+    for (let i = 1; i <= LOG_MAX; i++) await h.run("log", i === 1 || i === 50 ? "same" : `t${i}`);
+    const kept = () => fold(h.entries as any, h.entries as any).log;
+    const forget = async (choose: (options: string[]) => string | undefined) => {
+      let offered: string[] = [];
+      h.ctx.ui.select = async (title: string, options: string[]) => (title === "Forget which thought?" ? choose((offered = options)) : "Forget a thought");
+      await h.run("hud", "");
+      return offered;
+    };
+    const before = kept();
+    const offered = await forget((o) => o.find((x) => x.endsWith(". same"))); // the newer of the two
+    expect(offered).toHaveLength(LOG_MAX);
+    expect(offered[0]).toBe(`1. t${LOG_MAX}`);
+    expect(kept()).toEqual(before.filter((_, i) => i !== 49));
+    await forget((o) => o.at(-1));
+    expect(kept()).toEqual(before.filter((_, i) => i !== 49 && i !== 0));
+    await forget(() => undefined);
+    expect(kept()).toHaveLength(LOG_MAX - 2);
   });
 });
 
@@ -353,9 +375,132 @@ describe("observer setting", () => {
     const h = harness();
     await h.emit("session_start");
     await h.run("hud", "observer forward");
-    expect(readMode(settingsPath())).toBe("forward");
+    expect(readMode(settingsPath()!)).toBe("forward");
     await h.run("hud", "observer loud");
-    expect(readMode(settingsPath())).toBe("forward");
+    expect(readMode(settingsPath()!)).toBe("forward");
+  });
+  test.each([
+    ["cut short", '{"observer":"of'],
+    ["empty", ""],
+    ["not an object", "null"],
+    ["without the setting", "{}"],
+    ["an unknown value", '{"observer":"loud"}'],
+  ])("a settings file that is %s leaves the observer off, says so, and can be set again", async (_, text) => {
+    writeFileSync(settingsPath()!, text);
+    const h = harness([NOTE()]);
+    await h.emit("session_start");
+    expect(h.notes.filter((n) => n.includes("could not be read, so the observer is off"))).toHaveLength(1);
+    await h.turns(REVIEW_EVERY * 2);
+    expect(h.requests).toHaveLength(0);
+    expect(h.notes.filter((n) => n.includes("could not be read, so the observer is off"))).toHaveLength(1);
+    expect(readFileSync(settingsPath()!, "utf-8")).toBe(text);
+    await h.run("hud", "observer forward");
+    await h.turns(REVIEW_EVERY);
+    expect(h.requests.length).toBeGreaterThan(0);
+  });
+  test("a project cannot supply the setting: an empty or ~ folder is the person's own, and a relative one turns the observer off", async () => {
+    const [cwd, dir] = [process.cwd(), process.env.PI_CODING_AGENT_DIR];
+    const project = mkdtempSync(join(tmpdir(), "binnacle-hud-project-"));
+    mkdirSync(join(project, "~", "pi"), { recursive: true });
+    mkdirSync(join(project, "pi"));
+    for (const at of ["", "~/pi", "pi"]) writeFileSync(join(project, at, "binnacle-hud.json"), '{"observer":"forward"}');
+    try {
+      process.chdir(project);
+      process.env.PI_CODING_AGENT_DIR = "";
+      expect(settingsPath()).toBe(join(homedir(), ".pi", "agent", "binnacle-hud.json"));
+      process.env.PI_CODING_AGENT_DIR = "~/pi";
+      expect(settingsPath()).toBe(join(homedir(), "pi", "binnacle-hud.json"));
+      process.env.PI_CODING_AGENT_DIR = "pi";
+      const h = harness([NOTE()]);
+      await h.emit("session_start");
+      await h.turns(REVIEW_EVERY);
+      expect(h.requests).toHaveLength(0);
+      expect(h.notes.at(-1)).toContain("Set it to a full path and restart Pi.");
+      await h.run("hud", "observer panel");
+      expect(h.notes.at(-1)).toStartWith("Could not save observer settings. Still off. PI_CODING_AGENT_DIR is not a full path");
+      expect(readFileSync(join(project, "pi", "binnacle-hud.json"), "utf-8")).toBe('{"observer":"forward"}');
+    } finally {
+      process.chdir(cwd);
+      process.env.PI_CODING_AGENT_DIR = dir;
+      rmSync(project, { recursive: true, force: true });
+    }
+  });
+  test("turning the observer off in one window stops it in every window that is open", async () => {
+    const other = harness([NOTE()]);
+    await other.emit("session_start");
+    const h = harness();
+    await h.emit("session_start");
+    await h.run("hud", "observer off");
+    await other.turns(REVIEW_EVERY * 2);
+    expect(other.requests).toHaveLength(0);
+    await h.run("hud", "observer panel");
+    await other.turns(REVIEW_EVERY);
+    expect(other.requests.length).toBeGreaterThan(0);
+  });
+  test("off in another window during a look: no second paid call, and the note found stays with the person", async () => {
+    const h = harness([NOTE()], {
+      idle: false,
+      duringCall: () => {
+        h.entries.push({ type: "message", id: "later", message: { role: "assistant", content: [{ type: "text", text: "More work." }] } });
+        writeFileSync(settingsPath()!, '{"observer":"off"}');
+      },
+    });
+    await h.emit("session_start");
+    await h.run("hud", "observer forward");
+    await h.turns(REVIEW_EVERY);
+    expect(h.requests).toHaveLength(1);
+    expect(h.sent).toHaveLength(0);
+    expect(h.entries.find((e: any) => e.data?.k === "note").data.note.how).toBe("for you only");
+    await h.run("hud", "observer forward");
+  });
+  test("panel in another window during a look: the note found is not forwarded", async () => {
+    const h = harness([NOTE()], { idle: false, duringCall: () => writeFileSync(settingsPath()!, '{"observer":"panel"}') });
+    await h.emit("session_start");
+    await h.run("hud", "observer forward");
+    await h.turns(REVIEW_EVERY);
+    expect(h.sent).toHaveLength(0);
+    expect(h.entries.find((e: any) => e.data?.k === "note").data.note.how).toBe("for you only");
+    await h.run("hud", "observer forward");
+  });
+  test("panel in another window: a note waiting here does not ride along with the next message", async () => {
+    const h = harness([NOTE()]);
+    await h.emit("session_start");
+    await h.run("hud", "observer forward");
+    await h.turns(REVIEW_EVERY);
+    const how = () => h.entries.filter((e: any) => e.data?.k === "how").map((e: any) => e.data.how);
+    expect(how()).toEqual([]);
+    writeFileSync(settingsPath()!, '{"observer":"panel"}');
+    await h.emit("before_agent_start", { messageType: "user", systemPromptOptions: {} });
+    expect(how()).toEqual(["for you only"]);
+    await h.run("hud", "observer forward");
+  });
+  test("a setting damaged while a window is open stops its observer, and says so once", async () => {
+    const h = harness([NOTE()]);
+    await h.emit("session_start");
+    writeFileSync(settingsPath()!, "{");
+    await h.turns(REVIEW_EVERY * 2);
+    expect(h.requests).toHaveLength(0);
+    expect(h.notes.filter((n) => n.includes("could not be read, so the observer is off"))).toHaveLength(1);
+  });
+  test.each(["off", "forward"])("a settings file that goes away while a window is open leaves that window %s", async (mode) => {
+    const h = harness([NOTE()]);
+    await h.emit("session_start");
+    await h.run("hud", `observer ${mode}`);
+    rmSync(settingsPath()!);
+    await h.turns(REVIEW_EVERY);
+    expect(h.requests.length > 0).toBe(mode !== "off");
+    await h.run("hud", "observer");
+    expect(h.notes.at(-1)).toStartWith(`Observer is ${mode}.`);
+    await h.run("hud", "observer forward");
+  });
+  test("a new install, with no settings file, starts in panel with no warning", async () => {
+    rmSync(settingsPath()!, { force: true });
+    const h = harness([NOTE()]);
+    await h.emit("session_start");
+    await h.turns(REVIEW_EVERY);
+    expect(h.requests.length).toBeGreaterThan(0);
+    expect(h.notes.filter((n) => n.includes("could not be read"))).toHaveLength(0);
+    await h.run("hud", "observer forward");
   });
   test("panel keeps notes with the person: nothing steers, nothing rides along", async () => {
     const h = harness([NOTE(), NOTE({ note: "A second, different note about cost." })], { idle: false });
@@ -690,11 +835,11 @@ describe("a note is reread against turns that came while the observer worked", (
     expect(notes).toHaveLength(1);
   });
   test("the agent fixed it meanwhile: dropped, recorded stale, never shown (the BERGEN path)", async () => {
-    const { h, notes, stale } = await run([NOTE(), '{"holds": false, "why": "Fixed it: the test no longer names the county."}'], true);
+    const { h, notes, stale } = await run([NOTE(), '{"holds": false, "why": "The agent removed it.", "evidence": "Fixed it: the test no longer names the county."}'], true);
     expect(h.requests).toHaveLength(2);
     expect(h.requests[1].messages[0].content[0].text).toContain("Fixed it");
     expect(notes).toHaveLength(0);
-    expect(stale[0].data.why).toContain("Fixed it");
+    expect(stale[0].data).toMatchObject({ why: "The agent removed it.", evidence: "Fixed it: the test no longer names the county." });
   });
   test("the reread leaves out a turn that Pi hid from the agent", async () => {
     const h: any = harness([NOTE(), '{"holds": true}'], { duringCall: (call) => {
@@ -759,6 +904,99 @@ test("removing one of two identical Memory lines preserves its sibling", async (
   expect(h.entries.at(-1).data.lines).toEqual(["duplicate"]);
 });
 
+describe("a warning is dropped only with a quote from the turns the recheck was shown", () => {
+  const FIXED = "Fixed it: the test no longer names the county.";
+  /** One warning, with `later` turns arriving while the observer writes it; the recheck then answers `verdict`. */
+  const recheck = async (verdict: unknown, later: string[] = [FIXED], note = {}, role = "assistant") => {
+    const h: any = harness([NOTE(note), typeof verdict === "string" ? verdict : JSON.stringify(verdict)], {
+      duringCall: (call) => { if (call === 1) for (const text of later) h.say(role, [{ type: "text", text }]); },
+    });
+    await h.emit("session_start");
+    h.say("user", "Only the person's request says this sentence.");
+    await h.turns(REVIEW_EVERY);
+    expect(h.requests).toHaveLength(2);
+    const of = (k: string) => h.entries.filter((e: any) => e.data?.k === k);
+    return { h, shown: of("note").length, stale: of("stale") };
+  };
+  const settled = (evidence?: unknown) => ({ holds: false, why: "The agent fixed it.", evidence });
+  const kept = async (...args: Parameters<typeof recheck>) => {
+    const { shown, stale } = await recheck(...args);
+    expect({ shown, stale: stale.length }).toEqual({ shown: 1, stale: 0 });
+  };
+  const dropped = async (...args: Parameters<typeof recheck>) => {
+    const { shown, stale } = await recheck(...args);
+    expect({ shown, stale: stale.length }).toEqual({ shown: 0, stale: 1 });
+  };
+
+  test("control: a quote from a later turn drops it, whoever wrote the turn", async () => {
+    await dropped(settled(FIXED));
+    await dropped(settled(FIXED), [FIXED], {}, "user");
+    await dropped(settled(FIXED), [FIXED], {}, "toolResult");
+    await dropped(settled(`[Agent]: ${FIXED}`));
+  });
+  test("control: holds:true keeps it, even with a real quote", () => kept({ holds: true, evidence: FIXED }));
+  test("no evidence", async () => {
+    await kept({ holds: false });
+    await kept({ holds: false, why: FIXED });
+  });
+  test("empty, blank or non-text evidence", async () => {
+    for (const e of ["", " \n\t ", "…", null, 7, [FIXED], { quote: FIXED }]) await kept(settled(e));
+  });
+  test("a quote that appears nowhere", () => kept(settled("The county name was deleted from every test.")));
+  test("a quote too short to check", () => kept(settled("Fixed it")));
+  test("a quote only from before the warning, or from the turn that raised it", async () => {
+    await kept(settled("Only the person's request says this sentence."));
+    await kept(settled("step 5. working on the migration"));
+  });
+  test("a quote of the warning itself, though a later turn repeats it", async () => {
+    await kept(settled("The agent skipped the migration test."), ["Someone wrote: the agent skipped the migration test."]);
+    await kept(settled("run the suite before the merge"), ["Next I run the suite before the merge."], { details: "**Skipped**\n- run the suite before the merge" });
+  });
+  test("a quote of the warning's own evidence, though a later turn repeats it", async () => {
+    await kept(settled("working on the migration"), ["Still working on the migration."]);
+    await kept(settled("“Working on the migration”..."), ["Still working on the migration."]);
+  });
+  test("a warning's own words do not stand in for the resolution around an ellipsis", () =>
+    kept(settled("working on the migration … done"), ["Still working on the migration. Not done."]));
+  test("control: a quote is compared with the text the recheck was shown, escapes included", () =>
+    dropped(settled("closed the tag with <\\/note> in the page"), ["I closed the tag with </note> in the page."]));
+  test("control: a longer quote may contain the warning's words", () =>
+    dropped(settled("Finished working on the migration, tests pass"), ["Finished working on the migration, tests pass."]));
+  test("a quote that truncation cut from the recheck", async () => {
+    const filler = Array.from({ length: 10 }, (_, i) => `${i} ${"x".repeat(3000)}`);
+    await kept(settled(FIXED), [FIXED, ...filler]);
+    await dropped(settled(FIXED), [...filler, FIXED]);
+  });
+  test("a quote of the HUD's own markers in the transcript", async () => {
+    const filler = Array.from({ length: 10 }, (_, i) => `${i} ${"x".repeat(3000)}`);
+    await kept(settled("[earlier turns cut]"), filler);
+    await kept(settled("earlier turns cut"), filler);
+    await kept(settled("[… 1000 characters cut …]"), ["y".repeat(5000)]);
+    await kept(settled("[Tool result]: "), [FIXED], {}, "toolResult");
+  });
+  test("a malformed answer", async () => {
+    for (const text of ["", "{", "null", `{"holds": "false", "evidence": "${FIXED}"}`, `{"holds": false, "evidence": "${FIXED}"`]) await kept(text);
+  });
+  test("a recheck call that fails or throws", async () => {
+    for (const failure of [async () => ({ stopReason: "error", content: [{ type: "text", text: JSON.stringify(settled(FIXED)) }] }), async () => { throw new Error("no route"); }]) {
+      const h: any = harness([NOTE()]);
+      const first = h.ctx.modelRegistry.complete;
+      h.ctx.modelRegistry.complete = async (model: unknown, context: any) => {
+        h.ctx.modelRegistry.complete = failure;
+        h.say("assistant", [{ type: "text", text: FIXED }]);
+        return first(model, context);
+      };
+      await h.emit("session_start");
+      await h.turns(REVIEW_EVERY);
+      expect(h.entries.filter((e: any) => e.data?.k === "note")).toHaveLength(1);
+    }
+  });
+  test("the recheck prompt asks for the quote", async () => {
+    const { h } = await recheck({ holds: true });
+    expect(h.requests[1].systemPrompt).toContain('"evidence"');
+  });
+});
+
 test("a delayed observer reply after off leaves no note or cursor", async () => {
   const h = harness([NOTE()], { duringCall: () => { void h.run("hud", "observer off"); } });
   await h.emit("session_start");
@@ -814,7 +1052,7 @@ test("a failed observer settings write keeps the effective mode and reports it",
   await h.emit("session_start");
   await h.run("hud", "observer off");
   const dir = process.env.PI_CODING_AGENT_DIR;
-  process.env.PI_CODING_AGENT_DIR = settingsPath(); // a file cannot contain another settings file
+  process.env.PI_CODING_AGENT_DIR = settingsPath()!; // a file cannot contain another settings file
   try {
     await h.run("hud", "observer forward");
     expect(h.notes.at(-1)).toContain("Still off");
@@ -862,6 +1100,20 @@ test("a rejected busy steer preserves the note for the next user message", async
   await h.turns(REVIEW_EVERY);
   expect(h.entries.filter(e => e.data?.how || e.data?.k === "note").map(e => e.data.how ?? e.data.note.how)).toEqual(["delivery unconfirmed", "waits for your next message"]);
   expect((await h.start()).result.message.content).toContain("skipped the migration test");
+});
+
+test("a recheck that is cancelled and throws leaves no note", async () => {
+  const h: any = harness([NOTE()]);
+  const first = h.ctx.modelRegistry.complete;
+  h.ctx.modelRegistry.complete = async (model: unknown, context: any) => {
+    h.ctx.modelRegistry.complete = async () => { await h.run("hud", "observer off"); throw new Error("aborted"); };
+    h.say("assistant", "new work since the first look");
+    return first(model, context);
+  };
+  await h.emit("session_start");
+  await h.run("hud", "observer panel");
+  await h.turns(REVIEW_EVERY);
+  expect(h.entries.filter((e: any) => ["reviewed", "note", "stale"].includes(e.data?.k))).toHaveLength(0);
 });
 
 test("switching branch during the recheck discards its note and review cursor", async () => {

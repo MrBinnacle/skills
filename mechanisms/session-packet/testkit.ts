@@ -121,9 +121,9 @@ export async function makeRemote(root: string): Promise<string> {
 }
 
 /** A second working clone of `bare`, standing in for another machine. */
-export async function cloneRepo(bare: string): Promise<string> {
+export async function cloneRepo(bare: string, ...options: string[]): Promise<string> {
   const root = join(tempDir("session-packet-clone-"), "clone");
-  await git(tmpdir(), "clone", "-q", bare, root);
+  await git(tmpdir(), "clone", "-q", ...options, bare, root);
   await git(root, "config", "user.email", "test@example.com");
   await git(root, "config", "user.name", "Test");
   await git(root, "config", "core.autocrlf", "false");

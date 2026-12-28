@@ -1,7 +1,11 @@
 #!/bin/sh
 # Check an installed skill folder on YOUR machine against this collection's
-# published commitment: every file is .md, .txt, .py or .json, plus compiled
-# Python that has its readable source sitting beside it.
+# published commitment: every file is .md, .txt, .py or .json.
+#
+# A skill that has run leaves compiled Python (__pycache__/*.pyc) behind. Python
+# runs it in place of the .py beside it, and you cannot read what is in it, so
+# this check lists it too. Delete the __pycache__ folders and check again: Python
+# writes them again from the .py files.
 #
 # WHY THIS EXISTS AS SOMETHING YOU RUN
 #   The CI check in this repository is code in the repository it guards, run by
@@ -9,9 +13,8 @@
 #   nothing against intent, and its green tick is invisible to you. This is the
 #   same check, aimed at the copy you actually have. Do not take our word for it.
 #
-#   The two find commands below are the whole check. Read them and type them
-#   yourself if you would rather not run a script you downloaded -- that is the
-#   point, and the published SECURITY.md carries the same two commands.
+#   The find command below is the whole check. Read it and type it yourself if
+#   you would rather not run a script you downloaded -- that is the point.
 #
 # USAGE
 #   ./check-installed-skills.sh ~/.claude/skills/im-up
@@ -32,16 +35,10 @@ if [ ! -d "$TARGET" ]; then
 fi
 
 unexpected_files() {
-# 1. Nothing but the declared formats. Compiled Python is step 2.
 find -L "$TARGET" -type f \
-  ! -name '*.md' ! -name '*.txt' ! -name '*.py' ! -name '*.json' \
-  ! \( -path '*/__pycache__/*.pyc' ! -path '*/__pycache__/*/*' \)
+  ! -name '*.md' ! -name '*.txt' ! -name '*.py' ! -name '*.json'
 
-# 2. Every compiled file sits directly in __pycache__ with its source beside it.
-find -L "$TARGET" -path '*/__pycache__/*.pyc' ! -path '*/__pycache__/*/*' -exec sh -c \
-  'for f; do d=${f%/__pycache__/*}; b=${f##*/}; [ -f "$d/${b%%.*}.py" ] || echo "$f"; done' _ {} +
-
-# Both print nothing when the commitment holds on your machine.
+# It prints nothing when the commitment holds on your machine.
 # -L matters: installs are symlinked, and find without it skips them.
 }
 
@@ -51,9 +48,12 @@ if [ -n "$found" ]; then
     echo "REJECTED: files in $TARGET that the commitment does not cover:" >&2
     echo "$found" | sed 's/^/  - /' >&2
     echo "" >&2
-    echo "Compiled Python (__pycache__/*.pyc) is expected when a skill has run," >&2
-    echo "and is listed here only when the .py it came from is missing." >&2
+    case $found in */__pycache__/*)
+        echo "Compiled Python (.pyc) runs in place of the .py beside it and cannot be read." >&2
+        echo "Delete the __pycache__ folders listed above, then run this check again." >&2
+        echo "Python writes them again from the .py files when the skill runs." >&2 ;;
+    esac
     exit 1
 fi
 
-echo "PASS: every file in $TARGET is .md, .txt, .py or .json, or compiled Python with its source beside it"
+echo "PASS: every file in $TARGET is .md, .txt, .py or .json"

@@ -1,17 +1,22 @@
-// Claude Code store.set / prompt.submit hooks
+// Claude Code store.set / prompt.submit hooks, Auto-route and Hand to Claude
 digraph HeadsUps {
-  graph [rankdir=TB, bgcolor="#F2F4EF", pad=.35, nodesep=.35, ranksep=.43, fontname="IBM Plex Sans", labelloc=t, labeljust=l, label="Claude Code   /   Heads-up delivery\n ", fontsize=23, fontcolor="#1E2020"];
+  graph [rankdir=TB, bgcolor="#F2F4EF", pad=.35, nodesep=.4, ranksep=.5, fontname="IBM Plex Sans", labelloc=t, labeljust=l, label="Claude Code   /   Heads-up delivery\n ", fontsize=23, fontcolor="#1E2020"];
   node [shape=box, style=filled, color="#5F614A", fillcolor="#E6E9E2", fontname="IBM Plex Sans", fontsize=14, margin=".18,.12"];
   edge [color="#5F614A", fontcolor="#1E2020", fontname="IBM Plex Sans", fontsize=11, arrowsize=.7];
   offer [label="New session offer"];
+  held [label="Not sent to Claude"];
+  waiting [label="Goes with your next message"];
   pending [label="Delivery unconfirmed"];
-  waiting [label="Waiting for a user message"];
   accepted [label="Sent to Claude"];
   carried [label="Sent with your message"];
-  offer -> pending [label="  Own turn available"];
-  offer -> waiting [label="  Turn already used"];
-  pending -> accepted [label="  Submit accepted"];
-  pending -> waiting [label="  Submit refused or throws"];
-  waiting -> waiting [label="  Slash command, a message\n  you did not type,\n  or a dropped message", style=dashed];
-  waiting -> carried [label="  User message accepted"];
+  offer -> held [label="  Auto-route OFF"];
+  offer -> waiting [label="  Auto-route ON,\n  turn already used"];
+  offer -> pending [label="  Auto-route ON,\n  own turn available"];
+  waiting -> held [label="  Turned OFF. Turning it\n  ON again leaves it held"];
+  held -> pending [label="  Hand to Claude"];
+  waiting -> pending [label="  Your message, claimed first"];
+  pending -> accepted [label="  Own turn accepted"];
+  pending -> carried [label="  Message accepted"];
+  pending -> waiting [label="  Dropped or refused", style=dashed];
+  pending -> held [label="  Hand-over refused", style=dashed];
 }

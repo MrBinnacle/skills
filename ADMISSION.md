@@ -11,27 +11,35 @@ depending on section offsets inside a larger document.
 
 ## Version
 
-- **Declared version:** `admission-policy v1`
+- **Declared version:** `admission-policy v2`
 - **Bump rule:** any material change to the four questions below, or to what
-  counts as answering them, requires a version bump (`v1` → `v2`, …). Editorial
+  counts as answering them, requires a version bump. Editorial
   clarification that does not change the rule does not.
 
-## The four-question admission test
+## The admission question
 
-A candidate enters only when all four are true:
+**Does this capability make a demonstrable, worthwhile contribution to someone's ability to
+accomplish something valuable?**
 
-1. An **unaided failure exists** — a current frontier model, given the situation
-   the skill is for and *without* the skill, still fails the job the skill
-   claims to fix. Observed, not predicted: run it unaided first.
-2. The failure **recurs independently** — it is not a one-off; occasions are
-   counted, not predicted, and not inflated by fan-out from a single run.
-3. A **skill is the correct control surface** for it — not a project rule, not
-   an MCP/connector, not something the agent can read from the repo, not a
-   harness-supplied default, and not an always-on preference that belongs in
-   standing instructions.
-4. **Evidence supports admission and later retirement** — the case is written
-   down so a later reader can see why it entered, and so it can leave when a
-   newer model ceilings it or a pre-registered platform fix lands.
+A candidate enters when the answer is yes and all four of these hold:
+
+1. **The contribution is stated and shown.** The record says what a person can accomplish with
+   the skill, and points to a run where that was seen. Preventing a mistake that keeps happening
+   is one kind of contribution. Finding, making, deciding, learning and operating are others, and
+   none of them needs a failure first.
+2. **Counts are counted, not predicted.** The record gives the number of independent occasions of
+   the failure the skill prevents, not inflated by fan-out from a single run. A skill that does
+   not rest on a failure records zero. Zero is a complete answer.
+3. A **skill is the correct control surface** for it: not a project rule, not an MCP/connector,
+   not something the agent can read from the repo, not a harness-supplied default, and not an
+   always-on preference that belongs in standing instructions.
+4. **Evidence supports admission and later retirement.** The case is written down so a later
+   reader can see why it entered, what was not established, and what would make it leave: a newer
+   model or platform does the same job, or people stop reaching for it.
+
+The evidence fits the claim. "It did this in this run" needs the run. "It works in this host"
+needs that host. "It beats working without it" needs a comparison. A skill may enter on the first
+of these as long as its record claims no more.
 
 Default answer: not admitted.
 
@@ -73,10 +81,10 @@ bump this policy's version: the four questions are unchanged. [pointer added
 There is none, and that is deliberate. This policy used to name
 `skill-necessity-gate` as the reference procedure for answering its four
 questions. That card retired on 2026-08-31 (issue #178) because it could not
-satisfy criterion 1 of this policy: its own evidence record counted zero
+satisfy criterion 1 as this policy then stood: its own evidence record counted zero
 observed occurrences.
 
-The four questions were always the binding rule and they stand unchanged. They
+The four questions were always the binding rule. They
 distilled the retired card's first three gates — layer triage, recurrence, and
 measured worth — and that distillation already happened, so the policy loses a
 pointer rather than any of its substance. The card's remaining gates were
@@ -91,7 +99,7 @@ The convention:
 
 | Prefer | Means | Lives |
 |---|---|---|
-| **admission policy** | the binding four-question rule for what may enter | this file; see [Version](#version) for the edition |
+| **admission policy** | the binding rule for what may enter | this file; see [Version](#version) for the edition |
 | **screen** / **admission screen** | the empirical with/without-skill measurement that produces ceiling and turned-away outcomes | recorded in [`RETIRED.md`](RETIRED.md); instrument upstream of this collection |
 
 Bare "the gate" is ambiguous. Read it from context, or replace it with one of

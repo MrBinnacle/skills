@@ -39,7 +39,7 @@ those patches the way a provider reads them.
 | `/hud add <line>`, `/hud send` | Adds a Memory line; sends Memory after you confirm the lines. Sending an empty Memory withdraws it. See "Memory since v4.4.0" below. |
 | **Review Log and draft Memory** in the menu (since v4.4.0) | Select any retained thought and edit a copy. Saving adds it to the draft. The original stays in the Log. |
 | **Withdraw approved Memory** or `/hud withdraw` (since v4.4.0) | Shows the approved lines, or only their number in a short window, and asks you to confirm. Your draft stays. See "Memory since v4.4.0" below. |
-| `/hud observer off\|panel\|forward` | Sets the observer for every session. `off` makes no call. In `panel`, the default, the HUD does not automatically forward notes to the agent. `forward` can do so. The HUD omits saved note headlines from observer input and still checks exact repeats locally. A reworded repeat can still be raised, including in forward mode after the first note was dismissed. The note status "Not forwarded by the HUD; saved in the session" describes HUD routing, not access to saved text. Stored in `binnacle-hud.json` in Pi's agent directory; another running Pi reads it when its next session starts. After you leave `forward`, a note that was still waiting does not go to the agent with your next message. |
+| `/hud observer off\|panel\|forward` | Sets the observer for every session. `off` makes no call. In `panel`, the default, the HUD does not automatically forward notes to the agent. `forward` can do so. The HUD omits saved note headlines from observer input and still checks exact repeats locally. A reworded repeat can still be raised, including in forward mode after the first note was dismissed. The note status "Not forwarded by the HUD; saved in the session" describes HUD routing, not access to saved text. Stored in `binnacle-hud.json` in Pi's agent directory; another Pi that is already open follows it before its next observer call or forward. If that file is there but cannot be read, or holds a value this version does not know, the observer stays off and Pi says so. The same holds when `PI_CODING_AGENT_DIR` is a path relative to the folder you work in: a project could then supply this setting, so set the variable to a full path. After you leave `forward`, a note that was still waiting does not go to the agent with your next message. |
 | `/hud close` | Closes the panel. |
 
 **Memory since v4.4.0.** Memory is a draft until you Send it. When you confirm the
@@ -275,6 +275,14 @@ A note can repeat text from files, tool output or web pages, including a planted
 `forward` mode nothing asks you before it reaches the agent. How often an agent follows one has
 not been measured.
 
+The record the observer reads starts each turn at the left margin with a label that says who wrote
+it. The HUD indents every other line, so text from a file or a tool cannot start a line that looks
+like your turn or the agent's. The prompt tells the observer to trust only the labels at the margin.
+Whether it always does has not been measured.
+
+Notes and thoughts read back from a session file are cleaned as new ones are, so a session file from
+someone else cannot send control codes to your terminal through the HUD.
+
 A note whose
 quote is not in what the observer was shown is dropped. Each note records the prompt version that
 produced it, so your `u`, `k`, `w` and `x` marks are labels for that version. A look whose reply
@@ -286,9 +294,18 @@ the HUD could not read moves no cursor, so the next look reads those turns again
 The agent keeps working while the observer answers. On 2026-11-27 a note that a test file still
 named a county arrived two seconds after the agent's own edit had removed the name. So before a
 note is shown, the HUD sends the turns that came after the observer's read, with the note, in
-one more call: does it still hold? A note those turns settled is recorded as `stale` and never
-shown; an unreadable answer keeps the note, which already passed the quote check. If more turns
-arrive during that call it reads again, up to 3 times, then shows the note as last read.
+one more call: does it still hold? Raising a note takes a quote, and so does dropping one. The HUD
+drops the note only when the answer says that it no longer holds and quotes the later turns that
+the call was shown. The quote needs a part of at least 12 characters that does not only repeat the
+note or the note's own evidence. Speaker labels and other marks that the HUD adds do not count. A
+dropped note is never shown. It is recorded in the session file as `stale`, with the quote. Any
+other answer keeps the note: no quote, a quote that does not match, an unreadable answer or a
+failed call. If more turns arrive during that call it reads again, up to 3 times, then shows the
+note as last read.
+
+A matching quote shows that the words are in the later turns. It does not show that they settle the
+matter, so a note can still be dropped wrongly. A settled note can also still be shown, for example
+when the person's whole answer was "leave it", which is too short to check.
 
 [`model/HudNote.tla`](model/HudNote.tla) is the lifecycle as a TLA+ model, checked with TLC and
 drawn by pstack's `statechart` skill (0.9.147, 2026-11-27). It covers one problem and one note in
@@ -297,7 +314,9 @@ fixed the problem; the Send step happens at most once; a dropped note was really
 the recheck off (`off.cfg`) TLC breaks the first rule in 3 steps (the observer looks, the agent
 fixes it, the reply arrives), which is the county note. With it on (`on.cfg`) all three hold
 over 20 states. The model leaves out `forward` mode, the 3-read cap and more than one problem at
-a time. Its Send step counts the choice to send, not a request to the model. So it does not show
+a time. It also assumes that the reread judges correctly and quotes what settled the problem, so
+its three rules say nothing about a wrong answer or one whose quote does not match. The chart's
+"no quote from them matches" line is added by hand and is not in the model. Its Send step counts the choice to send, not a request to the model. So it does not show
 that a real note reached the agent, or that a real note cannot be out of date.
 `index.test.ts` replays each path on the real code.
 
@@ -325,7 +344,8 @@ stateDiagram-v2
     s3 --> s4: the reply arrives [when Problem open]
     s3 --> s8: the agent moved on [read the new turns]
     s8 --> s4: it still holds [when Problem open]
-    s8 --> s9: the new turns fixed it [when Agent fixed it]
+    s8 --> s4: no quote from them matches
+    s8 --> s9: the new turns fixed it, and a quote from them matches [when Agent fixed it]
     s4 --> s6: you open it
     s4 --> s7: you send it
     s4 --> s5: you mark it
@@ -335,13 +355,17 @@ stateDiagram-v2
 ```
 
 To draw it again: `node <statechart skill>/scripts/statechart.ts model/HudNote.tla --config
-model/on.cfg --view model/view.mjs --out <new dir>`, and `off.cfg` for the broken path.
+model/on.cfg --view model/view.mjs --out <new dir>`, and `off.cfg` for the broken path. Then add
+the "no quote from them matches" line again.
 
 ## What the observer prompt measures
 
-The prompt that ships is `observer-2026-11-30`. It is `observer-2026-11-28` without the lists of
-earlier notes. No model replay has measured that change, including how often it repeats a note in
-other words. `observer-2026-11-28` is `observer-2026-11-27` with two more
+The prompt that ships is `observer-2026-12-28`. It adds to both prompts how to tell who wrote a
+turn, and the record indents every line that is not a label. `observer-2026-12-27` changed only the
+recheck, which now asks for a quote before it drops a note; its prompt that raises notes is the one
+in `observer-2026-11-30`. No model replay has measured either change. `observer-2026-11-30` is `observer-2026-11-28`
+without the lists of earlier notes. No model replay has measured that change, including how often
+it repeats a note in other words. `observer-2026-11-28` is `observer-2026-11-27` with two more
 fields in each note, `stakes` (who it reaches or what it costs, with the facts that bound it)
 and `decision` (the call only you can make, or none). Both came from marks on two live notes on
 2026-11-27, not from a replay; the numbers below are for `observer-2026-11-27`, and live marks
@@ -390,7 +414,9 @@ bun mechanisms/binnacle-hud/eval/hindsight.ts score <judge-log>.json <out>/hinds
 `slices.ts` builds each sample with the shipped `SYSTEM`, `serialize` and `userMessage`, so the
 eval tests the prompt that ships. `report.ts` applies the shipped parser and quote check.
 `hindsight.ts` builds the judge samples and scores its verdicts; a judge quote that is not in the
-record is refused. Transcripts hold private work: keep `<out>` outside every repository.
+record is refused. Transcripts hold private work: keep `<out>` outside every repository. On Linux and
+macOS the tools close `<out>` and each file they write to other accounts, also when it was there
+before. A folder that you share, such as `/tmp`, is refused: name one inside it.
 
 ## Not checked
 
@@ -398,5 +424,6 @@ The overlay and the menu were driven in a live terminal only on Windows with Pi 
 terminal multiplexer, with scripted model replies and made-up text. No real model was used. That run
 does not show that the notes are useful. `panel.test.ts` renders the panel with a stand-in kit and
 `index.test.ts` answers the menu with scripted picks. The recheck prompt
-was not measured on recorded sessions; one county note is its only evidence.
+was not measured on recorded sessions; one county note is its only evidence. How often a model
+returns a quote that matches has not been measured either, so settled notes may be shown more often.
 `bun test mechanisms` passed on Linux in a Debian container (`oven/bun:1`, bun 1.4.5, 2026-11-27): 350 pass, 0 fail; the consent test skips there because Pi's dist is not installed. Nothing ran on macOS.

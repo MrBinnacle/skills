@@ -35,15 +35,19 @@ const hasCommit = async (exec: Exec, repoRoot: string, id: string) => (await run
 const isAncestor = async (exec: Exec, repoRoot: string, id: string, of: string) =>
   (await run(exec, repoRoot, "merge-base", "--is-ancestor", id, of)).code === 0;
 
-/** The remote-tracking ref of origin's default branch, e.g. `origin/main`, or undefined. */
+/** The name of origin's default branch, e.g. `main`, or undefined. */
 async function originDefault(exec: Exec, repoRoot: string): Promise<string | undefined> {
-  const local = await run(exec, repoRoot, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD");
-  if (local.code === 0 && local.stdout.trim()) return local.stdout.trim();
+  const local = await run(exec, repoRoot, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD");
+  const known = local.code === 0 ? /^refs\/remotes\/origin\/(\S+)$/.exec(local.stdout.trim()) : null;
+  if (known) return known[1];
   const remote = await networkGit(exec, repoRoot, "ls-remote", "--symref", "origin", "HEAD");
-  const match = remote.code === 0 ? /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(remote.stdout) : null;
-  if (!match) return undefined;
-  const ref = `origin/${match[1]}`;
-  return (await run(exec, repoRoot, "rev-parse", "--verify", "--quiet", `refs/remotes/${ref}`)).code === 0 ? ref : undefined;
+  return remote.code === 0 ? /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(remote.stdout)?.[1] : undefined;
+}
+
+/** Bring `refs/remotes/origin/<branch>` up to what origin holds now, or say why that failed. */
+async function fetchBranch(exec: Exec, repoRoot: string, branch: string): Promise<string | undefined> {
+  const fetched = await networkGit(exec, repoRoot, "fetch", "-q", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
+  return fetched.code === 0 ? undefined : `could not fetch branch ${branch} from origin: ${firstLine(fetched, "git fetch")}`;
 }
 
 /**
@@ -64,10 +68,10 @@ export async function remoteBranch(exec: Exec, repoRoot: string, branch: string)
 
 /**
  * Judge a packet HEAD that differs from the current HEAD. Accepted routes, in order: reachable
- * from HEAD, reachable from origin's default branch, held by its branch on origin (fetched), held
- * by a merged PR of its branch once that branch is deleted on origin. A packet HEAD that is not a
- * full object id is drift before any route runs. A missing tool or an unreachable origin is a
- * note and never converts drift into a pass.
+ * from HEAD, reachable from origin's default branch, held by its branch on origin (both fetched
+ * first), held by a merged PR of its branch once that branch is deleted on origin. A packet HEAD
+ * that is not a full object id is drift before any route runs. A missing tool or an unreachable
+ * origin is a note and never converts drift into a pass.
  */
 export async function checkMovedHead(args: {
   packetHead: string;
@@ -92,11 +96,20 @@ export async function checkMovedHead(args: {
     if (await isAncestor(exec, repoRoot, packetHead, currentHead)) {
       return accept(`HEAD moved: packet HEAD ${packetHead} is reachable from HEAD ${currentHead}`);
     }
-    const defaultRef = await originDefault(exec, repoRoot);
-    if (defaultRef && (await isAncestor(exec, repoRoot, packetHead, `refs/remotes/${defaultRef}`))) {
-      return accept(`HEAD moved: packet HEAD ${packetHead} is reachable from ${defaultRef}`);
+    failed.push("not reachable from HEAD");
+    // The local copy of the default branch may hold a commit that origin has since dropped.
+    const base = await originDefault(exec, repoRoot);
+    const unfetched = base && (await fetchBranch(exec, repoRoot, base));
+    if (!base) {
+      failed.push("origin has no default branch here");
+    } else if (unfetched) {
+      notes.push(unfetched);
+      failed.push(`origin/${base} not checked for the packet HEAD`);
+    } else if (await isAncestor(exec, repoRoot, packetHead, `refs/remotes/origin/${base}`)) {
+      return accept(`HEAD moved: packet HEAD ${packetHead} is reachable from origin/${base}`);
+    } else {
+      failed.push(`not reachable from origin/${base}`);
     }
-    failed.push(defaultRef ? `not reachable from HEAD or ${defaultRef}` : "not reachable from HEAD, and origin has no default branch here");
   } else {
     failed.push("the packet HEAD is absent from this repository");
   }
@@ -113,9 +126,9 @@ export async function checkMovedHead(args: {
   const remote = await remoteBranch(exec, repoRoot, packetBranch);
   if (remote === "present") {
     const tracking = `refs/remotes/origin/${packetBranch}`;
-    const fetched = await networkGit(exec, repoRoot, "fetch", "-q", "origin", `+refs/heads/${packetBranch}:${tracking}`);
-    if (fetched.code !== 0) {
-      notes.push(`could not fetch branch ${packetBranch} from origin: ${firstLine(fetched, "git fetch")}`);
+    const unfetched = await fetchBranch(exec, repoRoot, packetBranch);
+    if (unfetched) {
+      notes.push(unfetched);
       failed.push(`branch ${packetBranch} on origin not checked for the packet HEAD`);
       return drift();
     }

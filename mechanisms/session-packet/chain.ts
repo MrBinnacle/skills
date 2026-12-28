@@ -6,6 +6,10 @@
 import { extract, SCAFFOLD_MARKER } from "./packet";
 import type { StoredPacket } from "./repo";
 
+/** An id this format's tools write. Any other text would go from a stranger's packet into the next one. */
+const PACKET_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const isPacketId = (value: unknown): value is string => typeof value === "string" && PACKET_ID.test(value);
+
 async function manifestOf(packet: StoredPacket): Promise<Record<string, unknown> | undefined> {
   try {
     const text = await packet.read();
@@ -23,7 +27,7 @@ async function manifestOf(packet: StoredPacket): Promise<Record<string, unknown>
 export async function latestPacketId(packets: readonly StoredPacket[]): Promise<string | null> {
   for (const packet of packets) {
     const id = (await manifestOf(packet))?.packet_id;
-    if (typeof id === "string" && id) return id;
+    if (isPacketId(id)) return id;
   }
   return null;
 }
@@ -35,7 +39,7 @@ export async function chainNotes(packets: readonly StoredPacket[]): Promise<stri
     const manifest = await manifestOf(packet);
     const parent = manifest?.previous_packet_id;
     const id = manifest?.packet_id;
-    if (typeof parent !== "string" || !parent || typeof id !== "string") continue;
+    if (!isPacketId(parent) || !isPacketId(id)) continue;
     children.set(parent, [...(children.get(parent) ?? []), id]);
   }
   return [...children]

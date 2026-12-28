@@ -4,13 +4,15 @@
  * Mirrors snapshot_state.py plus the refusals of close_session.py; makes no commit.
  */
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { readRegularFile } from "../shared/config";
 import { latestPacketId } from "./chain";
-import { END, extract, type Manifest, SCAFFOLD_MARKER, START } from "./packet";
-import { type Exec, git, identityDrift, repoIdentity, statusPorcelain, unclaimedHeadErrors, validateCloseCommit, validateUnclaimedHead } from "./repo";
+import { treeDigest } from "./digest";
+import { END, extract, type Manifest, publishScan, SCAFFOLD_MARKER, START } from "./packet";
+import { type Exec, git, identityDrift, leadsOutside, PACKET_LIMIT, repoIdentity, statusPorcelain, unclaimedHeadErrors, validateCloseCommit, validateUnclaimedHead } from "./repo";
 import type { PacketConfig } from "./settings";
-import { ensureStoreWorktree, listPackets, resolveStore, statusExcludes } from "./store";
+import { ensureStoreWorktree, listPackets, ownFolders, resolveStore, statusExcludes } from "./store";
 import { type Receipt, rerunChecks, type UnreadableReceipt, validatePacket } from "./validate";
 
 export interface Snapshot {
@@ -51,6 +53,15 @@ export async function snapshotPacket(args: {
   const { repoRoot, config, exec } = args;
   const objective = args.objective.trim();
   if (!objective) return { ok: false, error: "refusing to write a packet: the objective is empty" };
+  const store = resolveStore(repoRoot, config);
+  const dir = store.kind === "branch" ? store.worktree : store.dir;
+  const linked = () => {
+    // The branch store checks its own worktree.
+    const outside = store.kind === "dir" ? leadsOutside(repoRoot, dir) : undefined;
+    return outside ? { ok: false as const, error: `refusing to write a packet: ${outside}` } : undefined;
+  };
+  const refused = linked();
+  if (refused) return refused;
 
   // The receiver re-runs these and rejects on a red one. That is known here, one session earlier,
   // while the cause is still in context, so no packet is written.
@@ -72,8 +83,6 @@ export async function snapshotPacket(args: {
 
   const now = args.now ?? new Date();
   const packetId = randomUUID();
-  const store = resolveStore(repoRoot, config);
-  const dir = store.kind === "branch" ? store.worktree : store.dir;
   const path = join(dir, `${fileStamp(now)}-${packetId.slice(0, 8)}.md`);
   const chain = config.chain === true;
   const listing = chain || store.kind === "branch" ? await listPackets({ repoRoot, config, exec }) : undefined;
@@ -98,15 +107,19 @@ export async function snapshotPacket(args: {
   }
 
   const head = await git(exec, repoRoot, "rev-parse", "HEAD");
+  const statusText = await statusPorcelain(exec, repoRoot, statusExcludes(config));
   const measured = {
     packet_id: packetId,
     created_at: utcIso(now),
     ...(chain ? { previous_packet_id: await latestPacketId(listing?.packets ?? []) } : {}),
     repository: {
-      root: repoRoot,
+      // The branch store goes to origin, and the path names this machine's user.
+      root: store.kind === "branch" ? "." : repoRoot,
       branch: await git(exec, repoRoot, "branch", "--show-current"),
       head,
-      status_porcelain: await statusPorcelain(exec, repoRoot, statusExcludes(config)),
+      status_porcelain: statusText,
+      // `git status` reads the same after a second edit to a changed file; the digest does not.
+      ...(statusText ? { tree_digest: (await treeDigest(exec, repoRoot, statusExcludes(config))).value } : {}),
     },
     tests: results.map((r) => ({ command: r.command, exit_code: r.exit_code, status: r.status, observed_at: observedAt, head })),
   };
@@ -131,8 +144,15 @@ export async function snapshotPacket(args: {
     "## What We Tried", "", SCAFFOLD_MARKER, "",
     "## Resume Bootstrap", "", SCAFFOLD_MARKER, "",
   ].join("\n");
+  // The agent may not change what this part of the packet says, so it is refused before the fill.
+  const leaks = store.kind === "branch" ? publishScan(body, ownFolders(repoRoot, store)) : [];
+  if (leaks.length) {
+    return { ok: false, error: `refusing to write a packet: ${leaks.join("; ")}. It comes from the objective, the branch or file names, or a command or wake condition in the sessionPacket config, and the store branch goes to origin` };
+  }
   mkdirSync(dir, { recursive: true });
-  writeFileSync(path, body, "utf-8");
+  const moved = linked();
+  if (moved) return moved;
+  writeFileSync(path, body, { encoding: "utf-8", flag: "wx" });
   return { ok: true, path, packetId, head, measured, chain };
 }
 
@@ -145,14 +165,15 @@ export function fillInstructions(snapshot: Snapshot): string {
     "",
     `1. Replace every ${SCAFFOLD_MARKER} marker: next_action.task (one exact action), next_action.purpose, and the four narrative sections.`,
     "2. Record failed approaches and null results in time order in failed_approaches and What We Tried; record decisions with their reasons.",
-    "3. Add each claim the work rests on. `verified` needs a typed probe (`path`, `commit`, or `command`) and evidence; a `command` probe counts only when the project config lists that exact command, otherwise use `unverified` with a source in evidence. When in doubt, write `unverified`.",
+    "3. Add each claim the work rests on. `verified` needs a typed probe (`path`, `commit`, or `command`) and evidence; a `path` must exist inside the repository, a `commit` must be the commit's id and never a name such as `HEAD`, and a `command` probe counts only when the project config lists that exact command, otherwise use `unverified` with a source in evidence. When in doubt, write `unverified`.",
     "4. Fill scope, blockers and references (reference artifacts; do not copy them). Keep skills_dispatched.source `model-reported`.",
     `5. Do not edit ${measuredList}: they are measured facts and the validator refuses a packet whose measured facts changed.`,
     "6. Do not commit, and do not change any other file: a commit or a tree change after this snapshot makes the packet stale.",
     "7. Write from this conversation and this repository only. Do not search outside the repository root for context; if the conversation holds little, say so in the narrative and keep claims few.",
+    "8. Never write a password, key, token or email address. Write a path relative to the repository root, never an absolute one or one that names a home folder.",
     ...(snapshot.chain
       ? [
-          "8. Record work set aside for later in parked[], one entry per item: {\"kind\", \"ref\", \"reason\"}. kind is branch-exists or remote-branch-exists (ref = the branch name; remote means origin), stash-exists (ref = the stash commit SHA from `git rev-parse stash@{n}`, never `stash@{n}`, which renumbers), or worktree-exists (ref = its path relative to the repository root). The next open probes every entry.",
+          "9. Record work set aside for later in parked[], one entry per item: {\"kind\", \"ref\", \"reason\"}. kind is branch-exists or remote-branch-exists (ref = the branch name; remote means origin), stash-exists (ref = the stash commit SHA from `git rev-parse stash@{n}`, never `stash@{n}`, which renumbers), or worktree-exists (ref = its path relative to the repository root). The next open probes every entry.",
         ]
       : []),
     "",
@@ -170,7 +191,7 @@ export async function validateFilled(args: {
   text?: string;
 }): Promise<Receipt | UnreadableReceipt> {
   const { snapshot, repoRoot, config, exec } = args;
-  const text = args.text ?? readFileSync(snapshot.path, "utf-8");
+  const text = args.text ?? readRegularFile(snapshot.path, PACKET_LIMIT);
   const receipt = await validatePacket({ text, packetPath: snapshot.path, mode: "produce", repoRoot, config, exec });
   if (!("packet_id" in receipt)) return receipt;
   const data = extract(text);

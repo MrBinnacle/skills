@@ -1,4 +1,5 @@
 /** Packet format v1: manifest extraction and structure rules. Pure; no Pi imports, no I/O. */
+import { parseUniqueJson } from "../shared/text";
 
 export const START = "<!-- SESSION-PACKET-V1";
 export const END = "SESSION-PACKET-V1 -->";
@@ -16,7 +17,7 @@ export function extract(text: string): Manifest {
   const raw = text.slice(start + START.length, end).trim();
   let data: unknown;
   try {
-    data = JSON.parse(raw);
+    data = parseUniqueJson(raw);
   } catch (e) {
     throw new PacketError(`manifest is not valid JSON: ${(e as Error).message}`);
   }
@@ -40,7 +41,11 @@ const SECRET_PATTERNS = [
   /ghs_[0-9]+_eyJ[A-Za-z0-9_-]{10,}/,
   /(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])/,
   /(?:xox[a-z]|xapp)-[0-9]+-[A-Za-z0-9-]{20,}/,
-  /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/,
+  /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/,
+  /(?<![A-Za-z0-9])glpat-[A-Za-z0-9_-]{20,}/,
+  /(?<![A-Za-z0-9])npm_[A-Za-z0-9]{36}/,
+  /(?<![A-Za-z0-9])AIza[A-Za-z0-9_-]{35}/,
+  /(?<![A-Za-z0-9])[sr]k_live_[A-Za-z0-9]{16,}/,
 ];
 /**
  * The branch store's pre-commit scan adds contact addresses: the store bypasses the repository's
@@ -48,9 +53,23 @@ const SECRET_PATTERNS = [
  */
 const CONTACT_PATTERNS = [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/];
 
-/** Refusals for bytes about to be committed to the branch store: secrets and contact addresses. */
-export function publishScan(text: string): string[] {
+/** Text in which one path reads the same in either slash form, in JSON or not, and in Git Bash form (`/c/x`). */
+const plainPaths = (text: string): string => text.replace(/[\\/]+/g, "/").replace(/(?<![a-z0-9])([a-z]):\//gi, "/$1/").toLowerCase();
+
+/**
+ * Refusals for bytes about to be committed to the branch store: secrets, contact addresses, and
+ * any of `folders`, absolute paths that name this machine or its user.
+ */
+export function publishScan(text: string, folders: readonly string[] = []): string[] {
   const errors: string[] = [];
+  const plain = plainPaths(text);
+  for (const folder of new Set(folders.map((path) => plainPaths(path).replace(/\/$/, "")))) {
+    if (folder.length < 3) continue; // a root folder names nobody
+    const found = new RegExp(`(?<![\\w.~-])${folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`);
+    if (!found.test(plain)) continue;
+    errors.push("an absolute path of this machine detected: write paths relative to the repository root");
+    break; // one folder can hold another, and the message is the same
+  }
   for (const pattern of SECRET_PATTERNS) if (pattern.test(text)) errors.push("possible secret detected");
   for (const pattern of CONTACT_PATTERNS) if (pattern.test(text)) errors.push("email address or contact string detected");
   return errors;
@@ -105,6 +124,30 @@ function list(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
+const OBJECT_FIELDS = ["repository", "skills_dispatched", "next_action", "scope"];
+const ARRAY_FIELDS = ["tests", "blockers", "wake_conditions", "failed_approaches", "claims", "references"];
+
+/**
+ * Fields of the wrong JSON type. A claim or test in the wrong container is one that no later rule
+ * reads, so a packet with such a field is refused before anything else is checked (MRB-372). An
+ * empty array or object is sound, and an absent field is reported by the required-field rule.
+ */
+export function containerErrors(data: Manifest): string[] {
+  const errors: string[] = [];
+  const isObject = (value: unknown) => typeof value === "object" && value !== null && !Array.isArray(value);
+  for (const key of OBJECT_FIELDS) if (key in data && !isObject(data[key])) errors.push(`${key} must be an object`);
+  for (const key of ARRAY_FIELDS) if (key in data && !Array.isArray(data[key])) errors.push(`${key} must be an array`);
+  for (const key of ["tests", "claims"]) {
+    list(data[key]).forEach((item, i) => {
+      if (!isObject(item)) errors.push(`${key}[${i}] must be an object`);
+    });
+  }
+  return errors;
+}
+
+/** `repository.tree_digest`, as digest.ts writes it. */
+export const TREE_DIGEST = /^v1:[0-9a-f]{64}$/;
+
 export const SCAFFOLD_MARKER = "__REQUIRED__";
 const PLACEHOLDER_TOKENS = ["TODO", "TBD"];
 const LIST_PREFIX = /^\s*(?:[-*+]\s+|\d+[.)]\s+|>\s*)*/;
@@ -150,7 +193,8 @@ export function placeholderTokens(data: Manifest, text: string): Set<string> {
 }
 
 export function validateStructure(data: Manifest, text: string): string[] {
-  const errors: string[] = [];
+  const errors = containerErrors(data);
+  if (errors.length) return errors;
   for (const key of REQUIRED) if (!(key in data)) errors.push(`missing field: ${key}`);
   for (const key of ["packet_id", "created_at", "objective"]) {
     if (key in data && !nonempty(data[key])) errors.push(`empty field: ${key}`);
@@ -161,6 +205,9 @@ export function validateStructure(data: Manifest, text: string): string[] {
   const repo = obj(data.repository);
   for (const key of ["root", "branch", "head", "status_porcelain"]) {
     if (!(key in repo)) errors.push(`missing repository field: ${key}`);
+  }
+  if ("tree_digest" in repo && (typeof repo.tree_digest !== "string" || !TREE_DIGEST.test(repo.tree_digest))) {
+    errors.push("repository.tree_digest must be `v1:` and 64 hex digits");
   }
   const nextAction = obj(data.next_action);
   for (const key of ["task", "purpose"]) {
@@ -185,7 +232,8 @@ export function validateStructure(data: Manifest, text: string): string[] {
     if (!nonempty(claim.id) || !nonempty(claim.text)) errors.push(`claims[${i}] lacks id or text`);
     if (status === "verified") {
       const probe = obj(claim.probe);
-      if (typeof probe.kind !== "string" || !["path", "commit", "command"].includes(probe.kind) || !nonempty(probe.value)) {
+      if (typeof probe.kind !== "string" || !["path", "commit", "command"].includes(probe.kind) ||
+        typeof probe.value !== "string" || !nonempty(probe.value)) {
         errors.push(`claims[${i}] lacks a typed probe`);
       }
       if (!nonempty(claim.evidence)) errors.push(`claims[${i}] lacks evidence`);

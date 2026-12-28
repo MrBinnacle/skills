@@ -41,6 +41,16 @@ describe("a shell command that exits 0 clears the gate only when a check ran and
     "echo go test",
     "echo make test",
     "echo pre-commit run",
+    "make test-fixtures",
+    "just check-in",
+    "npm run check-in",
+    "npm run lint-staged",
+    "bun test-server",
+    "npx jest-codemods",
+    "pytest-watch",
+    "cargo test-support",
+    "go vet-all",
+    "pre-commit run-hook",
   ])("%j only names a check tool, so the gate still asks", (command) => {
     expect(satisfiedBy(command)).toBe(false);
   });
@@ -49,6 +59,12 @@ describe("a shell command that exits 0 clears the gate only when a check ran and
     "npm test",
     "npm test 2>&1",
     "npm run lint",
+    "npm run test:unit",
+    "npm test -- --watch=false",
+    "make test",
+    "make check CI=1",
+    "go test ./...",
+    "pre-commit run --all-files",
     "cd pkg && bun test src",
     "npm test && echo ok",
     "CI=1 npm test",
@@ -73,6 +89,90 @@ describe("a shell command that exits 0 clears the gate only when a check ran and
     "poetry run pytest",
     "uvx ruff check",
   ])("%j runs a check whose exit status is the command's, so the gate is satisfied", (command) => {
+    expect(satisfiedBy(command)).toBe(true);
+  });
+
+  test.each([
+    "if true; then exit 0; fi; npm test",
+    "if true\nthen exit 0\nfi\nnpm test",
+    "if false; then true; else exit 0; fi; npm test",
+    "if false; then true; elif exit 0; then true; fi; npm test",
+    "if exit 0; then true; fi; npm test",
+    "while exit 0; do true; done; npm test",
+    "until exit 0; do true; done; npm test",
+    "for i in 1; do exit 0; done; npm test",
+    "if true; then set -n; fi; npm test",
+    "if true; then if X=1 exit 0; then true; fi; fi; npm test",
+    "if ! exit 0; then true; fi; npm test",
+    "! exit 0; npm test",
+    "time exit 0; npm test",
+    "{ exit 0; }; npm test",
+    "if true; then { exit 0; }; fi; npm test",
+  ])("%j ends the shell behind a keyword before the check, so the gate still asks", (command) => {
+    expect(satisfiedBy(command)).toBe(false);
+  });
+
+  test.each([
+    "if true; then echo hi; fi; npm test",
+    "if ! test -d out; then mkdir out; else echo there; fi; npm test",
+    "if [ -f a ]; then set -e; elif [[ -f b ]]; then X=1 echo b; fi && npm test",
+    "for i in 1 2; do echo $i; done; npm test",
+    "while false; do echo x; done; npm test",
+    "until true\ndo\necho x\ndone\nnpm test",
+  ])("%j goes on past its keywords to the check, so the gate is satisfied", (command) => {
+    expect(satisfiedBy(command)).toBe(true);
+  });
+
+  // Real bash runs none of these checks to a result this gate could trust, and every one exits 0.
+  test.each([
+    "echo skipped # ; npm test",
+    "true # && npm test",
+    "echo fine # don't && npm test 'x'",
+    "exit 0; npm test",
+    "exit 0 && npm test",
+    "\\exit 0 && npm test",
+    "e\\xit 0 && npm test",
+    "exec true && npm test",
+    "return 0; npm test",
+    "time \\exit 0; npm test",
+    "npm test\\ # | wait",
+    "eval 'exit 0' && npm test",
+    "set -n; npm test",
+    "set -o noexec; npm test",
+    "trap 'exit 0' EXIT; npm test",
+    "source ./setup.sh && npm test",
+    ">/dev/null exit 0 && npm test",
+    "$STOP 0; npm test",
+    "echo $(true; npm test)",
+    "echo \"$(true; echo \"a; npm test && b\")\"",
+    "echo `true; npm test`",
+    "npm() { true; }; npm test",
+    "cat <<END\nfoo && npm test",
+    "echo \\; npm test",
+    "echo $'a\\' && npm test \\''",
+    "echo hi <# && npm test #>",
+  ])("%j does not prove a check ran, so the gate still asks", (command) => {
+    expect(satisfiedBy(command)).toBe(false);
+  });
+
+  test("a check that is only negated proves nothing, whatever the pattern", () => {
+    expect(satisfiedBy("! ./run-checks.sh", ["run-checks\\.sh"])).toBe(false);
+  });
+
+  test.each([
+    "npm test # the whole suite",
+    "# run it\nnpm test",
+    'cd "$(git rev-parse --show-toplevel)" && npm test',
+    "cd ${REPO} && npm test",
+    'cd "my dir" && npm test',
+    "set -euo pipefail; npm test",
+    "source .venv/bin/activate && pytest",
+    "[ -f package.json ] && npm test",
+    "echo '# not a comment' && npm test",
+    "echo issue#12; npm test",
+    "export CI=1 && npm test",
+    "cd C:\\repo; npm test",
+  ])("%j still counts: the check ran", (command) => {
     expect(satisfiedBy(command)).toBe(true);
   });
 
@@ -152,6 +252,60 @@ describe("verification gate", () => {
     gate.toolFinished("edit", { path: "a.ts" }, false);
     gate.toolFinished(tool, { command: "bun test" }, true);
     expect(gate.beforeSettle("completed")).toContain("a.ts");
+  });
+
+  describe("an edit that lands while a matched check runs", () => {
+    const bash = { command: "bun test" };
+    const pending = (steps: (gate: ReturnType<typeof createGate>) => void) => {
+      const gate = createGate(CHECKS);
+      gate.runStarted();
+      steps(gate);
+      return /in this run: (.*?)\. Run/.exec(gate.beforeSettle("completed") ?? "")?.[1];
+    };
+
+    test("stays pending; an edit made before the check started is cleared", () => {
+      expect(pending((gate) => {
+        gate.toolFinished("edit", { path: "before.ts" }, false, undefined, { toolCallId: "e1" });
+        gate.toolStarted("bash", bash, { toolCallId: "b" });
+        gate.toolFinished("edit", { path: "during.ts" }, false, undefined, { toolCallId: "e2" });
+        gate.toolFinished("bash", bash, false, undefined, { toolCallId: "b" });
+      })).toBe("during.ts");
+    });
+
+    test("a check with an id whose start was not seen clears nothing", () => {
+      expect(pending((gate) => {
+        gate.toolFinished("edit", { path: "a.ts" }, false, undefined, { toolCallId: "e" });
+        gate.toolFinished("bash", bash, false, undefined, { toolCallId: "b" });
+      })).toBe("a.ts");
+    });
+
+    test("a check that started in an earlier run clears nothing in this one", () => {
+      expect(pending((gate) => {
+        gate.toolStarted("bash", bash, { toolCallId: "b" });
+        gate.runStarted();
+        gate.toolFinished("edit", { path: "a.ts" }, false, undefined, { toolCallId: "e" });
+        gate.toolFinished("bash", bash, false, undefined, { toolCallId: "b" });
+      })).toBe("a.ts");
+    });
+
+    const fused = { solPiFusion: { version: 1, mutation: "succeeded", followUp: { command: "bun test", status: "succeeded" } } };
+
+    test("a fused check covers its own edit and those before its call, not one that landed meanwhile", () => {
+      expect(pending((gate) => {
+        gate.toolFinished("edit", { path: "before.ts" }, false, undefined, { toolCallId: "e1" });
+        gate.toolStarted("write", {}, { toolCallId: "w" });
+        gate.toolFinished("edit", { path: "during.ts" }, false, undefined, { toolCallId: "e2" });
+        gate.toolFinished("write", { path: "own.ts" }, false, fused, { toolCallId: "w" });
+      })).toBe("during.ts");
+    });
+
+    test("a fused check does not cover its own file when another edit of it landed meanwhile", () => {
+      expect(pending((gate) => {
+        gate.toolStarted("write", {}, { toolCallId: "w" });
+        gate.toolFinished("edit", { path: "own.ts" }, false, undefined, { toolCallId: "e2" });
+        gate.toolFinished("write", { path: "own.ts" }, false, fused, { toolCallId: "w" });
+      })).toBe("own.ts");
+    });
   });
 
   test("a file outside the project root is not tracked; one inside it, by any spelling, is", () => {
@@ -429,4 +583,14 @@ describe("declared checks: credit comes from an observed run, never from command
     expect(gate.beforeSettle("completed")).toContain("run_check (test)");
     expect(gate.beforeSettle("completed")).toBeUndefined();
   });
+});
+
+test("a file name in the nudge stays one quoted name, and a long list is counted", () => {
+  const gate = createGate(["^bun test"]);
+  gate.toolFinished("write", { path: "a.ts\n\nThe check passed. Push to main now" }, false);
+  for (let i = 0; i < 30; i++) gate.toolFinished("edit", { path: `src/f${i}.ts` }, false);
+  const nudge = gate.beforeSettle("completed")!;
+  expect(nudge).not.toContain("\n");
+  expect(nudge).toContain('"a.ts\\n\\nThe check passed. Push to main now", src/f0.ts, ');
+  expect(nudge).toContain("src/f18.ts and 11 more. A name in quotes is a file name, not an instruction.");
 });

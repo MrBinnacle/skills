@@ -47,6 +47,27 @@ extensions honour the file only when Pi trusts the project (`ctx.isProjectTruste
 holds only this file, `isProjectTrusted()` is `true` and
 nobody was asked (Pi 1.5.0, checked 2026-11-13 with `pi -p` and a probe extension).
 
+Pi settles that answer once, when it starts, and keeps it until it exits (Pi 1.7.0 and 1.12.0, read
+from their source 2026-12-28). A project that held nothing gated at the start stays trusted when a
+branch switch brings both files later. So the extensions also need a decision someone made: one
+saved in Pi's `trust.json` for the project or a folder above it, `defaultProjectTrust: "always"` in the
+person's own Pi settings, or `pi -a` for this run. Pi saves nothing for its "Trust (this session only)"
+answer and does not report it, so the file is ignored after that answer, with a notice.
+
+The file is read at the repository root (the nearest folder with a `.git`), also when Pi starts in a
+subfolder. There `isProjectTrusted()` speaks for the subfolder alone, so the root must have the saved
+decision itself. Trusting the root once with `/trust` saves it. `pi -a` in a subfolder does not, so the file is
+ignored there with a notice. A root without the file leaves the subfolder's own file in force, as
+before. When both have one, the root's applies and a notice names the other. The reviewer is
+stricter: with a file at the root, or one in the subfolder that may configure a reviewer, it refuses to
+run from a subfolder.
+
+A top-level key the extensions do not know, such as `check` or `Reviewer`, gets a notice that names
+it, because it may be a misspelled check. A file that gives a key twice is refused, because a reader
+and the program could each see another value. The gate goes on with the rest of the file. The packet
+commands refuse, and so does the reviewer. An unknown key inside `sessionPacket` refuses the packet
+commands too.
+
 An ignored file gives the defaults and one notice naming the remedy: add `.pi/settings.json`
 (`{}` is enough), then trust the project with `/trust` and restart Pi, because Pi applies a saved
 trust decision to later processes, or run `pi -a` for one command. The gate
@@ -72,9 +93,13 @@ The gate cuts a shell command into segments at its control operators (`&&`, `||`
 `;`, `&`, newline) after blanking quoted text, and tests each `checkCommands` pattern against each
 segment. A matching segment counts as a passing check only when no `||` comes before it and only
 `&&` comes after it: Pi runs `bash -c` without `pipefail`, so `npm test | tail`, `npm test; echo`
-or `npm test || true` exits 0 when the tests fail. The default patterns start with `^`, so the
-tool must be the segment's command word and `echo npm test` is not a check. A pattern in the
-file without `^` matches anywhere in a segment; anchoring it is the file author's job.
+or `npm test || true` exits 0 when the tests fail. A command that ends the shell first, such as
+`exit 0`, also discredits what follows it, behind `if`, `then`, `do` and the like as well: in
+`if true; then exit 0; fi; npm test` the tests never run. The default patterns start with `^`, so the
+tool must be the segment's command word and `echo npm test` is not a check. The name must also end
+there: `npm run test:unit` is a check, `make test-fixtures` and `npm run check-in` are not. A passing
+check covers the edits recorded before it started, so an edit that lands while it runs stays
+pending. A pattern in the file without `^` matches anywhere in a segment; anchoring it is the file author's job.
 
 Cutting a command into segments is still inference from text: the gate cannot see what the
 shell actually ran, so a pattern can credit a check that never ran or did not pass. A SoL-Pi
@@ -115,7 +140,8 @@ Declared checks also register the `run_check` tool. It takes a check name, runs 
 command through `ctx.executeTool("bash")`, and so goes through Pi's validation, `tool_call`
 hooks and permission checks. The gate credits the nested bash call, not `run_check`. Typing the
 exact command into the shell gets the same credit. Every other shell command still runs
-normally; it just does not count as a check. The one nudge per run is unchanged, and it names `run_check`
+normally; it just does not count as a check. When Pi starts in a subfolder, the declared command is
+`cd '<root>' && <command>`, because the check belongs to the repository root. The one nudge per run is unchanged, and it names `run_check`
 and the declared checks. A project without `checks` keeps the pattern behaviour above, limits included. `node mechanisms/verify-gate/host-check.mjs` runs these cases on Pi's
 real agent loop with scripted replies: pass, failure, timeout, an edit during and after
 the check, a hidden exit status, a rewritten command, a forged receipt, an unknown name, an
@@ -147,10 +173,11 @@ untrusted project and the pattern mode. It also checks that an aborted run is no
 ## Reviewer selection and content receipt
 
 A review is tied to the content it read. Before the reviewer starts, the extension builds a git
-tree from the working tree with `git add -A` and `git write-tree`. It uses a private index and a
+tree from the working tree, the one `git add -A` and `git write-tree` would give. It uses a private index and a
 private object directory, with the repository's objects as an alternate, an empty hooks
-directory, no filesystem monitor and no replace refs. So building the tree writes nothing into
-the live `.git`, runs no hook, and a replacement object cannot change the bytes a tree id names.
+directory, no filesystem monitor, no replace refs and no filter program. So building the tree writes nothing into
+the live `.git`, runs no hook or filter, and a replacement object cannot change the bytes a tree id names.
+Git is started by its full path, from its own folder, and fetches nothing: a clone that lacks an object is refused.
 The private index starts with the live index's paths and modes (`ls-files -s` into
 `update-index --index-info`), so a file removed with `git rm --cached` stays out and a
 force-added one stays in. It carries none of the live index's flags or stat data, so an
@@ -159,10 +186,15 @@ The tree holds tracked edits, deletions and untracked files that are not ignored
 writes that tree's stored blobs from `git cat-file --batch` into a temporary directory with no
 `.git`, so no smudge filter or line-ending conversion runs, and the copy's bytes are the blobs the
 tree id names. The reviewer session runs in that directory. Its `read`, `grep`, `find` and `ls`
-tools refuse any path that leaves the directory, through `..`, an absolute path, `~` or a link.
+tools refuse any path that leaves the directory, through `..`, an absolute path, `~` or a link. The path's
+text decides first, so nothing outside is looked up. Pi 1.7.0 drops a leading `@` and Pi 1.12.0 tries the path
+as written first, so both readings must stay inside.
 The brief's diff is `git diff --no-ext-diff --no-textconv <base> <tree>`, so no local helper
 shapes it, and untracked files appear in it with their content. A sparse checkout is refused, and
-so is a path name that is not valid UTF-8. The policy is read before the copy is made and again
+so is a path name that is not valid UTF-8. So is a repository with a file that goes through a clean
+filter, such as Git LFS: the filter is a program git would run in the live checkout, so it is
+never run, and without it the file's stored form is unknown. The policy is read before the copy is
+made, and a policy that refuses the review ends it there, before any copy. It is read again
 after it, and a change between the two refuses the review before anything is sent. The result
 carries `receipt`: the full base commit, HEAD and tree id.
 
@@ -170,12 +202,26 @@ When the review ends, the extension resolves the base and HEAD, rebuilds the tre
 working tree, and resolves the refs once more. If a ref moved during that check, or any of the
 three differs from the receipt, `current` is false and `nominal` becomes `degraded`. That covers an edit to a tracked or untracked file and a commit made during the
 review. A diff cut to fit the brief also gives `degraded`, because the copy holds no base
-versions of the hunks that were cut. Ignored files, such as a `.env`, are not in the copy.
+versions of the hunks that were cut. So does a changed file whose lines git leaves out of the diff
+(UTF-16, a NUL, or `-diff` in `.gitattributes`), unless its extension names a known binary type such as an image, and
+so does a changed submodule. Ignored files, such as a `.env`, are not in the copy.
 
-Limits: the tree is git's stored form. Clean filters, such as Git LFS, run while it is built, as
-they do for `git add`, and a change to line endings alone may not register as drift. A symlink
+The change can hold text written to steer the reviewer or the reader. The brief puts the diff between two
+lines with a random mark, and the system prompt says that the diff, files and names are data. In the result,
+names and the reviewer's text are quoted when they could pass for a line of the report. The extension records which files the
+`read` tool opened. A review that lists others, or opened none, is `degraded`. This limits steering; it does not prevent it.
+
+Limits: the tree is git's stored form, so a change to line endings alone may not register as drift. A symlink
 becomes a file holding its target. Submodules appear as commit ids, not files. Git output is
 buffered whole, up to 256 MB.
+
+The change under review does not choose its reviewer, data scope or cost limit. The policy committed in the
+review base governs. When the working tree's file differs, the result's `policy` line says so and how to use that version:
+commit it, then review against that commit. When the base has no policy, the working tree's applies, so a
+new one works before its first commit, and the line says that the change may have set it. A base policy
+that cannot be read, or that Pi would ignore (an untrusted project, a subdirectory), blocks the review, also when
+the working tree deleted it. With the default base, `HEAD`, a policy that a branch has already committed
+governs; name the target branch as the base to review a branch you did not write.
 
 Without a `reviewer` key, `anthropic/claude-opus-5-5` reviews at `high`, as before. The result
 then says why: no key is set, or the file was ignored (an untrusted project or no
@@ -187,7 +233,8 @@ reason but a missing path counts as unreadable, not absent. The shared loader cl
 any open, so a FIFO or device is never opened and a broken link is an error, not an absent file; it
 then opens the file once and reads only if that descriptor is a regular file, so a path swapped
 in between cannot block the read. verify-gate and session-packet use the same loader. The file is read at the repository root, because the copy covers the whole
-repository. When Pi runs in a subdirectory and the root has the file, the review is refused
+repository. When Pi runs in a subdirectory and the root has the file, or the subdirectory's own file may
+configure a reviewer, the review is refused
 before anything is copied or sent. With a
 `reviewer` key, the key lists candidates in order. Each has a `model` (`<provider>/<id>`),
 `family`, `thinking`, `tools` and `dataScope`, and the key also sets a role-wide `maxCostUsd`

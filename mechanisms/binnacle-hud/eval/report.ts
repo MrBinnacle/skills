@@ -3,8 +3,9 @@
 // incumbent's note and the main agent's verdict beside it where the sample has them.
 //
 //   bun mechanisms/binnacle-hud/eval/report.ts <log.json> <labels.md>
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { grounded, parseReply, recordOf, type Reply } from "../observer";
+import { writePrivate } from "./private";
 
 type LogSample = {
   id: string;
@@ -62,6 +63,6 @@ if (import.meta.main) {
     process.exit(2);
   }
   const s = sheet(JSON.parse(readFileSync(logPath, "utf-8")) as Log);
-  writeFileSync(out, s);
+  writePrivate(out, s);
   console.log(s.split("\n").slice(0, 4).join("\n"));
 }

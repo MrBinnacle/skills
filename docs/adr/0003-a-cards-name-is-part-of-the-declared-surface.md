@@ -1,6 +1,6 @@
 # A card's name is part of the declared surface
 
-Status: accepted, 2026-09-08. Amends [ADR 0002](0002-a-release-is-a-delivery-event.md) on one
+Status: accepted, 2026-09-08; amended, 2026-12-16 (owner direction on discoverability). Amends [ADR 0002](0002-a-release-is-a-delivery-event.md) on one
 clause: what the version number promises. ADR 0002's principal decision — that a release is the
 act of delivering changed cards to installed users — is untouched and remains non-negotiable.
 
@@ -44,11 +44,7 @@ would inflate the major number until it carried no information and create a stan
 not to retire — defeating a collection whose stated purpose is retiring cards on recorded
 evidence. That reasoning holds. Retirement stays minor. Nothing here touches it.
 
-**The same reasoning points the other way for renames.** A version scheme should price the
-behaviours the project wants. Retirement is routine and intended, so it must stay cheap. Renaming
-is rare and avoidable — #286 is the first published-card rename since the release regime began —
-so it should be expensive. Making a rename major creates the incentive to name a card well the
-first time, which is the lesson #286 was.
+**Version numbers communicate compatibility, not permission to improve a product.** The September decision to make renaming expensive as a deterrent is superseded. Product-facing names and descriptions can change when they help developers find and understand a card. The maintainer's shorthand is not the prospective reader's vocabulary. A breaking change to the installed command or path requires a major version and migration instructions, regardless of its commercial merit. Changing a public title without changing the installed contract does not constitute a card rename. Test alternatives with real discovery queries and use the existing release process.
 
 Retiring and renaming look similar from inside the repository and are opposites from outside it.
 Retiring removes something a consumer was told could be removed. Renaming moves something a
@@ -76,7 +72,7 @@ make a rename cheap without lying to consumers. Rejected on mechanism rather tha
 `scripts/validate_conformance.py:616-644` refuses a card "named by more than one plugin" and
 asserts each published card is "named exactly once by the manifest." An alias requires changing
 that conformance rule first, which is a larger decision than this one and should be made on its
-own. If renames become frequent enough to be worth the machinery, that is the ticket to open.
+own. Reconsider this option whenever a useful naming improvement would otherwise break existing consumers. Prefer supported native migration or alias mechanisms and verify actual resolution before changing the compatibility rule. Do not create duplicate model-invocable cards solely for search ranking.
 
 **Widening the surface to the whole card set.** Rejected for the reasons ADR 0002 gives, which
 this ADR does not disturb.
@@ -103,13 +99,9 @@ this ADR does not disturb.
 
 - **Non-negotiable:** that a release is a delivery event. Inherited from ADR 0002, restated here
   only so this amendment cannot be read as reopening it.
-- **Revisable with new evidence:** that a rename is major rather than minor. *Revisit if:* renames
-  become frequent enough that the major number inflates until it carries no information — the same
-  failure mode ADR 0002 guarded against for retirement, arriving by the other door. The remedy
-  then is the alias mechanism above, not a reclassification.
-- **Revisable with new evidence:** that no alias mechanism is available. *Revisit if:*
-  `validate_conformance.py`'s one-name rule is changed for some other reason, which would make the
-  alias cheap.
+- **Compatibility:** the current gate treats directory renames as major because existing installed names can stop resolving. Revisit the classification when a supported migration demonstrably preserves the installed contract; do not wait for repeated breakage or major-version inflation.
+- **Discovery:** do not retain a poorly understood name merely because the old naming brief selected it. Test public titles, descriptions and search retrieval independently of installed identifiers. The December 16 search comparison returned the former `git-pull-rebase-trap` at rank 1 versus `pull-rebase` at rank 52, and former `subagent-research-reliability` at rank 2 versus `subagent-handback` at rank 92. These are observational comparisons of indexed records, not controlled name-only experiments.
+- **Revisable with new evidence:** the one-name conformance rule may be revised when a compatible native alias or migration is qualified. Preserve unique canonical card identity and prevent duplicate automatic loading. Do not weaken the check without that evidence.
 
 *Revisit if:* a card is found to be resolved by something other than its name — a stable id, a
 digest — which would move the surface off the name and onto that.

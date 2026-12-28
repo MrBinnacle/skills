@@ -20,18 +20,12 @@ WHAT COUNTS AS A SKILL FOLDER
 
 COMPILED PYTHON
     A skill that ships a script leaves `__pycache__/*.pyc` behind the first time
-    it runs. Nobody shipped those files; the reader's own interpreter wrote them.
-    Blanket-skipping `__pycache__` would answer that, and would also carve out a
-    directory the check never opens -- a hiding place at exactly the boundary
-    this check exists to hold. So bytecode is admitted only when the source it
-    derives from is present and readable beside it: `__pycache__/mod.*.pyc`
-    passes if and only if `mod.py` sits in the parent directory. A payload at
-    `__pycache__/evil.pyc` has no `evil.py` and fails.
-
-    Note what this does NOT admit. Test-runner state (`.pytest_cache/`) derives
-    from nothing readable in the folder, so it is not admitted by the bytecode
-    rule. It is instead excluded earlier, by the gitignore rule below, because
-    it is not a file in the repository at all.
+    it runs, written by the reader's own interpreter. Python runs such a file in
+    place of the `.py` beside it, and neither its name nor its place shows what
+    it was compiled from, so it is not readable and no `.pyc` is admitted. Nothing
+    is lost by deleting it: Python writes it again from the source. The rejection
+    says so. (Comparing it with a fresh compile was considered: the bytes depend
+    on the Python version and on the path, and the reader may have no Python.)
 
 GIT-IGNORED PATHS
     A file git ignores is not in the published tree and never will be, so this
@@ -99,7 +93,6 @@ from typing import Final, Iterator, NoReturn
 ALLOWED_SUFFIXES: Final[tuple[str, ...]] = (".md", ".txt", ".py", ".json")
 
 SKILL_MARKER: Final[str] = "SKILL.md"
-PYCACHE_DIR: Final[str] = "__pycache__"
 
 
 def fail(msg: str) -> NoReturn:
@@ -215,19 +208,6 @@ def ignored_files(root: Path, files: list[Path]) -> set[Path]:
     return {f for f in files if str(f) in reported}
 
 
-def bytecode_source(path: Path) -> Path | None:
-    """The .py a compiled file derives from, or None if it is not compiled Python.
-
-    CPython writes `mod.cpython-313.pyc`, and pytest writes
-    `test_mod.cpython-313-pytest-8.4.1.pyc`. The module name is the part before
-    the first dot in either case.
-    """
-    if path.suffix != ".pyc" or path.parent.name != PYCACHE_DIR:
-        return None
-    module = path.name.split(".", 1)[0]
-    return path.parent.parent / f"{module}.py"
-
-
 def describe(root: Path, path: Path) -> str:
     try:
         return path.relative_to(root).as_posix()
@@ -239,13 +219,10 @@ def violation(root: Path, path: Path) -> str | None:
     """The reason this file is not a declared readable format, or None."""
     if path.suffix in ALLOWED_SUFFIXES:
         return None
-    source = bytecode_source(path)
-    if source is not None:
-        if source.is_file():
-            return None
+    if path.suffix == ".pyc":
         return (
-            f"{describe(root, path)}: compiled Python with no readable source "
-            f"beside it (expected {describe(root, source)})"
+            f"{describe(root, path)}: compiled Python, which cannot be read; delete "
+            f"it and check again (Python writes it again from the .py)"
         )
     kind = path.suffix if path.suffix else "no extension"
     return f"{describe(root, path)}: {kind} is not a declared readable format"
@@ -256,33 +233,14 @@ def reader_command(target: str = "<the folder you installed>") -> str:
 
     Generated from ALLOWED_SUFFIXES rather than typed out a second time, so the
     published text cannot drift from the predicate this script enforces.
-
-    THE ONE-LEVEL ANCHOR, and it is the part that is easy to get wrong.
-        `bytecode_source()` admits a `.pyc` only when it is a DIRECT child of a
-        `__pycache__` directory -- `path.parent.name == PYCACHE_DIR`. A bare
-        `-path '*/__pycache__/*.pyc'` is weaker than that, because `*` spans
-        slashes: it also matches `__pycache__/anything/deeper/x.pyc`. Without
-        the `! -path '*/__pycache__/*/*'` guard on both steps, a payload nested
-        one level down is excluded by step 1 and then passed by step 2, whose
-        `${f%/__pycache__/*}` resolves back to the skill root where an unrelated
-        `helper.py` may sit. The reader gets a clean bill on a tree this gate
-        rejects, in the paragraph published so they need not trust us.
     """
     names = " ".join(f"! -name '*{suffix}'" for suffix in ALLOWED_SUFFIXES)
-    nested = f"! -path '*/{PYCACHE_DIR}/*/*'"
     return "\n".join(
         [
-            "# 1. Nothing but the declared formats. Compiled Python is step 2.",
             f"find -L {target} -type f \\",
-            f"  {names} \\",
-            f"  ! \\( -path '*/{PYCACHE_DIR}/*.pyc' {nested} \\)",
+            f"  {names}",
             "",
-            "# 2. Every compiled file sits directly in __pycache__ with its source beside it.",
-            f"find -L {target} -path '*/{PYCACHE_DIR}/*.pyc' {nested} -exec sh -c \\",
-            f"  'for f; do d=${{f%/{PYCACHE_DIR}/*}}; b=${{f##*/}}; "
-            '[ -f "$d/${b%%.*}.py" ] || echo "$f"; done\' _ {} +',
-            "",
-            "# Both print nothing when the commitment holds on your machine.",
+            "# It prints nothing when the commitment holds on your machine.",
             "# -L matters: installs are symlinked, and find without it skips them.",
         ]
     )

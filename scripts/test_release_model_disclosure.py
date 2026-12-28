@@ -199,14 +199,17 @@ def case_landing_page_states_the_same_promise() -> None:
     wrong one to leave unasserted.
     """
     text = " ".join(SITE.read_text(encoding="utf-8").split())
+    # The page may call them cards or skills, but the same word throughout the promise.
+    word = "skill" if "a skill's name" in text else "card"
     check(
         "the landing page names a card's name as part of the promise",
-        "a card's name" in text and "the set of cards is not" in text.lower(),
+        f"a {word}'s name" in text and f"the set of {word}s is not" in text.lower(),
         text[:400],
     )
     check(
-        "the landing page states that renaming a card is a major release",
-        bool(re.search(r"[Rr]enaming a card is a major release", text)),
+        "the landing page prices breaking installed renames as major and separates public titles",
+        f"Changing an installed {word} name is a major release if it breaks the installed command or path." in text
+        and "Public-facing titles can change without changing the installed name." in text,
         text[:400],
     )
     check(

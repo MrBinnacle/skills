@@ -49,7 +49,7 @@ test('strip, narrow window: the full strip above the prompt', { options: { narro
   await start($, on)
   const ui = await $.ui.mount(pane('inline', { columns: 96, rows: 40, isFullscreen: true }))
   expect(await shown(ui)).not.toMatch(/side panel/)
-  expect(await shown(ui)).toMatch(/ . log 0/)
+  expect(await shown(ui)).toMatch(/ · Log: 0/)
 })
 
 test('/hud narrow strip stores the setting', async ($, on) => {
