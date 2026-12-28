@@ -36,6 +36,10 @@ def run_check(root: Path, check: dict) -> tuple[dict, str]:
     return entry, (result.stdout + result.stderr)[-2000:]
 
 
+def identity(root: Path) -> tuple[str, str]:
+    return git(root, "rev-parse", "HEAD"), git(root, "branch", "--show-current")
+
+
 def run_checks(root: Path, config: dict) -> tuple[list[dict], list[str]]:
     """Run every receiver check. Returns the manifest entries and the red ones' reports.
 
@@ -47,9 +51,20 @@ def run_checks(root: Path, config: dict) -> tuple[list[dict], list[str]]:
     """
     entries: list[dict] = []
     reports: list[str] = []
+    before = identity(root)
     for check in config.get("receiver_checks", []):
         entry, output = run_check(root, check)
         entries.append(entry)
+        after = identity(root)
+        if after != before:
+            # A check committed or switched branch, so its pass and the HEAD
+            # this packet would record belong to different revisions, even if
+            # a later check moves back (MRB-350).
+            reports.append(
+                f"repository moved during validation: receiver check "
+                f"'{check.get('name', check['command'])}' left {before} as {after}"
+            )
+            break
         if entry["exit_code"] != 0:
             reports.append(
                 f"receiver check '{check.get('name', check['command'])}' exited "
@@ -70,7 +85,7 @@ def main() -> int:
     config = json.loads(args.config.read_text(encoding="utf-8"))
     tests, red = run_checks(root, config)
     if red:
-        print("refusing to write a packet: a receiver check is red", file=sys.stderr)
+        print("refusing to write a packet: a receiver check is red or moved the repository", file=sys.stderr)
         for report in red:
             print(report, file=sys.stderr)
         return 1
