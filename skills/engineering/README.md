@@ -1,4 +1,4 @@
-# Engineering skills
+# Binnacle Engineering
 
 Find false-green tests, check whether a deployment is live, prevent unexpected Git rebases, and save work for the next session. This bucket installs as the `mrbinnacle-engineering` plugin, and its [`plugin.json`](.claude-plugin/plugin.json) is the authoritative list of what it installs. Choose a card by the problem below. Each card's `EVIDENCE.md` records where the card came from and what has and has not been measured; an installed card is not thereby shown to work. `im-down`, `im-up`, `pretooluse-prose` and `stale-deploy` name Claude Code mechanisms. For what delivery has been observed on each runtime, read the [runtime delivery matrix](https://github.com/MrBinnacle/skills/blob/main/docs/product/runtime-delivery-matrix.md).
 
