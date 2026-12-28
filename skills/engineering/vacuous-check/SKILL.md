@@ -115,9 +115,10 @@ done
 [ "$failed" -eq 0 ] || exit 2
 ```
 
-**A detector that scanned zero inputs and exits 0 is a vacuous check.** A
-bad glob or an empty file list yields no findings, which reads as clean. Count
-what it scanned and fail on zero: `[ "$scanned" -gt 0 ] || exit 2`.
+**When a check is required, checking nothing must not count as passing.** A bad
+glob or empty file list reads as clean. Count what was checked and fail on zero:
+`[ "$scanned" -gt 0 ] || exit 2`. Accept empty input only when the contract
+explicitly permits it.
 
 **The tell is a clean sweep.** When every probe in a batch returns the
 negative — including cases you expected to pass — suspect the harness before
@@ -137,9 +138,8 @@ looseness; a new failure is a genuine find, not a regression.
 
 ## Example
 
-The origin incidents, the retry loop and the test harness, are in
-[case-study.md](case-study.md). Open it before rewriting a retry loop or a
-comparison helper.
+The origin incidents are in [case-study.md](case-study.md). Open it before
+rewriting a retry loop or a comparison helper.
 
 Open [gotchas.md](gotchas.md) when a check accepts failure output or a probe misreports. It records every dated occurrence.
 
