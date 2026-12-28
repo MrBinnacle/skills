@@ -2,12 +2,9 @@
 
 Most collections only ever grow. This one also turns skills away — including its own.
 
-A skill gets in here only when it clears the [admission policy](ADMISSION.md). The policy asks
-four questions, and all four must be true. Does a current frontier model fail the job without the
-skill, in a failure that was observed rather than predicted? Does that failure recur
-independently? Is a skill the right control surface for it? Is the case written down so that a
-later reader can see why the card entered, and retire it? Each card's `EVIDENCE.md` holds its
-answers, and the evidence most cards carry is a dated record of the failure that produced them.
+A skill gets in here only when it clears the [admission policy](ADMISSION.md), which asks whether
+it helps someone accomplish something valuable, and wants that shown in a run. Preventing a
+repeated mistake is one way to qualify. Each card's `EVIDENCE.md` holds its answers.
 
 A screen is a different kind of evidence: the same task run with the skill and without it, scored
 by a deterministic check ([skill-harness](https://github.com/MrBinnacle/skill-harness)). One
