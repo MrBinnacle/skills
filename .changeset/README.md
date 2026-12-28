@@ -78,8 +78,12 @@ from its `CHANGELOG.md` section, then run:
 
 ```bash
 gh release create v<version> --title v<version> --notes-file <the section> --latest
+gh workflow run pages.yml --ref main   # publish the site, only once the owner approves it
 python scripts/check_release_public.py
 ```
+
+A merge to `main` no longer publishes the site: `pages.yml` runs only when started by hand, so
+the site goes live as its own approved step, after the installation checks pass.
 
 The check fails when the tag is missing or off `main`, when any `v*` tag has no published
 GitHub Release, when another release is marked Latest, or when the newest Pages deploy is older

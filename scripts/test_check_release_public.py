@@ -16,7 +16,8 @@ tell apart:
   - GitHub serves assets/social-preview.png as the social preview: green;
   - it serves other bytes, or a generated preview: red, naming the upload as the fix;
   - the served image cannot be downloaded: red, not a traceback;
-  - PAGES_PATHS names exactly the paths pages.yml deploys on, so no deployed file escapes the check;
+  - PAGES_PATHS covers every file pages.yml's cp lines publish, and names nothing else;
+  - pages.yml starts only by hand (workflow_dispatch), so a merge to main never publishes the site;
   - the newest Pi install receipt tested the README's Pi pin: green; another pin, or no receipt: red;
     a README with no Pi command: green.
 
@@ -121,15 +122,36 @@ def by_default() -> list[str]:
 
 
 def path_drift() -> list[str]:
-    """Each path pages.yml's on.push.paths lists that PAGES_PATHS lacks, and the reverse."""
+    """Each file pages.yml's cp lines publish that PAGES_PATHS misses, and each PAGES_PATHS entry nothing publishes."""
+    from fnmatch import fnmatch
+    from validate_site_links import deploy_copies
+    workflow = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
+    sources = {source.removesuffix("/.") for source in deploy_copies(workflow).values()}
+    sources.add(".github/workflows/pages.yml")
+    # `cp -r site/. _site/` carries a flag, so deploy_copies skips it; read it here.
+    if "cp -r site/. _site/" in workflow:
+        sources.add("site")
+
+    def covers(entry: str, source: str) -> bool:
+        return fnmatch(source, entry) or source == entry or source.startswith(entry + "/")
+
+    return [f"pages.yml publishes {x}, which PAGES_PATHS misses" for x in sorted(sources)
+            if not any(covers(e, x) for e in PAGES_PATHS)] + \
+           [f"PAGES_PATHS names {e}, which pages.yml does not publish" for e in PAGES_PATHS
+            if not any(covers(e, x) for x in sources)]
+
+
+def manual_only() -> list[str]:
+    """pages.yml starts only by hand, so a merge to main never publishes the site (MRB-372)."""
     lines = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8").splitlines()
-    start = lines.index("    paths:") + 1
-    listed = []
+    start = lines.index("on:") + 1
+    triggers = []
     for line in lines[start:]:
-        if not line.startswith("      - "):
+        if line and not line.startswith(" "):
             break
-        listed.append(line[8:].strip('"').removesuffix("/**"))
-    return [f"pages.yml only: {x}" for x in listed if x not in PAGES_PATHS] +            [f"PAGES_PATHS only: {x}" for x in PAGES_PATHS if x not in listed]
+        if line.startswith("  ") and not line.startswith("   ") and line.strip():
+            triggers.append(line.strip().rstrip(":"))
+    return [] if triggers == ["workflow_dispatch"] else [f"pages.yml triggers: {triggers}"]
 
 
 def expect(name: str, got: list[str], *needles: str) -> bool:
@@ -160,6 +182,7 @@ CASES = [
     ("nothing to deploy is no gap", gaps(site="", pages=[])),
     ("an undeployed favicon change is a gap", gaps(favicon="fff"), "last change fff is not deployed"),
     ("the check reads every path pages.yml deploys on", path_drift()),
+    ("a merge to main does not publish the site", manual_only()),
     ("an annotated tag is read by its commit", gaps(tags="aaa\trefs/tags/v1.0.0\nttt\trefs/tags/v1.1.0\nbbb\trefs/tags/v1.1.0^{}")),
     ("an old social preview is a gap", gaps(served=b"old image"),
      "The social preview GitHub serves (fbb22b3adc86) is not assets/social-preview.png: upload assets/social-preview.png in Settings, General, Social preview."),
