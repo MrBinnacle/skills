@@ -16,6 +16,7 @@ async function app($: any, on: any, none: (typeof NONE)[number] = 'start', surfa
   const store: any = { log: [], view: { ring: 1, expand: 0, failed: '' } }
   const versions: Record<string, number> = {}
   const moved: string[] = []
+  const refused: string[] = []
   const heldAtMove: string[] = []
   let failing = ''
   on('command.register', () => ({ value: undefined }))
@@ -24,7 +25,7 @@ async function app($: any, on: any, none: (typeof NONE)[number] = 'start', surfa
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('ui.focus', { plugin: '*' }, (_: any, e: any) => {
     const to = e.key ?? e.element
-    if (to.startsWith('thought') && to !== at) return { deny: 'not drawn' }
+    if (to.startsWith('thought') && to !== at) { refused.push(to); return { deny: 'not drawn' } }
     moved.push(to)
     heldAtMove.push(held)
     keysIn = to
@@ -59,7 +60,7 @@ async function app($: any, on: any, none: (typeof NONE)[number] = 'start', surfa
   const send = (kind: 'change' | 'submit', text = held) => ui.input({ key: at, text, kind })
   await draw()
   return {
-    store, clock, moved, heldAtMove, hasKeys: () => keysIn === at, field: () => at,
+    store, clock, moved, refused, heldAtMove, hasKeys: () => keysIn === at, field: () => at,
     fail: (key: string) => { failing = key },
     press: (key: string) => ui.press({ key }),
     text: () => held,
@@ -225,6 +226,17 @@ test('desktop: a new field drawn late still gets the keys', async ($, on) => {
   await a.rest()
   expect(a.hasKeys()).toBe(true)
   expect(a.text()).toBe('')
+})
+
+// The app draws a new field a moment after the keep, so asking for the keys at once is always refused and costs a try.
+test('desktop: a new field is not asked for the keys before the app has had time to draw it', async ($, on) => {
+  const a = await app($, on)
+  await type(a, 'first')
+  await a.keep()
+  await a.clock.settle()
+  expect(a.refused).toEqual([])
+  await a.rest()
+  expect(a.hasKeys()).toBe(true)
 })
 
 // Typing did not empty the field, so nothing may take the field away from under the typing.
