@@ -46,7 +46,8 @@ shape of a card, is a major change. Corrections within a card are a patch.
 > **Amended 2026-10-17 by [ADR 0005](0005-the-install-route-is-what-a-consumer-resolves.md).**
 > The **install path** in the paragraph above is the install route a consumer resolves: the
 > marketplace `name`, the source repository, and the plugin `name`s. Changing any of them
-> remains a major change. The spelling of a command in `README.md` §Install is not the route, so
+> remains a major change, except a repository move whose old address still redirects, which 0005
+> prices as a patch since 2026-12-15. The spelling of a command in `README.md` §Install is not the route, so
 > correcting it is a patch. The amendment came from
 > [#447](https://github.com/MrBinnacle/skills/issues/447): this paragraph, the glossary and
 > release gate G10 priced the same change three different ways. Read 0005 for the current rule.

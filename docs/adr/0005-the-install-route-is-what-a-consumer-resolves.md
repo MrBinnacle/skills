@@ -4,7 +4,8 @@ Status: accepted, 2026-10-17. Amends [ADR 0002](0002-a-release-is-a-delivery-eve
 clause: what counts as a change to the install path. ADR 0002's principal decision, that a
 release is the act of delivering changed cards to installed users, is untouched and remains
 non-negotiable. [ADR 0003](0003-a-cards-name-is-part-of-the-declared-surface.md) is untouched:
-a card's name stays in the declared surface and a rename stays major.
+a card's name stays in the declared surface and a rename stays major. Amended 2026-12-15 on one
+point, what a move of the source repository costs: see [Amendment](#amendment-2026-12-15-a-repository-move).
 
 ## What happened
 
@@ -66,8 +67,8 @@ could act on. A major bump for a spelling change repeats that failure from the o
 
 **A changed name does break that record.** If the marketplace `name` changes, the user's
 recorded marketplace no longer matches the published one. If a plugin `name` changes or
-disappears, the plugin the user enabled no longer resolves. If the repository moves, the
-recorded source no longer serves the collection. In each case a user who takes no action loses a
+disappears, the plugin the user enabled no longer resolves. If the repository moves and its old
+address stops serving, the recorded source no longer serves the collection. In each case a user who takes no action loses a
 route that worked. That is the major change this ADR prices.
 
 **#333 is a fact about a new install, not an installed one.** The shorthand
@@ -92,10 +93,10 @@ Three boundaries, each deliberate:
   installed user loses it. A new plugin ships cards, and the existing card rules price those.
 - **An edit to a description or to any field other than a name is not a route change.** Case 3
   still refuses `minor` or `major` for a diff that touches neither a card nor a route name.
-- **The source repository is in the rule but not in the gate.** No file in this repository names
-  the repository it is published from, so no diff here can show it moving. A transfer or rename
-  of `MrBinnacle/skills` is a major change under this ADR, and the changeset that records it must
-  declare `major` by hand.
+- **The gate sees a new source repository, but not whether the old address still serves.** That
+  answer sets the price, so a person declares it. When a plugin entry names a different
+  repository than it did at the merge-base, the gate accepts `major` as well as `patch`. See the
+  amendment below.
 
 ## Considered and rejected
 
@@ -119,6 +120,41 @@ then fail to warn them.
 - Nothing changes for an installed user. This ADR changes how future changes are priced, not
   anything a user has installed.
 
+## Amendment, 2026-12-15: a repository move
+
+**What was wrong.** This record said "No file in this repository names the repository it is
+published from", and that a transfer or rename "must declare `major` by hand". The first statement
+became false on 2026-10-20, when [#518](https://github.com/MrBinnacle/skills/pull/518) gave each
+marketplace entry a source URL. The second could not be obeyed: a move touches no card and no
+route name, so G10 case 3 refused the `major` this record asked for.
+
+**What was measured.** Claude Code 2.1.348 on Windows, with a throwaway configuration and a test
+marketplace served over git HTTP from a local address:
+
+| The old address | `plugin marketplace update` | `plugin update` |
+| --- | --- | --- |
+| answers with a redirect (301) | exit 0, the new release arrives | exit 0, 1.0.0 to 2.0.0 |
+| no longer exists | exit 1, "repository not found" | exit 0, "already at the latest version", while 3.0.0 exists |
+
+GitHub redirects git operations after a rename or a transfer, until a new repository takes the old
+name. `git ls-remote` on two renamed public repositories returned their current commits. A move of
+this repository on GitHub was not tested, and neither was Pi, whose install command names the
+repository too.
+
+**Amended rule.** The decision sentence does not change: a change is major only when an installed
+user who takes no action loses something or must act. Applied to a move:
+
+- The old address still serves, by redirect: the user loses nothing. The change is a **patch**.
+- The old address stops serving: the user stops receiving releases, and `plugin update` tells them
+  they are up to date. The change is **major**, and the changeset tells them to add the new address.
+
+Pricing every move as major, as this record first did, would repeat the false alarm it was written
+to stop.
+
+**Removing a plugin stays major.** [ADR 0009](0009-the-collection-also-ships-mods-it-authored.md)
+said that removing a mod is minor. A mod is a plugin of its own, so removing it removes a plugin
+name, and G10 refused the minor price. ADR 0009 now gives the price this record sets.
+
 ## Decision status
 
 - **Non-negotiable:** that a release is a delivery event. Inherited from ADR 0002, restated here
@@ -129,6 +165,7 @@ then fail to warn them.
   command form itself changes what gets resolved. Either finding would put the command text back
   inside the route, ADR 0002's literal reading would stand, and
   `.changeset/install-form-https-333.md` would return to `major`.
-- **Revisable with new evidence:** that the gate watches names and not the source repository.
-  *Revisit if:* a file in this repository comes to name the repository it is published from,
-  which would make a repository move observable in a diff.
+- **Revisable with new evidence:** that a move behind a redirect is a patch. *Revisit if:* an
+  installed user, on Claude Code or Pi, is found who stopped receiving releases while the old
+  address redirected. The earlier condition here, that a file in this repository comes to name the
+  repository it is published from, was met by #518 and led to this amendment.

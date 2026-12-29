@@ -114,6 +114,9 @@ Checks (all must pass; failures are listed, not first-fail):
            ``.claude-plugin/marketplace.json`` differs from the merge-base, or
            a plugin ``name`` the merge-base carried is gone. A plugin name
            only added, or an edit to any other field, is not a route change.
+           An entry that names a new source repository may declare the route
+           price or patch: the price turns on whether the old address still
+           serves, which no diff shows (ADR 0005, amendment of 2026-12-15).
            The route price is read from ADR 0005 only when a route change is
            observed, and a missing or unreadable ADR 0005 then fails closed.
         6. A branch-added changeset whose diff changes a card's load mode and
@@ -1078,6 +1081,24 @@ def classify_route_change(root: Path, base_rev: str) -> str | None:
     return "; ".join(details) if details else None
 
 
+def source_repository_moved(root: Path, base_rev: str) -> bool:
+    """Whether a plugin entry on both sides names a different source repository."""
+
+    def sources(rev: str) -> dict[str, str]:
+        ok, blob = _git_ok(root, ["show", f"{rev}:{MANIFEST_REL}"])
+        plugins = json.loads(blob).get("plugins") if ok else None
+        return {
+            entry["name"]: entry["source"].get("url") or entry["source"].get("repo") or ""
+            for entry in (plugins if isinstance(plugins, list) else [])
+            if isinstance(entry, dict)
+            and isinstance(entry.get("name"), str)
+            and isinstance(entry.get("source"), dict)
+        }
+
+    base, head = sources(base_rev), sources("HEAD")
+    return any(base[name] != head[name] for name in base.keys() & head.keys())
+
+
 def _rank(level: str) -> int:
     return BUMP_RANK[level]
 
@@ -1586,6 +1607,7 @@ def _gate_bump_classification_inner(
     try:
         diff = classify_surface_diff(root, merge_base)
         route = classify_route_change(root, merge_base)
+        moved = source_repository_moved(root, merge_base)
     except ValueError as exc:
         errors.append(f"G10: {exc}")
         return
@@ -1597,9 +1619,11 @@ def _gate_bump_classification_inner(
             return
     required = required_price_for_diff(diff, prices)
     route_price: str | None = None
-    if route is not None:
+    move_price: str | None = None
+    if route is not None or moved:
         try:
-            route_price = derive_route_price(root)
+            move_price = derive_route_price(root)
+            route_price = move_price if route is not None else None
         except ValueError as exc:
             errors.append(f"G10: cannot derive the install-route price from the ADRs: {exc}")
             return
@@ -1612,6 +1636,13 @@ def _gate_bump_classification_inner(
             ("the branch", "patch", "adds only empty changesets or none, so it declares no bump")
         ]
     for who, declared, says in declarations:
+        if (
+            moved
+            and route is None
+            and declared == move_price
+            and _surface_shortfall(diff, prices, required, declared, route, route_price) is None
+        ):
+            continue
         if not diff["touched"]:
             if route_price is None and _rank(declared) > _rank(prices["patch"]):
                 # Case 3: nothing under skills/*/*/ and no route name changed, so

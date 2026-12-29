@@ -48,9 +48,11 @@ The mod's README states what was verified, on which Claude Code build and date, 
 **A mod's version moves with the collection's.** `release_gate.py` G1 stamps every plugin's
 `plugin.json` from `package.json`, and a mod's manifest is one of them.
 
-**A mod is priced as a card.** Adding or removing a mod is minor, as admitting or retiring a card
-is under ADR 0002. Renaming a mod is major, because an installed user resolves it by its plugin
-name, which is part of the install route under ADR 0005. A correction inside a mod is a patch.
+**What a mod change costs.** Adding a mod is minor, as admitting a card is under ADR 0002.
+Renaming or removing a mod is major, because an installed user resolves it by its plugin name,
+which is part of the install route under ADR 0005. A correction inside a mod is a patch.
+*Corrected 2026-12-15:* this paragraph first priced removing a mod as minor. That contradicted ADR
+0005, the gate that enforces it, and the last rejected option below.
 
 **A mod enters at the next release.** A new marketplace entry cannot pin a release commit that
 predates it. Until the next release ships, the entry names the current pin, and an install of
