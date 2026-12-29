@@ -124,19 +124,19 @@ def leaves_nothing_in_temp() -> bool:
 def tree_state_cases() -> None:
     """Run a copy of the script from a fixture repo, so its steps can edit tracked code."""
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        root = Path(tmp)
-        (root / "scripts").mkdir()
+        root = Path(tmp) / "repo"
+        (root / "scripts").mkdir(parents=True)
         shutil.copy(SCRIPT, root / "scripts" / "ci_local.py")
         (root / "code.py").write_text("limit = 5\n", encoding="utf-8")
-        workflow = root / "flow.yml"
+        workflow = Path(tmp) / "flow.yml"
 
         def git(*args: str) -> str:
             return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
 
-        def gate(*steps: str) -> subprocess.CompletedProcess[str]:
+        def gate(*steps: str, extra: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
             body = "".join(f"      - name: S{i}\n        run: {step}\n" for i, step in enumerate(steps, 1))
             workflow.write_text(f"jobs:\n  a:\n    steps:\n{body}", encoding="utf-8")
-            return subprocess.run([sys.executable, "scripts/ci_local.py", "--workflow", str(workflow)], cwd=root,
+            return subprocess.run([sys.executable, "scripts/ci_local.py", "--workflow", str(workflow), *extra], cwd=root,
                                   capture_output=True, text=True, encoding="utf-8", errors="replace")
 
         git("init", "-q")
@@ -145,8 +145,44 @@ def tree_state_cases() -> None:
         head = git("rev-parse", "--short", "HEAD")
 
         clean = gate("exit 0")
-        check("a clean run names its commit", clean.returncode == 0 and f"failed at {head}\n" in clean.stdout,
+        check("a clean run names its commit", clean.returncode == 0 and f"failed at {head}, workflow " in clean.stdout,
               clean.stdout + clean.stderr)
+
+        def label(*steps: str, extra: tuple[str, ...] = ()) -> str:
+            done = gate(*(steps or ("exit 0",)), extra=extra)
+            check("a label case passes", done.returncode == 0, done.stdout + done.stderr)
+            return done.stdout.rstrip().splitlines()[-1].split(" failed at ")[1]
+
+        base = label()
+        check("the same inputs give the same label", label() == base, base)
+        # The defect (2026-12-15): each input below changed what ran, and the label stayed the same.
+        new = root / "new.py"
+        new.write_text("limit = 1\n", encoding="utf-8")
+        one = label()
+        new.write_text("limit = 2\n", encoding="utf-8")
+        two = label()
+        check("an untracked file is named as uncommitted", "plus uncommitted changes" in one, one)
+        check("editing an untracked file changes the label", one != two, f"{one} / {two}")
+        new.unlink()
+        private = root / "PRIVATE.md"
+        with (root / ".git" / "info" / "exclude").open("a", encoding="utf-8") as exclude:
+            exclude.write("PRIVATE.md\n.gitnexus/\n")
+        private.write_text("a\n", encoding="utf-8")
+        one = label()
+        private.write_text("b\n", encoding="utf-8")
+        two = label()
+        check("a private file is named", ", private files " in one and "uncommitted" not in one, one)
+        check("editing a private file changes the label", one != two, f"{one} / {two}")
+        voided = gate("echo c > PRIVATE.md")
+        check("a private file changed during the run voids it", voided.returncode == 1 and "VOID" in voided.stdout,
+              voided.stdout + voided.stderr)
+        private.unlink()
+        (root / ".gitnexus").mkdir()
+        cache = gate("echo x > .gitnexus/meta.json")
+        check("a tool cache written during the run does not void it", cache.returncode == 0, cache.stdout)
+        check("another step list changes the label", label("exit 0", "exit 0") != base, base)
+        part = label("exit 0", "exit 0", extra=("--match", "S2"))
+        check("a filtered run says so", "only 1 of 2 steps (--match 'S2')" in part, part)
         changed = gate("echo 'limit = None' >> code.py")
         check("a tree changed during the run voids it", changed.returncode == 1 and "VOID" in changed.stdout,
               changed.stdout + changed.stderr)

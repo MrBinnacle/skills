@@ -24,8 +24,10 @@ this clone has full history and every remote ref, so a step that walks history o
 resolves origin/<branch> can pass here and fail there (PR #622, 2026-10-23).
 A step key the script does not model (`working-directory`, `shell`) is an error,
 so the runner fails loudly when the workflow grows one.
-The tally names the commit under test and any uncommitted changes. A run whose tree
-changed while it ran exits 1, because its result describes no single state of the code.
+The tally names every input of the run: the commit, uncommitted changes (untracked files
+included), the private files steps read (kept out of git by .git/info/exclude), the workflow
+file, and any --job or --match filter. A run whose inputs changed while it ran exits 1,
+because its result describes no single state of the code.
 
 Needs PyYAML (maintainer machine only; CI does not run this script).
 
@@ -56,6 +58,8 @@ MODELLED_KEYS = {"name", "run", "env", "if", "id"}
 TRUE_IFS = {"matrix.os == 'ubuntu-latest'"}
 SKIP_IFS = {"github.event_name == 'pull_request'"}
 SKIP_COMMANDS = re.compile(r"npm install --global|git fetch")
+# Written by tools while a run is in progress, and read by no step.
+NOT_INPUTS = re.compile(r"(^|/)(__pycache__|\.gitnexus|\.claude)/")
 RUNNER_TEMP_PATH = re.compile(r"\$RUNNER_TEMP/[\w.-]+")
 # The hosted runner's git has no init.defaultBranch, so `git init` makes `master`; fixture steps rely on it.
 RUNNER_GIT = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "init.defaultBranch", "GIT_CONFIG_VALUE_0": "master"}
@@ -159,9 +163,25 @@ def tree_state() -> str:
     def git(*args: str) -> bytes:
         return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, check=True).stdout
 
-    head = git("rev-parse", "--short", "HEAD").decode().strip()
-    diff = git("diff", "HEAD")
-    return f"{head} plus uncommitted changes {hashlib.sha256(diff).hexdigest()[:8]}" if diff else head
+    def names(*args: str) -> list[str]:
+        listed = git("ls-files", "-z", "--others", *args).decode("utf-8", "surrogateescape").split("\0")
+        return sorted(n for n in listed if n and not NOT_INPUTS.search(n))
+
+    def digest(start: bytes, files: list[str]) -> str:
+        total = hashlib.sha256(start)
+        for name in files:
+            path = ROOT / name
+            body = path.read_bytes() if path.is_file() else b"not a file"
+            total.update(name.encode("utf-8", "surrogateescape") + b"\0" + hashlib.sha256(body).digest())
+        return total.hexdigest()[:8]
+
+    state = git("rev-parse", "--short", "HEAD").decode().strip()
+    diff, untracked = git("diff", "HEAD"), names("--exclude-standard")
+    if diff or untracked:
+        state += f" plus uncommitted changes {digest(diff, untracked)}"
+    exclude = ROOT / git("rev-parse", "--git-path", "info/exclude").decode().strip()
+    private = names("--ignored", f"--exclude-from={exclude}") if exclude.is_file() else []
+    return state + (f", private files {digest(b'', private)}" if private else "")
 
 
 def main(argv: list[str]) -> int:
@@ -173,6 +193,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--bash", default=shutil.which("bash"), help="bash to run steps with")
     args = parser.parse_args(argv)
     every = load_steps(args.workflow)
+    inputs = f", workflow {hashlib.sha256(args.workflow.read_bytes()).hexdigest()[:8]}"
     steps = [s for s in every
              if (not args.job or s.job in args.job) and (not args.match or args.match in s.name)]
     if not steps:
@@ -180,6 +201,9 @@ def main(argv: list[str]) -> int:
         print(f"no step selected: --match filters step names, --job selects a job. Jobs: {', '.join(jobs)}."
               " Step names: --list", file=sys.stderr)
         return 1
+    if len(steps) < len(every):
+        chosen = [f"--job {job}" for job in args.job or []] + ([f"--match {args.match!r}"] if args.match else [])
+        inputs += f", only {len(steps)} of {len(every)} steps ({' '.join(chosen)})"
     shallow = shallow_jobs(args.workflow)
     for job in sorted({s.job for s in steps} & shallow.keys()):
         print(f"NOTE {job}: CI checks out with fetch-depth {shallow[job]}; this clone has full history and every"
@@ -218,7 +242,7 @@ def main(argv: list[str]) -> int:
     finally:
         for temp in temps.values():
             remove_tree(temp)
-    print(f"\n{ran} ran, {skipped} skipped, {len(failed)} failed at {state}")
+    print(f"\n{ran} ran, {skipped} skipped, {len(failed)} failed at {state}{inputs}")
     for name in failed:
         print(f"  FAILED {name}")
     if changed_at:
